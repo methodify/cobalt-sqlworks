@@ -122,6 +122,10 @@ pending). Map view for lat/long and WKT results. More themes, including high con
 
 **Slate 10 — Schema compare, source control and SQL Agent.** These were non-goals (D002, product design) and are now in scope (D014). Schema compare: two databases, a database and a snapshot, or two snapshots; a change list with kind, object and risk (breaking or not); drops opt-in; deployment and rollback scripts. Source control: a query library in a folder that is a git repository, with the changed-file list, diffs and commit from inside Cobalt. SQL Agent: jobs, steps, schedules, history, start and stop, alerts and operators on SQL Server and Azure SQL Managed Instance.
 
+**Slate 11 — dacpac and bacpac.** Extract a database's schema as a dacpac and publish a dacpac to a database (with a script preview and the same risk labels as schema compare); export and import bacpac (schema plus data) for SQL Server, Azure SQL and Fabric SQL database. Builds on Slate 10's schema model.
+
+**Backlog — A WebAssembly build.** Not planned, not ruled out: a browser build of Cobalt (a try-before-download demo, or Cobalt inside other web apps) is kept for future consideration.
+
 **Backlog — Environments and safety.** An environment tag (Dev, Test, Prod, or custom) on server
 groups and connections, inherited down the tree. It drives the tab colour, a status-bar chip,
 confirm-before-write on Prod, refusal of UPDATE/DELETE without WHERE (overridable), an optional
@@ -137,9 +141,10 @@ ONLY`, SQLite and DuckDB read-only opens). *Why early:* small, and the AI slate 
 - **MCP server**: yes, in the released product, off by default, switched on by the user.
 - **New engines**: Kusto first; also DuckDB over the Quack protocol.
 - **Directive syntax**: comments in the SQL.
+- **Added 2026-12-16**: dacpac and bacpac as Slate 11; a WebAssembly build to the backlog for future consideration.
 
 ## 6. Not taking
 
-Paid tiers and licence nags; an integrated terminal; dacpac and database projects; Python and
-PowerShell kernels; Redis, Lance and graph-database tooling; a WebAssembly build. Each is either
-out of scope per D002 or far from Cobalt's audience.
+Paid tiers and licence nags; an integrated terminal; database projects; Python and PowerShell
+kernels; Redis, Lance and graph-database tooling. Each is either out of scope per D002 or far
+from Cobalt's audience.

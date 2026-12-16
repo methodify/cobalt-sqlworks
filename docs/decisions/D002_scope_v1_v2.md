@@ -19,4 +19,4 @@ Founder usage signal: never used Edit Data, dashboards, or (recently) the import
 charts rarely; notebooks sometimes. "Haven't used anything beyond the short list in 8 years."
 Fabric data movement is done in Spark notebooks, so import matters less.
 
-*Amended 2026-12-16 by D014: source control and SQL Agent are now in scope, with schema compare.*
+*Amended 2026-12-16 by D014: source control, SQL Agent, schema compare and dacpac/bacpac are now in scope.*

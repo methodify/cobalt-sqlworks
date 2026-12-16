@@ -76,7 +76,7 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
 - V1: connection library, object explorer, editor, streaming grid, exports incl. Parquet/Arrow/Delta,
   plan viewer, history, light/dark, egui_agent. V2: SQL-only notebooks, dashboards, Edit Data, column
   profiler, DataFusion local re-query, BYO-model AI, DuckDB/SQLite/PostgreSQL. Out: extension marketplace,
-  Jupyter kernels, dacpac, telemetry. (Source control, SQL Agent and schema compare came in with D014.)
+  Jupyter kernels, telemetry. (Source control, SQL Agent, schema compare and dacpac/bacpac came in with D014.)
 - Roadmap: `docs/design/roadmap_sqlly.md` §4 is the slate order.
 - Platform priority: Windows > Linux > macOS. macOS tuning later via an Aspen-bussed agent on a MacBook.
 - Entra: founder registers the app; **stop and coordinate with him before live Fabric/Entra testing.**
