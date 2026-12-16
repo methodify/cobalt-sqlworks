@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn selection_respects_view_order() {
         let rs = sample();
-        rs.apply_view(cobalt_results::ViewSpec { filters: vec![], sort: vec![cobalt_results::SortKey { column: 0, descending: true }] }).unwrap();
+        rs.apply_view(cobalt_results::ViewSpec { filters: vec![], sort: vec![cobalt_results::SortKey { column: 0, descending: true }], any_groups: Vec::new() }).unwrap();
         let fmt = CellFormatter::default();
         let s = to_plain(&rs, &Selection::rect(0, 2, 0, 0), &fmt, "").unwrap();
         assert_eq!(s, "2\n1\n1");

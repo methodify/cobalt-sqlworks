@@ -634,7 +634,7 @@ fn progress_reports_rows_and_bytes() {
 fn export_follows_sort_and_filter_view() {
     let dir = tempfile::tempdir().unwrap();
     let rs = fixture();
-    rs.apply_view(ViewSpec { filters: vec![ColumnFilter { column: 3, op: FilterOp::NotNull }], sort: vec![SortKey { column: 3, descending: true }] }).unwrap();
+    rs.apply_view(ViewSpec { filters: vec![ColumnFilter { column: 3, op: FilterOp::NotNull }], sort: vec![SortKey { column: 3, descending: true }], any_groups: Vec::new() }).unwrap();
     let visible = rs.visible_count();
     assert!(visible < ROWS);
     let (path, stats) = export(&rs, Format::Csv, dir.path(), &ExportOptions::default());

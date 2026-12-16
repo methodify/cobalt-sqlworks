@@ -1511,6 +1511,41 @@ impl AgentApp for CobaltApp {
                 let act = arg_str(args, "action").unwrap_or_default();
                 let flag = |k: &str| args.and_then(|a| a.get(k)).and_then(|v| v.as_bool());
                 match act.as_str() {
+                    // {action: top_values, col} → open the window, return the values
+                    "top_values" => {
+                        let col = arg_usize(args, "col").unwrap_or(0);
+                        let fmt = self.state.formatter.clone();
+                        let Some(v) = self.state.tabs.get_mut(i).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) else { return ActionResult::BadArgs("no result set".into()) };
+                        crate::ui::results::filters::open_top_values(v, col, &fmt);
+                        let tv = v.grid.top_values.as_ref().map(|t| json!({"values": t.values.values.iter().take(20).map(|(v, n)| json!([v, n])).collect::<Vec<_>>(), "distinct": t.values.distinct, "nulls": t.values.nulls, "scanned": t.values.scanned}));
+                        egui.request_repaint();
+                        ActionResult::with(&json!({"top_values": tv}))
+                    }
+                    // {action: filter, all: [{col, op, value?, value2?}], any: [[…]], apply: view|query}
+                    "filter" => {
+                        use crate::ui::results::filters::CondOp;
+                        let conds = |v: Option<&Value>| -> Vec<crate::state::FilterCond> {
+                            v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|c| Some(crate::state::FilterCond { column: c.get("col")?.as_u64()? as usize, op: CondOp::parse(c.get("op")?.as_str()?)?, value: c.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string(), value2: c.get("value2").and_then(|v| v.as_str()).unwrap_or("").to_string() })).collect()).unwrap_or_default()
+                        };
+                        let all = conds(args.and_then(|a| a.get("all")));
+                        let any: Vec<Vec<crate::state::FilterCond>> = args.and_then(|a| a.get("any")).and_then(|v| v.as_array()).map(|g| g.iter().map(|x| conds(Some(x))).collect()).unwrap_or_default();
+                        let to_query = arg_str(args, "apply").as_deref() == Some("query");
+                        let Some(v) = self.state.tabs.get_mut(i).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) else { return ActionResult::BadArgs("no result set".into()) };
+                        v.grid.builder = Some(crate::state::FilterBuilder { all, any, open: true, error: None });
+                        self.with_ctx(egui, |s, cx| ops::apply_builder(s, cx, i, set, to_query));
+                        let t = &self.state.tabs[i];
+                        let err = t.run.as_ref().and_then(|r| r.result_sets.get(set)).and_then(|v| v.grid.builder.as_ref()).and_then(|b| b.error.clone());
+                        ActionResult::with(&json!({"error": err, "text": t.text, "visible": t.run.as_ref().and_then(|r| r.result_sets.get(set)).map(|v| v.rs.visible_count())}))
+                    }
+                    // {action: top_value, col, value, exclude?}
+                    "top_value" => {
+                        let col = arg_usize(args, "col").unwrap_or(0);
+                        let Some(value) = arg_str(args, "value") else { return ActionResult::BadArgs("value is required".into()) };
+                        let exclude = args.and_then(|a| a.get("exclude")).and_then(|v| v.as_bool()).unwrap_or(false);
+                        self.with_ctx(egui, |s, cx| ops::top_value_filter(s, cx, i, set, col, value, exclude));
+                        let visible = self.state.tabs[i].run.as_ref().and_then(|r| r.result_sets.get(set)).map(|v| v.rs.visible_count());
+                        ActionResult::with(&json!({"visible": visible}))
+                    }
                     // {action: format, column, format: auto|number[n]|currency[n]|percent[n]|compact}
                     "format" => {
                         let Some(column) = arg_str(args, "column") else { return ActionResult::BadArgs("column is required".into()) };

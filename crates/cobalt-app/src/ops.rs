@@ -1632,6 +1632,65 @@ pub fn open_file_as(state: &mut AppState, cx: &Ctx, path: PathBuf, preview: bool
     }
 }
 
+/// Top values: a filter on one display value (replacing other filters on that column when
+/// keeping, adding to them when hiding).
+pub fn top_value_filter(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, column: usize, value: String, exclude: bool) {
+    let Some(v) = state.tabs.get(idx).and_then(|t| t.run.as_ref()).and_then(|r| r.result_sets.get(set)) else { return };
+    let mut spec = v.grid.view.clone();
+    if !exclude {
+        spec.filters.retain(|f| f.column != column);
+    }
+    spec.filters.push(cobalt_results::ColumnFilter { column, op: if exclude { cobalt_results::FilterOp::NotEquals(value) } else { cobalt_results::FilterOp::Equals(value) } });
+    results_action(state, cx, idx, crate::ui::results::ResultsAction::ApplyView { set, spec });
+    // the counts follow the new view
+    let fmt = state.formatter.clone();
+    if let Some(v) = state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
+        if v.grid.top_values.is_some() {
+            crate::ui::results::filters::open_top_values(v, column, &fmt);
+        }
+    }
+}
+
+/// The filter builder: its conditions as the grid's view, or written into the query's WHERE
+/// clause and run (the grid's own filters are cleared then: the server did the work).
+pub fn apply_builder(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, to_query: bool) {
+    use crate::ui::results::filters::{add_where, where_condition, SqlFlavor};
+    let Some(t) = state.tabs.get(idx) else { return };
+    let Some(v) = t.run.as_ref().and_then(|r| r.result_sets.get(set)) else { return };
+    let Some(b) = v.grid.builder.clone() else { return };
+    if !to_query {
+        let spec = b.to_view(&v.grid.view);
+        results_action(state, cx, idx, crate::ui::results::ResultsAction::ApplyView { set, spec });
+        return;
+    }
+    let flavor = match t.profile.as_ref().map(|p| p.engine) {
+        Some(cobalt_core::EngineFamily::Tds) => SqlFlavor::TSql,
+        Some(cobalt_core::EngineFamily::Postgres) => SqlFlavor::Ansi { pg: true },
+        Some(_) => SqlFlavor::Ansi { pg: false },
+        None => SqlFlavor::Backtick,
+    };
+    let script = t.run.as_ref().map(|r| r.script.clone()).unwrap_or_default();
+    let result = where_condition(&b, &v.rs.columns, flavor).ok_or_else(|| "Add a condition first.".to_string()).and_then(|cond| add_where(&script, &cond));
+    match result {
+        Ok(sql) => {
+            let t = &mut state.tabs[idx];
+            if let Some(v) = t.run.as_mut().and_then(|r| r.result_sets.get_mut(set)) {
+                if let Some(b) = v.grid.builder.as_mut() {
+                    b.error = None;
+                    b.open = false;
+                }
+            }
+            t.text = sql;
+            run_sql(state, cx, idx, RunMode::All);
+        }
+        Err(e) => {
+            if let Some(b) = state.tabs[idx].run.as_mut().and_then(|r| r.result_sets.get_mut(set)).and_then(|v| v.grid.builder.as_mut()) {
+                b.error = Some(e);
+            }
+        }
+    }
+}
+
 /// Keep a finished run in the tab's history (one with result sets or an error; an empty
 /// command run is not worth a chip), newest first, evicting the oldest unstarred beyond
 /// `PAST_RUNS_KEPT`.
@@ -2494,6 +2553,8 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
         ResultsAction::PopOut { set } => pop_out_result(state, idx, set),
         ResultsAction::OpenInExcel { set, selection_only } => open_in_excel(state, cx, idx, set, selection_only),
         ResultsAction::ShowPastRun(i) => show_past_run(state, idx, i),
+        ResultsAction::TopValueFilter { set, column, value, exclude } => top_value_filter(state, cx, idx, set, column, value, exclude),
+        ResultsAction::ApplyBuilder { set, to_query } => apply_builder(state, cx, idx, set, to_query),
         ResultsAction::StarRun(i) => {
             if let Some(t) = state.tabs.get_mut(idx) {
                 match i {

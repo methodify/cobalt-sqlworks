@@ -99,6 +99,18 @@ pub fn evaluate(batch: &RecordBatch, columns: &[ColumnInfo], filters: &[ColumnFi
     keep
 }
 
+/// Rows where at least one of `filters` holds (an OR group).
+pub fn evaluate_any(batch: &RecordBatch, columns: &[ColumnInfo], filters: &[ColumnFilter], fmt: &CellFormatter) -> Vec<bool> {
+    let mut any = vec![false; batch.num_rows()];
+    for f in filters {
+        let one = evaluate(batch, columns, std::slice::from_ref(f), fmt);
+        for (a, o) in any.iter_mut().zip(one) {
+            *a = *a || o;
+        }
+    }
+    any
+}
+
 /// Compare a typed cell against user text: numbers numerically, dates/times chronologically, else as text.
 fn compare(cell: &CellValue, text: &str) -> Option<std::cmp::Ordering> {
     let text = text.trim();

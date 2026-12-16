@@ -383,7 +383,7 @@ mod tests {
         assert!(t.cell(0, 2, 0).is_none());
         assert!(t.cell(0, 0, 2).is_none());
         // through a sorted view the keys follow the view
-        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }, SortKey { column: 1, descending: true }] }).unwrap();
+        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }, SortKey { column: 1, descending: true }], any_groups: Vec::new() }).unwrap();
         let t = pivot(&rs, &spec, &fmt);
         assert_eq!(labels(&t.row_keys), vec!["C", "B", "A"]);
         assert_eq!(labels(&t.col_keys), vec!["2024", "2025"]);

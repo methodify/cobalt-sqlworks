@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Top values and the filter builder.** Right-click a cell › *Top values of …* lists the column's
+  most frequent values over the visible rows, with counts and shares; click a value to keep only
+  it, × to hide it. *Filter builder…* edits the grid's filters as conditions that must all hold
+  plus OR groups (`A AND B AND (C OR D)`), with =, ≠, contains, starts / ends with, comparisons,
+  between, is one of and NULL tests. *Apply* filters the grid; *Apply to Query* writes the
+  conditions into the query's WHERE clause (extending one that is there, before ORDER BY /
+  LIMIT) and runs it again, in the engine's own quoting.
 - **Run history per tab.** After a second run, a strip above the results lists the tab's runs
   (`Current · 15:09:57 · 3 rows · 30 ms`, then earlier ones, newest first). Click a chip to see
   that run's results and messages again; hover shows its script; the star keeps a run past the

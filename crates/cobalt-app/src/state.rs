@@ -1202,6 +1202,34 @@ pub struct GridState {
     pub totals: Option<TotalsRow>,
     /// Number formats chosen for columns of this result (context menu → Number format).
     pub formats: std::collections::BTreeMap<String, cobalt_core::NumberFormat>,
+    /// The Top values window (context menu → Top values…).
+    pub top_values: Option<TopValuesView>,
+    /// The filter builder window (context menu → Filter builder…).
+    pub builder: Option<FilterBuilder>,
+}
+
+/// One column's most frequent values (see `ResultSet::top_values`).
+#[derive(Clone, Debug)]
+pub struct TopValuesView {
+    pub column: usize,
+    pub values: cobalt_results::TopValues,
+}
+
+/// The filter builder's conditions: all must hold, plus OR groups.
+#[derive(Clone, Debug, Default)]
+pub struct FilterBuilder {
+    pub all: Vec<FilterCond>,
+    pub any: Vec<Vec<FilterCond>>,
+    pub open: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FilterCond {
+    pub column: usize,
+    pub op: crate::ui::results::filters::CondOp,
+    pub value: String,
+    pub value2: String,
 }
 
 

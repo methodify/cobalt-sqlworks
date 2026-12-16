@@ -150,7 +150,7 @@ pub fn update_diff_counts(state: &mut AppState, idx: usize) {
 /// Show one class of the diff (a filter on `__change`), or every row.
 pub fn diff_class_filter(state: &mut AppState, cx: &Ctx, idx: usize, class: Option<String>) {
     let Some(col) = state.tabs.get(idx).and_then(|t| t.run.as_ref()).and_then(|r| r.result_sets.first()).and_then(|v| v.rs.columns.iter().position(|c| c.name == cobalt_local::diff::CHANGE_COLUMN)) else { return };
-    let spec = cobalt_results::ViewSpec { filters: class.iter().map(|c| cobalt_results::ColumnFilter { column: col, op: cobalt_results::FilterOp::Equals(c.clone()) }).collect(), sort: Vec::new() };
+    let spec = cobalt_results::ViewSpec { filters: class.iter().map(|c| cobalt_results::ColumnFilter { column: col, op: cobalt_results::FilterOp::Equals(c.clone()) }).collect(), sort: Vec::new(), any_groups: Vec::new() };
     ops::apply_view(state, cx, idx, 0, spec);
     if let Some(d) = state.tabs.get_mut(idx).and_then(|t| t.local.as_mut()).and_then(|l| l.diff.as_mut()) {
         d.class = class;

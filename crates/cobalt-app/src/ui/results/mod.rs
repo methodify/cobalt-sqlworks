@@ -1,6 +1,7 @@
 //! The results area under an editor: Results / Messages / Plan tabs, stacked result sets,
 //! the fetch-more bar, the cell viewer, and the per-grid context menu.
 
+pub mod filters;
 pub mod chart;
 pub mod matrix;
 pub mod grid;
@@ -21,6 +22,10 @@ use grid::GridAction;
 #[derive(Debug, Clone)]
 pub enum ResultsAction {
     FetchMore { rows: Option<u64> },
+    /// Top values: keep only (or hide) rows with this display value in `column`.
+    TopValueFilter { set: usize, column: usize, value: String, exclude: bool },
+    /// The filter builder: filter the grid, or write the conditions into the query and run it.
+    ApplyBuilder { set: usize, to_query: bool },
     /// The run history strip: show an earlier run, star or forget one (`None` = the current run).
     ShowPastRun(usize),
     StarRun(Option<usize>),
@@ -279,6 +284,8 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
     if !tab.past_runs.is_empty() && tab.results_tab == ResultsTab::Results {
         run_history_strip(ui, tab, theme, &mut actions);
     }
+    // the filter builder can rewrite a query tab's SQL (not a notebook cell, Spark or DAX)
+    let can_query = tab.profile.is_some() && tab.spark.is_none() && tab.tabular.is_none() && tab.notebook.is_none();
     let run = tab.run.as_mut().unwrap();
 
     match tab.results_tab {
@@ -492,6 +499,19 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                                             }
                                         });
                                     }
+                                    // the column under the anchor: Top values; the whole set: the filter builder
+                                    if let Some((_, c)) = view.grid.anchor.filter(|(_, c)| *c < view.rs.columns.len()) {
+                                        let r = ui.button(format!("Top values of {}…", view.rs.columns[c].name));
+                                        if r.on_hover_text("The column's most frequent values over the visible rows; click one to keep only it").clicked() {
+                                            filters::open_top_values(view, c, args.fmt);
+                                            close = true;
+                                        }
+                                    }
+                                    if ui.button("Filter builder…").on_hover_text("Conditions with AND and OR groups; Apply to Query writes them into the WHERE clause").clicked() {
+                                        let b = crate::state::FilterBuilder::from_view(&view.grid.view);
+                                        view.grid.builder = Some(if b.all.is_empty() && b.any.is_empty() { crate::state::FilterBuilder { all: vec![crate::state::FilterCond { column: view.grid.anchor.map(|(_, c)| c).unwrap_or(0), ..Default::default() }], ..b } } else { b });
+                                        close = true;
+                                    }
                                     ui.menu_button("Totals row", |ui| {
                                         let current = view.grid.totals.as_ref().map(|t| t.kind);
                                         if ui.selectable_label(current.is_none(), "None").clicked() {
@@ -624,9 +644,11 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
             // drawn by the plan module via the shell (needs the parsed plan cache)
         }
     }
-    // column-profile windows (one per set that has one open)
+    // column-profile windows (one per set that has one open), Top values and filter builders
     for (set, view) in run.result_sets.iter_mut().enumerate() {
         profile_window(ui.ctx(), tab.id, set, view, theme);
+        filters::top_values_window(ui.ctx(), tab.id, set, view, theme, &mut actions);
+        filters::builder_window(ui.ctx(), tab.id, set, view, theme, can_query, &mut actions);
     }
     actions
 }

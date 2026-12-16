@@ -68,16 +68,33 @@ pub struct SortKey {
     pub descending: bool,
 }
 
+/// [`ResultSet::top_values`]: value, count.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopValues {
+    pub values: Vec<(String, u64)>,
+    pub scanned: usize,
+    pub nulls: u64,
+    pub distinct: usize,
+    pub capped: bool,
+}
+
 /// The current filter/sort applied on top of the raw rows.
 #[derive(Clone, Debug, Default)]
 pub struct ViewSpec {
+    /// Every filter must hold (AND).
     pub filters: Vec<ColumnFilter>,
     pub sort: Vec<SortKey>,
+    /// Each group must have at least one filter that holds (OR inside a group, AND between
+    /// groups and with `filters`): `A AND B AND (C OR D)`.
+    pub any_groups: Vec<Vec<ColumnFilter>>,
 }
 
 impl ViewSpec {
     pub fn is_identity(&self) -> bool {
-        self.filters.is_empty() && self.sort.is_empty()
+        self.filters.is_empty() && self.sort.is_empty() && self.any_groups.iter().all(|g| g.is_empty())
+    }
+    pub fn has_filters(&self) -> bool {
+        !self.filters.is_empty() || self.any_groups.iter().any(|g| !g.is_empty())
     }
 }
 
@@ -402,6 +419,27 @@ impl ResultSet {
         CellValue::from_array(batch.column(col), r)
     }
 
+    /// The most frequent display values of a column over the visible rows (the view's filters
+    /// apply), most frequent first, at most `limit`; plus the rows scanned and the NULL count.
+    /// Scans at most `cap` rows.
+    pub fn top_values(&self, col: usize, fmt: &CellFormatter, limit: usize, cap: usize) -> TopValues {
+        let n = self.visible_count().min(cap);
+        let mut counts: std::collections::HashMap<Arc<str>, u64> = std::collections::HashMap::new();
+        let mut nulls = 0u64;
+        for r in 0..n {
+            if self.is_null(r, col) {
+                nulls += 1;
+                continue;
+            }
+            *counts.entry(self.cell_text(r, col, fmt)).or_default() += 1;
+        }
+        let distinct = counts.len();
+        let mut values: Vec<(String, u64)> = counts.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        values.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        values.truncate(limit);
+        TopValues { values, scanned: n, nulls, distinct, capped: self.visible_count() > cap }
+    }
+
     pub fn is_null(&self, visible_row: usize, col: usize) -> bool {
         matches!(self.cell_value(visible_row, col), CellValue::Null)
     }
@@ -427,10 +465,16 @@ impl ResultSet {
         for (ci, &offset) in offsets.iter().enumerate().take(nchunks) {
             let Some(batch) = self.chunk(ci) else { continue };
             let base = offset as u32;
-            if spec.filters.is_empty() {
+            if !spec.has_filters() {
                 candidates.extend(base..base + batch.num_rows() as u32);
             } else {
-                let mask = filter::evaluate(&batch, &self.columns, &spec.filters, &fmt);
+                let mut mask = filter::evaluate(&batch, &self.columns, &spec.filters, &fmt);
+                for g in spec.any_groups.iter().filter(|g| !g.is_empty()) {
+                    let any = filter::evaluate_any(&batch, &self.columns, g, &fmt);
+                    for (m, a) in mask.iter_mut().zip(any) {
+                        *m = *m && a;
+                    }
+                }
                 candidates.extend(mask.iter().enumerate().filter(|(_, &m)| m).map(|(i, _)| base + i as u32));
             }
         }
@@ -668,10 +712,10 @@ mod tests {
     #[test]
     fn sort_and_filter() {
         let rs = sample();
-        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }] }).unwrap();
+        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }], any_groups: Vec::new() }).unwrap();
         let fmt = CellFormatter::default();
         assert_eq!(&*rs.cell_text(0, 0, &fmt), "11");
-        rs.apply_view(ViewSpec { filters: vec![ColumnFilter { column: 1, op: FilterOp::NotNull }], sort: vec![SortKey { column: 0, descending: false }] }).unwrap();
+        rs.apply_view(ViewSpec { filters: vec![ColumnFilter { column: 1, op: FilterOp::NotNull }], sort: vec![SortKey { column: 0, descending: false }], any_groups: Vec::new() }).unwrap();
         assert_eq!(rs.visible_count(), 8);
         assert_eq!(&*rs.cell_text(0, 0, &fmt), "1");
         let b = rs.view_to_single_batch().unwrap();
@@ -695,7 +739,7 @@ mod tests {
         assert_eq!(reports, 3);
         assert_eq!(got, vec![(1, 0), (1, 1), (10, 0), (10, 1), (11, 0), (11, 1)]);
         // through a sorted view the (visible row, col) pairs follow the view
-        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }] }).unwrap();
+        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }], any_groups: Vec::new() }).unwrap();
         let mut got: Vec<(usize, usize)> = Vec::new();
         rs.find_cells(&fmt, &|s: &str| s == "11" || s == "n11", 100, &cancel, |found, _| {
             got.extend(found);
@@ -729,7 +773,7 @@ mod tests {
         assert_eq!(names, vec![CellValue::Text("n5".into()), CellValue::Text("n1".into()), CellValue::Null]);
         assert_eq!(CellValue::from_array(b.column(1), 2), CellValue::Int(9));
         // Through a sorted view the indexes are visible rows.
-        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }] }).unwrap();
+        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }], any_groups: Vec::new() }).unwrap();
         let b = rs.gather_rows(&[0, 1], &[0]).unwrap();
         assert_eq!(CellValue::from_array(b.column(0), 0), CellValue::Int(11));
         assert_eq!(CellValue::from_array(b.column(0), 1), CellValue::Int(10));
@@ -751,7 +795,36 @@ mod tests {
         let fmt = CellFormatter::default();
         assert_eq!(&*rs.cell_text(1500, 0, &fmt), "1500");
         assert_eq!(&*rs.cell_text(4999, 0, &fmt), "4999");
-        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }] }).unwrap();
+        rs.apply_view(ViewSpec { filters: vec![], sort: vec![SortKey { column: 0, descending: true }], any_groups: Vec::new() }).unwrap();
         assert_eq!(&*rs.cell_text(0, 0, &fmt), "4999");
+    }
+}
+
+#[cfg(test)]
+mod view_or_tests {
+    use super::*;
+    use arrow::array::{Int64Array, StringArray};
+    use arrow::datatypes::{DataType, Field, Schema};
+
+    #[test]
+    fn any_groups_and_top_values() {
+        let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int64, true), Field::new("c", DataType::Utf8, true)]));
+        let batch = RecordBatch::try_new(schema, vec![Arc::new(Int64Array::from(vec![Some(1), Some(2), Some(3), Some(4), None])), Arc::new(StringArray::from(vec![Some("a"), Some("b"), Some("a"), Some("c"), Some("a")]))]).unwrap();
+        let cols = vec![ColumnInfo::new("n", cobalt_core::SqlType::BigInt, true, 0), ColumnInfo::new("c", cobalt_core::SqlType::NVarChar { len: None }, true, 1)];
+        let rs = ResultSet::new(0, cols, Arc::new(MemoryBudget::unlimited()), std::env::temp_dir());
+        rs.append(batch).unwrap();
+        let fmt = CellFormatter::default();
+        let t = rs.top_values(1, &fmt, 10, 1000);
+        assert_eq!(t.values[0], ("a".to_string(), 3));
+        assert_eq!((t.distinct, t.nulls, t.scanned), (3, 0, 5));
+        // c = 'a' AND (n = 1 OR n IS NULL)
+        rs.apply_view(ViewSpec {
+            filters: vec![ColumnFilter { column: 1, op: FilterOp::Equals("a".into()) }],
+            sort: Vec::new(),
+            any_groups: vec![vec![ColumnFilter { column: 0, op: FilterOp::Equals("1".into()) }, ColumnFilter { column: 0, op: FilterOp::IsNull }]],
+        })
+        .unwrap();
+        assert_eq!(rs.visible_count(), 2);
+        assert_eq!(rs.top_values(0, &fmt, 10, 1000).nulls, 1);
     }
 }

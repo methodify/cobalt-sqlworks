@@ -596,7 +596,7 @@ mod tests {
         assert_eq!(d.x_kind, XKind::Number);
         assert_eq!(d.x_values, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
         // through a sorted view the rows are visible rows
-        rs.apply_view(crate::ViewSpec { filters: vec![], sort: vec![crate::SortKey { column: 1, descending: true }] }).unwrap();
+        rs.apply_view(crate::ViewSpec { filters: vec![], sort: vec![crate::SortKey { column: 1, descending: true }], any_groups: Vec::new() }).unwrap();
         let spec = ChartSpec { kind: ChartKind::Bar, x: Some("region".into()), y: vec!["amount".into()], agg: Agg::Sum, ..Default::default() };
         let d = chart_data(&rs, &spec, &fmt);
         assert_eq!(d.x_labels, vec!["NULL", "west", "east", "north"]);
