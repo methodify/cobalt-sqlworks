@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Run history per tab.** After a second run, a strip above the results lists the tab's runs
+  (`Current · 15:09:57 · 3 rows · 30 ms`, then earlier ones, newest first). Click a chip to see
+  that run's results and messages again; hover shows its script; the star keeps a run past the
+  limit of five earlier runs; × forgets one.
 - **Edit Data on SQL Server, Azure SQL and Fabric SQL database.** The same staged grid as on
   SQLite, DuckDB and PostgreSQL: change cells, add and delete rows, see the statements, Save in
   one transaction (a TRY/CATCH around `BEGIN TRANSACTION`, so a refused change rolls back

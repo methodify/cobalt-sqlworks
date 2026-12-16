@@ -21,6 +21,10 @@ use grid::GridAction;
 #[derive(Debug, Clone)]
 pub enum ResultsAction {
     FetchMore { rows: Option<u64> },
+    /// The run history strip: show an earlier run, star or forget one (`None` = the current run).
+    ShowPastRun(usize),
+    StarRun(Option<usize>),
+    ForgetPastRun(usize),
     /// The number format of columns (by name) of a result set; `None` = the engine's text.
     SetFormat { set: usize, columns: Vec<String>, format: Option<cobalt_core::NumberFormat> },
     /// A capped Spark result: run the same text again without the row cap.
@@ -271,6 +275,10 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
         }
     });
     ui.data_mut(|d| d.insert_temp(egui::Id::unique(("results-toolbar-h", tab_id)), toolbar.response.rect.height()));
+    // the run history strip: the current run and the tab's earlier ones
+    if !tab.past_runs.is_empty() && tab.results_tab == ResultsTab::Results {
+        run_history_strip(ui, tab, theme, &mut actions);
+    }
     let run = tab.run.as_mut().unwrap();
 
     match tab.results_tab {
@@ -621,6 +629,55 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
         profile_window(ui.ctx(), tab.id, set, view, theme);
     }
     actions
+}
+
+/// One line of chips: the current run first, then earlier ones (newest first). Click shows a
+/// run, the star keeps it past the history limit, × forgets it. Hover shows the script.
+fn run_history_strip(ui: &mut Ui, tab: &crate::state::EditorTab, theme: &Theme, actions: &mut Vec<ResultsAction>) {
+    let live = tab.is_running();
+    egui::ScrollArea::horizontal().id_salt(("run-history", tab.id)).max_height(26.0).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui.label(RichText::new(icons::CLOCK_COUNTER_CLOCKWISE).size(12.0).color(theme.text_faint)).on_hover_text("This tab's runs: the current one and up to five earlier ones (starred runs stay)");
+            let chip = |ui: &mut Ui, label: String, current: bool, starred: bool, script: &str, a11y: String| -> (egui::Response, egui::Response) {
+                let fill = if current { theme.bg_selection } else { theme.bg_hover };
+                let mut star = None;
+                let r = egui::Frame::new().fill(fill).corner_radius(10.0).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let s = ui.add(egui::Button::new(RichText::new(icons::STAR).size(11.0).color(if starred { theme.warning } else { theme.text_faint })).frame(false));
+                        s.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{a11y} star")));
+                        star = Some(s.on_hover_text(if starred { "Starred: kept when newer runs come" } else { "Star: keep this run when newer runs come" }));
+                        let l = ui.add(egui::Label::new(RichText::new(label).size(11.5).color(if current { theme.text } else { theme.text_muted })).sense(egui::Sense::click()));
+                        l.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, a11y.clone()));
+                        let preview: String = script.lines().take(12).collect::<Vec<_>>().join("\n");
+                        l.on_hover_text(if preview.is_empty() { "(no script)".to_string() } else { preview })
+                    })
+                    .inner
+                });
+                (r.inner, star.unwrap())
+            };
+            if let Some(cur) = tab.run.as_ref() {
+                let (_, star) = chip(ui, format!("Current · {}", cur.chip_label()), true, tab.current_run_starred, &cur.script, "run current".into());
+                if star.clicked() {
+                    actions.push(ResultsAction::StarRun(None));
+                }
+            }
+            for (i, p) in tab.past_runs.iter().enumerate() {
+                let (l, star) = chip(ui, p.run.chip_label(), false, p.starred, &p.run.script, format!("run past {i}"));
+                if l.clicked() && !live {
+                    actions.push(ResultsAction::ShowPastRun(i));
+                }
+                if star.clicked() {
+                    actions.push(ResultsAction::StarRun(Some(i)));
+                }
+                let x = ui.add(egui::Button::new(RichText::new(icons::X).size(10.0).color(theme.text_faint)).frame(false));
+                x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("run past {i} forget")));
+                if x.on_hover_text("Forget this run").clicked() {
+                    actions.push(ResultsAction::ForgetPastRun(i));
+                }
+            }
+        });
+    });
 }
 
 /// Scan every visible cell of the result set for the matcher on a thread, reporting matches in

@@ -1632,6 +1632,38 @@ pub fn open_file_as(state: &mut AppState, cx: &Ctx, path: PathBuf, preview: bool
     }
 }
 
+/// Keep a finished run in the tab's history (one with result sets or an error; an empty
+/// command run is not worth a chip), newest first, evicting the oldest unstarred beyond
+/// `PAST_RUNS_KEPT`.
+pub fn keep_past_run(t: &mut EditorTab, run: RunView) {
+    if run.is_live() || (run.result_sets.is_empty() && !run.has_error()) || run.export_target.is_some() {
+        return;
+    }
+    t.past_runs.insert(0, crate::state::PastRun { run, starred: false });
+    while t.past_runs.iter().filter(|p| !p.starred).count() > crate::state::PAST_RUNS_KEPT {
+        if let Some(i) = t.past_runs.iter().rposition(|p| !p.starred) {
+            t.past_runs.remove(i);
+        }
+    }
+}
+
+/// Swap an earlier run into view; the current one takes its place in the strip.
+pub fn show_past_run(state: &mut AppState, idx: usize, i: usize) {
+    let Some(t) = state.tabs.get_mut(idx) else { return };
+    if t.is_running() || i >= t.past_runs.len() {
+        return;
+    }
+    let past = t.past_runs.remove(i);
+    let starred = past.starred;
+    if let Some(cur) = t.run.replace(past.run) {
+        // the run that was current goes back in at the same place, keeping the order by time
+        t.past_runs.push(crate::state::PastRun { run: cur, starred: false });
+        t.past_runs.sort_by(|a, b| b.run.started_at.cmp(&a.run.started_at));
+    }
+    t.current_run_starred = starred;
+    t.results_visible = true;
+}
+
 pub fn open_file(state: &mut AppState, cx: &Ctx, path: Option<PathBuf>) {
     let path = match path {
         Some(p) => p,
@@ -1873,6 +1905,18 @@ pub fn execute(state: &mut AppState, cx: &Ctx, idx: usize, script: String, mut o
         opts.plan = PlanMode::None; // plans have no place in a file
     }
     let run_id = cx.session.new_run();
+    // the finished run moves to the tab's history strip (not an Edit Data save: its run comes back)
+    if t.edit_resume.is_none() {
+        if let Some(prev) = t.run.take() {
+            let starred = std::mem::take(&mut t.current_run_starred);
+            keep_past_run(t, prev);
+            if starred {
+                if let Some(p) = t.past_runs.first_mut() {
+                    p.starred = true;
+                }
+            }
+        }
+    }
     let mut view = RunView::new(run_id);
     view.export_target = job.as_ref().map(|j| j.display_target());
     view.script_hash = hash_text(&t.text);
@@ -2449,6 +2493,26 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
         }
         ResultsAction::PopOut { set } => pop_out_result(state, idx, set),
         ResultsAction::OpenInExcel { set, selection_only } => open_in_excel(state, cx, idx, set, selection_only),
+        ResultsAction::ShowPastRun(i) => show_past_run(state, idx, i),
+        ResultsAction::StarRun(i) => {
+            if let Some(t) = state.tabs.get_mut(idx) {
+                match i {
+                    None => t.current_run_starred = !t.current_run_starred,
+                    Some(i) => {
+                        if let Some(p) = t.past_runs.get_mut(i) {
+                            p.starred = !p.starred;
+                        }
+                    }
+                }
+            }
+        }
+        ResultsAction::ForgetPastRun(i) => {
+            if let Some(t) = state.tabs.get_mut(idx) {
+                if i < t.past_runs.len() {
+                    t.past_runs.remove(i);
+                }
+            }
+        }
         ResultsAction::SetFormat { set, columns, format } => {
             if let Some(v) = state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
                 for c in columns {

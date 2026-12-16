@@ -249,6 +249,11 @@ pub struct EditorTab {
     pub actual_plan: bool,
     pub exec: ExecOptions,
     pub run: Option<RunView>,
+    /// Earlier runs of this tab, newest first (the run history strip above the results): up to
+    /// `PAST_RUNS_KEPT` unstarred ones, plus every starred one.
+    pub past_runs: Vec<PastRun>,
+    /// The current run is starred (it stays in the strip when the next run comes).
+    pub current_run_starred: bool,
     pub results_visible: bool,
     pub results_fraction: f32,
     /// Results beside the editor (`Some`) or the Settings default (`None`).
@@ -670,6 +675,8 @@ impl EditorTab {
             actual_plan: false,
             exec: ExecOptions::default(),
             run: None,
+            past_runs: Vec::new(),
+            current_run_starred: false,
             results_visible: true,
             results_fraction: 0.45,
             results_side: None,
@@ -871,9 +878,20 @@ pub enum RunViewState {
     Cancelled,
 }
 
+/// How many unstarred earlier runs a tab keeps.
+pub const PAST_RUNS_KEPT: usize = 5;
+
+/// An earlier run of a tab, kept with its results.
+pub struct PastRun {
+    pub run: RunView,
+    pub starred: bool,
+}
+
 pub struct RunView {
     pub id: RunId,
     pub started: Instant,
+    /// Wall-clock start, for the run history strip.
+    pub started_at: chrono::DateTime<chrono::Local>,
     pub elapsed: Duration,
     pub state: RunViewState,
     pub batches: usize,
@@ -905,6 +923,7 @@ impl RunView {
         Self {
             id,
             started: Instant::now(),
+            started_at: chrono::Local::now(),
             elapsed: Duration::ZERO,
             state: RunViewState::Running,
             batches: 0,
@@ -930,6 +949,18 @@ impl RunView {
     }
     pub fn has_error(&self) -> bool {
         self.messages.iter().any(|m| m.is_error)
+    }
+    /// Rows in every result set (the strip's count).
+    pub fn row_total(&self) -> u64 {
+        self.result_sets.iter().filter(|v| !v.is_plan).map(|v| v.rs.row_count() as u64).sum()
+    }
+    /// The strip's chip text: `14:02:11 · 3,313 rows · 30 ms`.
+    pub fn chip_label(&self) -> String {
+        let ms = self.elapsed.as_millis();
+        let time = if ms < 1000 { format!("{ms} ms") } else { format!("{:.1} s", self.elapsed.as_secs_f32()) };
+        let rows = self.row_total();
+        let what = if self.has_error() { "error".to_string() } else if self.result_sets.iter().all(|v| v.is_plan) { "no rows".to_string() } else { format!("{} row{}", fmt_count(rows), if rows == 1 { "" } else { "s" }) };
+        format!("{} · {what} · {time}", self.started_at.format("%H:%M:%S"))
     }
 }
 
