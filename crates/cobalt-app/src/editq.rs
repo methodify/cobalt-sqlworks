@@ -118,7 +118,11 @@ fn tab_index(state: &AppState, tab: TabId) -> Option<usize> {
 pub fn begin(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) -> Result<(), String> {
     let Some(t) = state.tabs.get(idx) else { return Err("no tab".into()) };
     let pg = t.profile.as_ref().map(|p| p.engine == cobalt_core::EngineFamily::Postgres).unwrap_or(false);
-    let Some(p) = t.profile.as_ref().filter(|p| p.is_file() || pg) else { return Err("Edit Data works on SQLite, DuckDB and PostgreSQL connections; SQL Server comes later.".into()) };
+    let tsql = t.profile.as_ref().map(|p| p.engine == cobalt_core::EngineFamily::Tds).unwrap_or(false);
+    let Some(p) = t.profile.as_ref() else { return Err("Edit Data needs a connected tab.".into()) };
+    if t.conn.capabilities().map(|c| c.read_only).unwrap_or(false) || p.options.read_only {
+        return Err("This connection is read-only (a SQL analytics endpoint, or opened read-only); its data cannot be edited.".into());
+    }
     let path = std::path::PathBuf::from(&p.server);
     let Some(run) = t.run.as_ref() else { return Err("Run a SELECT over one table first.".into()) };
     if run.is_live() {
@@ -126,10 +130,12 @@ pub fn begin(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) -> Result<(
     }
     let Some(view) = run.result_sets.get(set) else { return Err("No result set to edit.".into()) };
     let Some((schema, table)) = single_table_parts(&run.script) else { return Err("Edit Data needs a query over one table: SELECT … FROM table [WHERE …] [ORDER BY …] [LIMIT …].".into()) };
-    if schema.is_some() && !pg {
+    if schema.is_some() && !pg && !tsql {
         return Err("Edit Data needs the table by its bare name on a file database.".into());
     }
-    let table_cols = if pg {
+    // a server engine names the schema; the default one when the query does not
+    let schema = if tsql { Some(schema.unwrap_or_else(|| "dbo".to_string())) } else { schema };
+    let table_cols = if pg || tsql {
         // the table's columns and key from the tab's catalog snapshot
         let schema_name = schema.clone().unwrap_or_else(|| "public".to_string());
         let Some(cat) = t.catalog.as_deref() else { return Err("The catalog is still loading; try again in a moment.".into()) };
@@ -157,12 +163,12 @@ pub fn begin(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) -> Result<(
     let cols = &view.rs.columns;
     let find = |name: &str| cols.iter().position(|c| c.name.eq_ignore_ascii_case(name));
     let mut key: Vec<(String, usize)> = Vec::new();
-    if let Some(i) = find("rowid").filter(|_| !pg) {
+    if let Some(i) = find("rowid").filter(|_| !pg && !tsql) {
         key.push(("rowid".into(), i));
     } else {
         let pk: Vec<&str> = table_cols.iter().filter(|c| c.in_primary_key).map(|c| c.name.as_str()).collect();
         if pk.is_empty() {
-            return Err(if pg { format!("{table} has no primary key, so its rows cannot be addressed for editing.") } else { format!("{table} has no primary key: select rowid AS \"rowid\" with the columns to edit it.") });
+            return Err(if pg || tsql { format!("{table} has no primary key, so its rows cannot be addressed for editing.") } else { format!("{table} has no primary key: select rowid AS \"rowid\" with the columns to edit it.") });
         }
         for k in pk {
             match find(k) {
@@ -171,11 +177,17 @@ pub fn begin(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) -> Result<(
             }
         }
     }
-    let editable: Vec<usize> = cols.iter().enumerate().filter(|(_, c)| !c.name.eq_ignore_ascii_case("rowid") && table_cols.iter().any(|tc| tc.name.eq_ignore_ascii_case(&c.name))).map(|(i, _)| i).collect();
+    // identity and computed columns are the server's to fill
+    let editable: Vec<usize> = cols
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.name.eq_ignore_ascii_case("rowid") && table_cols.iter().any(|tc| tc.name.eq_ignore_ascii_case(&c.name) && !tc.is_identity && !tc.is_computed))
+        .map(|(i, _)| i)
+        .collect();
     if editable.is_empty() {
         return Err("None of the result's columns is a column of the table.".into());
     }
-    let edits = GridEdits { table, schema, pg, key, editable, ..Default::default() };
+    let edits = GridEdits { table, schema, pg, tsql, key, editable, ..Default::default() };
     if let Some(v) = state.tabs[idx].run.as_mut().and_then(|r| r.result_sets.get_mut(set)) {
         v.edits = Some(edits);
         v.grid.focused = true;
@@ -188,7 +200,7 @@ pub fn begin(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) -> Result<(
 pub fn open_table(state: &mut AppState, cx: &Ctx, profile: ProfileId, obj: &ObjectRef) {
     let Some(p) = state.library.profile(profile).cloned() else { return };
     let path = std::path::PathBuf::from(&p.server);
-    let has_pk = if p.engine == cobalt_core::EngineFamily::Postgres {
+    let has_pk = if matches!(p.engine, cobalt_core::EngineFamily::Postgres | cobalt_core::EngineFamily::Tds) {
         // the tree's cached columns when it has them; begin() reports a missing key otherwise
         state.library.servers.get(&profile).and_then(|s| s.db_nodes.get(&obj.database)).and_then(|d| d.columns.get(&obj.object_id.unwrap_or(0))).and_then(|l| l.get()).map(|cols| cols.iter().any(|c| c.in_primary_key)).unwrap_or(true)
     } else if p.engine == cobalt_core::EngineFamily::DuckDb {
@@ -197,16 +209,34 @@ pub fn open_table(state: &mut AppState, cx: &Ctx, profile: ProfileId, obj: &Obje
         cobalt_sqlite::open_read_only(&path).and_then(|c| cobalt_sqlite::table_columns(&c, &obj.name).map_err(|e| e.to_string())).map(|cols| cols.iter().any(|c| c.in_primary_key)).unwrap_or(false)
     };
     let q = crate::ops::quoted_object(Some(&p), obj);
-    let sql = if has_pk { format!("SELECT *\nFROM {q}\nLIMIT 1000") } else { format!("SELECT rowid AS \"rowid\", *\nFROM {q}\nLIMIT 1000") };
-    let idx = new_query_tab(state, cx, Some(profile), None, Some((format!("Edit {}", obj.name), sql)), true);
+    let sql = if p.engine == cobalt_core::EngineFamily::Tds {
+        let _ = has_pk; // begin() reports a table without a key
+        format!("SELECT TOP (1000) *\nFROM {q}")
+    } else if has_pk {
+        format!("SELECT *\nFROM {q}\nLIMIT 1000")
+    } else {
+        format!("SELECT rowid AS \"rowid\", *\nFROM {q}\nLIMIT 1000")
+    };
+    // a server tab opens on the table's database; a file has only one
+    let database = if p.is_file() { None } else { Some(obj.database.clone()).filter(|d| !d.is_empty()) };
+    let idx = new_query_tab(state, cx, Some(profile), database, Some((format!("Edit {}", obj.name), sql)), true);
     state.tabs[idx].edit_reopen = Some(0);
 }
 
 /// A SQL literal for a cell's text, typed by the column: numbers raw when they parse, bits as
 /// 1/0, everything else quoted; `None` is NULL.
-pub fn literal_in(t: &SqlType, v: Option<&str>, pg: bool) -> String {
+/// A SQL literal for a cell; with `tsql`, T-SQL's rules: `N'…'` for text (so Unicode survives), binary as `0x…`.
+pub fn literal_for(t: &SqlType, v: Option<&str>, pg: bool, tsql: bool) -> String {
     let Some(s) = v else { return "NULL".into() };
     let s = s.trim();
+    if tsql {
+        if matches!(t, SqlType::Binary { .. } | SqlType::VarBinary { .. } | SqlType::Image) && s.len() > 1 && s[..2].eq_ignore_ascii_case("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit()) {
+            return s.to_string();
+        }
+        if matches!(t, SqlType::NVarChar { .. } | SqlType::NChar { .. } | SqlType::NText | SqlType::Xml | SqlType::Json) {
+            return format!("N'{}'", s.replace('\'', "''"));
+        }
+    }
     let numeric = matches!(t, SqlType::TinyInt | SqlType::SmallInt | SqlType::Int | SqlType::BigInt | SqlType::Float | SqlType::Real | SqlType::Decimal { .. } | SqlType::Numeric { .. } | SqlType::Money | SqlType::SmallMoney);
     if matches!(t, SqlType::Bit) {
         return match s.to_ascii_lowercase().as_str() {
@@ -226,9 +256,10 @@ pub fn statements(view: &ResultSetView, fmt: &CellFormatter) -> Vec<String> {
     let Some(e) = view.edits.as_ref() else { return Vec::new() };
     let rs = &view.rs;
     let plain = cobalt_export::export_formatter(fmt);
-    let q = cobalt_sqlite::quote;
+    let tsql = e.tsql;
+    let q = |s: &str| if tsql { format!("[{}]", cobalt_core::bracket(s)) } else { cobalt_sqlite::quote(s) };
     let pg = e.pg;
-    let literal = |t: &SqlType, v: Option<&str>| literal_in(t, v, pg);
+    let literal = |t: &SqlType, v: Option<&str>| literal_for(t, v, pg, tsql);
     let table = match &e.schema {
         Some(s) => format!("{}.{}", q(s), q(&e.table)),
         None => q(&e.table),
@@ -286,7 +317,14 @@ pub fn save(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) {
     }
     let original = run.script.clone();
     let count = stmts.len();
-    let script = format!("BEGIN;\n{}\nCOMMIT;", stmts.join("\n"));
+    let tsql = view.edits.as_ref().map(|e| e.tsql).unwrap_or(false);
+    // T-SQL has no `BEGIN;`: a TRY/CATCH around one transaction, so any failed statement rolls
+    // back them all and the error reaches the Messages pane (works where XACT_ABORT is refused)
+    let script = if tsql {
+        format!("BEGIN TRY\n    BEGIN TRANSACTION;\n    {}\n    COMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\n    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n    THROW;\nEND CATCH;", stmts.join("\n    "))
+    } else {
+        format!("BEGIN;\n{}\nCOMMIT;", stmts.join("\n"))
+    };
     let mut old = t.run.take().expect("run");
     if let Some(e) = old.result_sets.get_mut(set).and_then(|v| v.edits.as_mut()) {
         e.saving = true;

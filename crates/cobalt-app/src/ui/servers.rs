@@ -967,7 +967,7 @@ fn object_node(ui: &mut Ui, dbn: &mut DbNode, theme: &Theme, p: &ConnectionProfi
             actions.push(TreeAction::CopyToDuckDb { profile: p.id, obj: obj.clone() });
             ui.close();
         }
-        if (p.is_file() || p.engine == cobalt_core::EngineFamily::Postgres) && obj.kind == ObjectKind::Table && ui.button(format!("{} Edit Data", icons::PENCIL_SIMPLE)).on_hover_text("The table in an editable grid: change cells, add and delete rows; nothing is written until Save.").clicked() {
+        if obj.kind == ObjectKind::Table && ui.button(format!("{} Edit Data", icons::PENCIL_SIMPLE)).on_hover_text("The table in an editable grid: change cells, add and delete rows; nothing is written until Save.").clicked() {
             actions.push(TreeAction::EditData { profile: p.id, obj: obj.clone() });
             ui.close();
         }

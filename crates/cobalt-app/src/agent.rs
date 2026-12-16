@@ -1746,7 +1746,13 @@ impl AgentApp for CobaltApp {
                 // the tree's Edit Data: {profile, table} → a tab selecting the table with its key, Edit Data on once it has run
                 let (Some(profile), Some(table)) = (arg_str(args, "profile"), arg_str(args, "table")) else { return ActionResult::BadArgs("profile and table are required".into()) };
                 let Some(p) = self.find_profile(&profile) else { return ActionResult::BadArgs(format!("no profile {profile}")) };
-                let obj = cobalt_core::ObjectRef { database: "main".into(), schema: String::new(), name: table, kind: cobalt_core::ObjectKind::Table, object_id: None };
+                // {profile, table: "name" | "schema.name", database?}
+                let (schema, name) = match table.split_once('.') {
+                    Some((s, n)) if !p.is_file() => (s.to_string(), n.to_string()),
+                    _ => (if p.is_file() { String::new() } else { p.engine.default_schema().to_string() }, table.clone()),
+                };
+                let database = arg_str(args, "database").or_else(|| p.database.clone()).unwrap_or_else(|| "main".into());
+                let obj = cobalt_core::ObjectRef { database, schema, name, kind: cobalt_core::ObjectKind::Table, object_id: None };
                 self.with_ctx(egui, |s, cx| crate::editq::open_table(s, cx, p.id, &obj));
                 ActionResult::with(&json!({"tab": self.state.active_tab}))
             }

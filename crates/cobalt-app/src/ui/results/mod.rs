@@ -70,7 +70,8 @@ pub struct ResultsArgs<'a> {
 
 pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
     let diff_tab = args.tab.local.as_ref().map(|l| l.diff.is_some()).unwrap_or(false);
-    let file_conn = args.tab.profile.as_ref().map(|p| p.is_file() || p.engine == cobalt_core::EngineFamily::Postgres).unwrap_or(false);
+    // Edit Data: every engine with a writable connection (begin() explains a refusal)
+    let file_conn = args.tab.profile.is_some() && args.tab.tabular.is_none() && args.tab.spark.is_none() && args.tab.local.is_none();
     let mut actions = Vec::new();
     let theme = args.theme;
     let tab = args.tab;

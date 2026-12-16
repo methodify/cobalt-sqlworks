@@ -1048,6 +1048,8 @@ pub struct GridEdits {
     pub schema: Option<String>,
     /// PostgreSQL: booleans are TRUE / FALSE, no rowid.
     pub pg: bool,
+    /// SQL Server, Azure SQL, Fabric: `[bracketed]` names, `N'…'` strings, TRY/CATCH transaction.
+    pub tsql: bool,
     /// Key columns (name, index in the result): `rowid` or the primary key.
     pub key: Vec<(String, usize)>,
     /// Result columns that are columns of the table (writable); `rowid` is not.

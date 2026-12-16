@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Edit Data on SQL Server, Azure SQL and Fabric SQL database.** The same staged grid as on
+  SQLite, DuckDB and PostgreSQL: change cells, add and delete rows, see the statements, Save in
+  one transaction (a TRY/CATCH around `BEGIN TRANSACTION`, so a refused change rolls back
+  everything and the error lands in Messages). Rows are addressed by the primary key; identity
+  and computed columns are left to the server; text goes in as `N'…'` so Unicode survives. The
+  tree's *Edit Data* opens `SELECT TOP (1000)` on the table's database. Read-only connections
+  (a SQL analytics endpoint) say so instead.
+
 ## 0.16.0 — 2026-11-11
 
 - **One Cobalt.** Opening a `.sql` (or any file) from Explorer while Cobalt is running hands
