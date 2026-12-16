@@ -126,6 +126,8 @@ pending). Map view for lat/long and WKT results. More themes, including high con
 
 **Backlog — A WebAssembly build.** Not planned, not ruled out: a browser build of Cobalt (a try-before-download demo, or Cobalt inside other web apps) is kept for future consideration.
 
+**Slate 12 — Move to GPUI (to revisit).** A port of the UI layer from egui to GPUI, kept at the end and revisited as the slates go; the evaluation, port estimate and revisit criteria are in `docs/research/gpui_evaluation.md`.
+
 **Backlog — Environments and safety.** An environment tag (Dev, Test, Prod, or custom) on server
 groups and connections, inherited down the tree. It drives the tab colour, a status-bar chip,
 confirm-before-write on Prod, refusal of UPDATE/DELETE without WHERE (overridable), an optional
@@ -141,7 +143,7 @@ ONLY`, SQLite and DuckDB read-only opens). *Why early:* small, and the AI slate 
 - **MCP server**: yes, in the released product, off by default, switched on by the user.
 - **New engines**: Kusto first; also DuckDB over the Quack protocol.
 - **Directive syntax**: comments in the SQL.
-- **Added 2026-12-16**: dacpac and bacpac as Slate 11; a WebAssembly build to the backlog for future consideration.
+- **Added 2026-12-16**: dacpac and bacpac as Slate 11; a WebAssembly build to the backlog for future consideration; a move to GPUI as Slate 12, revisited as we go.
 
 ## 6. Not taking
 
