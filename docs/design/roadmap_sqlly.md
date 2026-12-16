@@ -1,8 +1,8 @@
 # Feature roadmap, informed by SQLly
 
-*Status: draft for the founder, 2026-12-16. Compares Cobalt 0.16.0 with SQLly 1.58.4
-(https://sqlly.app, 709 pages and about 35 screenshots reviewed) and proposes the feature slates
-to work through next. Nothing here is decided; §5 lists the calls that are the founder's.*
+*Status: approved by the founder on 2026-12-16 with the changes recorded in §5 (decision D014).
+Compares Cobalt 0.16.0 with SQLly 1.58.4 (https://sqlly.app, 709 pages and about 35 screenshots
+reviewed) and sets the order of the feature slates to work through next.*
 
 ## 1. What SQLly is
 
@@ -68,7 +68,7 @@ plan summary, the Edit Row form, conditional formatting and the notebook shell.
 | Connections | Import from DataGrip, DBeaver, pgAdmin and others; Azure discovery with firewall rule; SSH tunnels; JDBC strings; MySQL, ClickHouse, Kusto | Medium: Kusto (Eventhouse) is high |
 | Polish | 12 themes plus high contrast; 10 languages; pop-out dialogs; feedback with annotated screenshot | Low to medium |
 
-## 4. Proposed slates, in order
+## 4. The slates, in order
 
 Each slate is about one to two weeks of the pace so far.
 
@@ -87,59 +87,56 @@ estimate error; heaviest path; minimap; operators table; side-by-side compare of
 Parse SET STATISTICS IO/TIME output into a table. Import PostgreSQL and DuckDB EXPLAIN into the
 same view. *Later:* Query Store insights.
 
-**Slate 3 — Environments and safety.** An environment tag (Dev, Test, Prod, or custom) on server
-groups and connections, inherited down the tree. It drives the tab colour, a status-bar chip,
-confirm-before-write on Prod, refusal of UPDATE/DELETE without WHERE (overridable), an optional
-auto-rollback wrap, and server-enforced read-only (ApplicationIntent, `SET TRANSACTION READ
-ONLY`, SQLite and DuckDB read-only opens). *Why early:* small, and the AI slate needs it.
-
-**Slate 4 — IntelliSense that knows the data.** Distinct values after `col =` / `IN (`, cached per
+**Slate 3 — IntelliSense that knows the data.** Distinct values after `col =` / `IN (`, cached per
 column. Whole JOIN conditions from foreign keys. Alias generation styles. A parameter strip for
 `@name` / `:name` / `?` placeholders (the planned `@param` prompt). Optionally, a "this suggestion
 is wrong" report that files a test case.
 
-**Slate 5 — Queries that remember their view.** `-- cobalt chart …`, `-- cobalt pivot …`,
+**Slate 4 — Queries that remember their view.** `-- cobalt chart …`, `-- cobalt pivot …`,
 `-- cobalt format …`, `-- cobalt layout …` comments: written when the view changes, applied when
 the file runs, completed as you type `-- cobalt`. Result layouts: stacked (today), tabs, canvas.
-This is the place where charts, Explore and number formats become portable.
+This is the place where charts, Explore and number formats become portable. The syntax is decided: comments in the SQL (`-- cobalt …`), not a sidecar file.
 
-**Slate 6 — AI, bring your own model.** Off by default. Providers: Ollama first, then an
-OpenAI-compatible endpoint and Anthropic. Explain an error and propose a fix, parsed before it is
-offered. Explain a query or plan. NL→SQL against the catalog. An MCP server so coding agents can
-query through Cobalt: read-only by default, refuses Prod environments, row caps, writes come back
-to the app as proposals. Per-connection instruction files.
-
-**Slate 7 — Fabric Studio for Cobalt.** A workspace inventory (items, what Cobalt can do with
+**Slate 5 — Fabric Studio for Cobalt.** A workspace inventory (items, what Cobalt can do with
 each, copy as CSV / Markdown). Schema drift between a lakehouse's Delta tables and its SQL
 analytics endpoint. Lineage between items from their definitions. Query Insights and capacity
 usage (already designed in `fabric_explorer.md` §7). *Why it ranks this high:* it is the area
 where Cobalt should be the best tool there is.
 
-**Slate 8 — DBA basics for SQL Server.** Activity monitor (sessions, blocking chains, waits,
+**Slate 6 — DBA basics for SQL Server.** Activity monitor (sessions, blocking chains, waits,
 expensive queries, kill as script). A built-in server dashboard template on the existing
 dashboards (sessions, blocking, throughput, cache hit, page life). Deploy cart (collect objects
 across connections, one ordered script).
 
-**Slate 9 — Notebooks, part 2.** Named cells that reference each other (`{{orders}}`) through
+**Slate 7 — Notebooks, part 2.** Named cells that reference each other (`{{orders}}`) through
 the local engine, with staleness and run-what-changed. KPI cells. Cross-filtering between chart
 cells. A present mode over a notebook or a dashboard. Honest banners on capped results.
 
-**Slate 10 — Reach.** Import connections from DataGrip, DBeaver, pgAdmin and SSMS registered
-servers. Azure SQL discovery by subscription with the firewall-rule prompt. SSH tunnels. Kusto
-for Fabric Eventhouse. LocalDB over named pipes and account-scoped Entra tokens (both already
+**Slate 8 — Reach.** Import connections from DataGrip, DBeaver, pgAdmin and SSMS registered
+servers. Azure SQL discovery by subscription with the firewall-rule prompt. SSH tunnels. **Kusto** for Fabric Eventhouse (first of the new engines). **DuckDB over the Quack protocol** (remote DuckDB). LocalDB over named pipes and account-scoped Entra tokens (both already
 pending). Map view for lat/long and WKT results. More themes, including high contrast.
 
-## 5. The founder's calls
+**The MCP server** ships in this slate too, in release builds, off by default with a Settings switch: coding agents query through Cobalt, read-only by default, row caps, writes come back to the app as proposals for the user to confirm.
 
-- **Order of the slates.** The list above ranks daily value and fit; Slate 7 (Fabric) could go
-  earlier if Fabric users are the priority.
-- **Non-goals to revisit.** Schema compare was declared a non-goal; SQLly's version (risk column,
-  rollback script, snapshots) is good enough to reconsider. Source control (SQLly's git-backed
-  query library) and SQL Agent stay out per D002 unless the founder says otherwise.
-- **AI scope.** Which providers first, and whether the MCP server ships in release builds.
-- **New engines.** MySQL / MariaDB and ClickHouse are SQLly's breadth; Kusto is the one that fits
-  Cobalt's Microsoft focus.
-- **Directive syntax.** `-- cobalt …` comments in the SQL, or a sidecar file beside it.
+**Slate 9 — AI.** Direction to be reset by the founder, who has work on other projects that may be adopted here; the earlier bring-your-own-model sketch (Ollama first, validated error fixes, NL→SQL, per-connection instructions) is kept only as a starting point. Off by default whatever the shape.
+
+**Slate 10 — Schema compare, source control and SQL Agent.** These were non-goals (D002, product design) and are now in scope (D014). Schema compare: two databases, a database and a snapshot, or two snapshots; a change list with kind, object and risk (breaking or not); drops opt-in; deployment and rollback scripts. Source control: a query library in a folder that is a git repository, with the changed-file list, diffs and commit from inside Cobalt. SQL Agent: jobs, steps, schedules, history, start and stop, alerts and operators on SQL Server and Azure SQL Managed Instance.
+
+**Backlog — Environments and safety.** An environment tag (Dev, Test, Prod, or custom) on server
+groups and connections, inherited down the tree. It drives the tab colour, a status-bar chip,
+confirm-before-write on Prod, refusal of UPDATE/DELETE without WHERE (overridable), an optional
+auto-rollback wrap, and server-enforced read-only (ApplicationIntent, `SET TRANSACTION READ
+ONLY`, SQLite and DuckDB read-only opens). *Why early:* small, and the AI slate needs it.
+
+## 5. The founder's calls (2026-12-16)
+
+- **Order**: as proposed, except Environments and safety goes to the backlog and AI moves after
+  Reach. Schema compare, source control and SQL Agent are added as the last slate.
+- **Non-goals reversed**: schema compare, source control and SQL Agent are in scope (D014).
+- **AI**: direction deferred; the founder will bring ideas from other projects.
+- **MCP server**: yes, in the released product, off by default, switched on by the user.
+- **New engines**: Kusto first; also DuckDB over the Quack protocol.
+- **Directive syntax**: comments in the SQL.
 
 ## 6. Not taking
 

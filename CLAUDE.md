@@ -69,13 +69,14 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
 - UI modules return actions or call `ops::*` with `(&mut AppState, &Ctx)`; effects live in `ops.rs`.
 - Every interactive custom widget gets `widget_info` (a11y label) so agents can drive it by label
   (`"server: local"`, `"tab SQLQuery_1"`, `"column id"`, `"filter id"`).
-- Decisions D001–D008 are settled; don't re-litigate. Founder's scope answers are in D002.
+- Decisions D001–D008 are settled; don't re-litigate. Founder's scope answers are in D002, amended by D014.
 
 ## Scope framing (from the founder, 2026-09-16)
 
 - V1: connection library, object explorer, editor, streaming grid, exports incl. Parquet/Arrow/Delta,
   plan viewer, history, light/dark, egui_agent. V2: SQL-only notebooks, dashboards, Edit Data, column
   profiler, DataFusion local re-query, BYO-model AI, DuckDB/SQLite/PostgreSQL. Out: extension marketplace,
-  source control, Jupyter kernels, Agent, dacpac, telemetry.
+  Jupyter kernels, dacpac, telemetry. (Source control, SQL Agent and schema compare came in with D014.)
+- Roadmap: `docs/design/roadmap_sqlly.md` §4 is the slate order.
 - Platform priority: Windows > Linux > macOS. macOS tuning later via an Aspen-bussed agent on a MacBook.
 - Entra: founder registers the app; **stop and coordinate with him before live Fabric/Entra testing.**
