@@ -87,6 +87,9 @@ struct Delegate<'a> {
     edits: Option<&'a mut GridEdits>,
     /// Rows of the result set; rows from here on are inserted rows.
     data_rows: usize,
+    /// Conditional formatting: rules by column index, and each such column's (min, max).
+    cond: std::collections::HashMap<usize, Vec<cobalt_core::condfmt::CondRule>>,
+    cond_ranges: std::collections::HashMap<usize, (f64, f64)>,
 }
 
 impl Delegate<'_> {
@@ -267,7 +270,26 @@ impl TableDelegate for Delegate<'_> {
             (false, Some(c)) => c,
             _ => bg,
         };
+        // conditional formatting (not on a selected cell, an edited one or an inserted row)
+        let style = match self.cond.get(&col) {
+            Some(rules) if !selected && edit_tint.is_none() && row < self.data_rows => {
+                let null = self.rs.is_null(row, col);
+                let text = self.rs.cell_text(row, col, self.fmt);
+                Some(cobalt_core::condfmt::cell_style(rules, self.rs.cell_value(row, col).as_f64(), &text, null, self.cond_ranges.get(&col).copied()))
+            }
+            _ => None,
+        };
+        let rgb = |c: cobalt_core::condfmt::Rgb, a: u8| Color32::from_rgba_unmultiplied(c.0, c.1, c.2, a);
+        let bg = match style.and_then(|s| s.fill) {
+            Some(f) => rgb(f, if self.theme.is_dark() { 150 } else { 200 }),
+            None => bg,
+        };
         painter.rect_filled(rect, 0.0, bg);
+        if let Some((share, c)) = style.and_then(|s| s.bar) {
+            let w = (rect.width() - 4.0) * share as f32;
+            let bar = egui::Rect::from_min_size(rect.min + Vec2::new(2.0, 3.0), Vec2::new(w.max(1.0), rect.height() - 6.0));
+            painter.rect_filled(bar, 2.0, rgb(c, 110));
+        }
         if self.find_current == Some((row, col)) {
             painter.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(1.5, self.theme.warning), egui::StrokeKind::Inside);
         }
@@ -305,7 +327,11 @@ impl TableDelegate for Delegate<'_> {
             None => (self.rs.is_null(row, col), self.rs.cell_text(row, col, self.fmt)),
         };
         let deleted_row = self.edits.as_ref().map(|e| e.deleted.contains(&row)).unwrap_or(false);
-        let color = if is_null { self.theme.null_text } else { self.theme.text };
+        let color = match style.and_then(|s| s.text) {
+            Some(t) if !is_null => Color32::from_rgb(t.0, t.1, t.2),
+            _ if is_null => self.theme.null_text,
+            _ => self.theme.text,
+        };
         let right = self.rs.columns[col].sql_type.right_align();
         let text_rect = rect.shrink2(Vec2::new(6.0, 0.0));
         let clip = painter.with_clip_rect(text_rect.intersect(painter.clip_rect()));
@@ -537,7 +563,33 @@ pub fn show(ui: &mut Ui, mut args: GridArgs<'_>) -> Vec<GridAction> {
     let totals = args.grid.totals.as_ref().map(|t| (t.kind.label().to_string(), t.values.clone()));
     let has_totals = totals.is_some();
 
+    // conditional formatting: the rules by column, and the ranges scales and bars need (over the
+    // visible rows, recomputed when the view or the row count changes)
+    let cond: std::collections::HashMap<usize, Vec<cobalt_core::condfmt::CondRule>> = rs.columns.iter().enumerate().filter_map(|(i, c)| args.grid.cond_formats.get(&c.name).filter(|r| !r.is_empty()).map(|r| (i, r.clone()))).collect();
+    let want: Vec<usize> = cond.iter().filter(|(_, r)| r.iter().any(|x| x.needs_range())).map(|(i, _)| *i).collect();
+    let key = (rs.generation(), rs.visible_count());
+    if !want.is_empty() && ((args.grid.cond_ranges.0, args.grid.cond_ranges.1) != key || want.iter().any(|c| !args.grid.cond_ranges.2.contains_key(c))) {
+        let mut ranges = std::collections::HashMap::new();
+        let n = rs.visible_count().min(2_000_000);
+        for &c in &want {
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for r in 0..n {
+                if let Some(v) = rs.cell_value(r, c).as_f64() {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+            }
+            if lo.is_finite() {
+                ranges.insert(c, (lo, hi));
+            }
+        }
+        args.grid.cond_ranges = (key.0, key.1, ranges);
+    }
+    let cond_ranges = args.grid.cond_ranges.2.clone();
     let mut delegate = Delegate {
+        cond,
+        cond_ranges,
         tint: args.row_tint.clone(),
         edits: args.edits.as_deref_mut(),
         data_rows,

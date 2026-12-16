@@ -1537,6 +1537,43 @@ impl AgentApp for CobaltApp {
                         let err = t.run.as_ref().and_then(|r| r.result_sets.get(set)).and_then(|v| v.grid.builder.as_ref()).and_then(|b| b.error.clone());
                         ActionResult::with(&json!({"error": err, "text": t.text, "visible": t.run.as_ref().and_then(|r| r.result_sets.get(set)).map(|v| v.rs.visible_count())}))
                     }
+                    // {action: cond_format, column, rule?: {kind: scale|bars|highlight, op?, value?, value2?, color?, low?, high?, text?: bool}, clear?: bool}
+                    "cond_format" => {
+                        use cobalt_core::condfmt::{CmpOp, CondRule, Rgb};
+                        let Some(column) = arg_str(args, "column") else { return ActionResult::BadArgs("column is required".into()) };
+                        let Some(v) = self.state.tabs.get_mut(i).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) else { return ActionResult::BadArgs("no result set".into()) };
+                        let list = v.grid.cond_formats.entry(column).or_default();
+                        if args.and_then(|a| a.get("clear")).and_then(|v| v.as_bool()).unwrap_or(false) {
+                            list.clear();
+                        }
+                        if let Some(r) = args.and_then(|a| a.get("rule")) {
+                            let s = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let color = |k: &str, d: Rgb| Rgb::parse(&s(k)).unwrap_or(d);
+                            let rule = match s("kind").as_str() {
+                                "scale" => CondRule::Scale { low: color("low", Rgb::WHITE), high: color("high", Rgb::RED) },
+                                "bars" => CondRule::Bars { color: color("color", Rgb::BLUE) },
+                                _ => {
+                                    let c = color("color", Rgb::RED);
+                                    let text = r.get("text").and_then(|v| v.as_bool()).unwrap_or(false);
+                                    CondRule::Highlight { op: CmpOp::parse(&s("op")).unwrap_or(CmpOp::Gt), value: s("value"), value2: s("value2"), fill: (!text).then_some(c), text: text.then_some(c) }
+                                }
+                            };
+                            list.push(rule);
+                        }
+                        egui.request_repaint();
+                        ActionResult::ok()
+                    }
+                    // {action: cell_style, row, col} → the conditional style the grid draws
+                    "cell_style" => {
+                        let (row, col) = (arg_usize(args, "row").unwrap_or(0), arg_usize(args, "col").unwrap_or(0));
+                        let Some(v) = self.state.tabs.get(i).and_then(|t| t.run.as_ref()).and_then(|r| r.result_sets.get(set)) else { return ActionResult::BadArgs("no result set".into()) };
+                        let Some(c) = v.rs.columns.get(col) else { return ActionResult::BadArgs("col out of range".into()) };
+                        let rules = v.grid.cond_formats.get(&c.name).cloned().unwrap_or_default();
+                        let text = v.rs.cell_text(row, col, &self.state.formatter);
+                        let st = cobalt_core::condfmt::cell_style(&rules, v.rs.cell_value(row, col).as_f64(), &text, v.rs.is_null(row, col), v.grid.cond_ranges.2.get(&col).copied());
+                        let hex = |c: cobalt_core::condfmt::Rgb| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+                        ActionResult::with(&json!({"fill": st.fill.map(hex), "text": st.text.map(hex), "bar": st.bar.map(|(s, c)| json!([s, hex(c)]))}))
+                    }
                     // {action: row_form, row} → open the Edit Row form (loads the table's keys)
                     "row_form" => {
                         let row = arg_usize(args, "row").unwrap_or(0);

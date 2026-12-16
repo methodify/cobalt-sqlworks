@@ -1,6 +1,7 @@
 //! The results area under an editor: Results / Messages / Plan tabs, stacked result sets,
 //! the fetch-more bar, the cell viewer, and the per-grid context menu.
 
+pub mod condfmt;
 pub mod filters;
 pub mod rowform;
 pub mod chart;
@@ -535,6 +536,14 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                                             _ => {}
                                         }
                                     }
+                                    if let Some((_, c)) = view.grid.anchor.filter(|(_, c)| *c < view.rs.columns.len()) {
+                                        let b = ui.button(format!("Conditional formatting of {}…", view.rs.columns[c].name));
+                                        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "grid conditional formatting"));
+                                        if b.on_hover_text("Colour scales, data bars and highlight rules for this column").clicked() {
+                                            view.grid.cond_dialog = Some(crate::state::CondDialog::new(c));
+                                            close = true;
+                                        }
+                                    }
                                     if ui.button("Filter builder…").on_hover_text("Conditions with AND and OR groups; Apply to Query writes them into the WHERE clause").clicked() {
                                         let b = crate::state::FilterBuilder::from_view(&view.grid.view);
                                         view.grid.builder = Some(if b.all.is_empty() && b.any.is_empty() { crate::state::FilterBuilder { all: vec![crate::state::FilterCond { column: view.grid.anchor.map(|(_, c)| c).unwrap_or(0), ..Default::default() }], ..b } } else { b });
@@ -678,6 +687,7 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
         filters::top_values_window(ui.ctx(), tab.id, set, view, theme, &mut actions);
         filters::builder_window(ui.ctx(), tab.id, set, view, theme, can_query, &mut actions);
         rowform::row_form_window(ui.ctx(), tab.id, set, view, theme, args.fmt, &mut actions);
+        condfmt::cond_window(ui.ctx(), tab.id, set, view, theme);
     }
     actions
 }

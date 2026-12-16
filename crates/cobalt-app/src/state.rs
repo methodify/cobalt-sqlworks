@@ -1222,6 +1222,24 @@ pub struct GridState {
     pub builder: Option<FilterBuilder>,
     /// The Edit Row form, on this visible row (context menu → Edit row…).
     pub row_form: Option<usize>,
+    /// Conditional formatting rules by column name (context menu → Conditional formatting…).
+    pub cond_formats: std::collections::BTreeMap<String, Vec<cobalt_core::condfmt::CondRule>>,
+    /// The conditional formatting dialog, on this column.
+    pub cond_dialog: Option<CondDialog>,
+    /// Each formatted column's (min, max) over the visible rows, for (view generation, rows).
+    pub cond_ranges: (u64, usize, std::collections::HashMap<usize, (f64, f64)>),
+}
+
+/// The conditional formatting dialog's draft of a new rule.
+#[derive(Clone, Debug)]
+pub struct CondDialog {
+    pub column: usize,
+    pub kind: usize,
+    pub op: cobalt_core::condfmt::CmpOp,
+    pub value: String,
+    pub value2: String,
+    pub color: usize,
+    pub text_only: bool,
 }
 
 /// One column's most frequent values (see `ResultSet::top_values`).

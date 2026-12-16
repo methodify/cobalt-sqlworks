@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Conditional formatting.** Right-click a cell › *Conditional formatting of …*: a colour scale
+  (white → red, green → red…) over the column's range, data bars, or highlight rules (>, ≥, <, ≤,
+  =, ≠, between, contains, is NULL) that colour the cell or its text. Scales and bars span the
+  lowest to highest value in the visible rows, so filtering re-ranges them. Rules follow the
+  column by name; the values themselves are untouched.
 - **Edit Row form, referenced and related rows.** Right-click a cell › *Edit row…* shows the row as
   a form: each column's type, nullability and key flags, Previous / Next, and with Edit Data on,
   editable fields (with NULL and Now buttons) that stage into the grid's changes. A foreign-key
