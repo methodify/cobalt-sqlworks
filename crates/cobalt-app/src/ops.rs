@@ -2624,6 +2624,12 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
         ResultsAction::PopOut { set } => pop_out_result(state, idx, set),
         ResultsAction::OpenInExcel { set, selection_only } => open_in_excel(state, cx, idx, set, selection_only),
         ResultsAction::ShowPastRun(i) => show_past_run(state, idx, i),
+        ResultsAction::TransformCells { set, transform } => {
+            let n = crate::editq::transform_cells(state, idx, set, transform);
+            if n == 0 {
+                cx.toast(ToastKind::Info, "Nothing to change: select editable cells (identity, computed and key columns stay as they are).");
+            }
+        }
         ResultsAction::LoadLinks { set } => load_links(state, cx, idx, set),
         ResultsAction::OpenLink { set, row, link } => open_link(state, cx, idx, set, row, link),
         ResultsAction::TopValueFilter { set, column, value, exclude } => top_value_filter(state, cx, idx, set, column, value, exclude),

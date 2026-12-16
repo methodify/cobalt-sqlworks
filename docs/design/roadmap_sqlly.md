@@ -72,7 +72,7 @@ plan summary, the Edit Row form, conditional formatting and the notebook shell.
 
 Each slate is about one to two weeks of the pace so far.
 
-**Slate 1 — The grid, part 2.** Run history strip per tab (current and earlier runs, star,
+**Slate 1 — The grid, part 2.** *(Built 2026-12-17, unreleased: Edit Data on SQL Server, run history, Top values, the filter builder with Apply to Query, the Edit Row form with referenced and related rows, conditional formatting, cell transforms.)* Run history strip per tab (current and earlier runs, star,
 reopen). Top values with click-to-filter (from the profile we already compute). Filter builder
 with AND/OR groups and *Apply to Query*. Open referenced row through a foreign key. Edit Row
 form with FK lookups and related rows. Conditional formatting (rules, colour scales, data bars)

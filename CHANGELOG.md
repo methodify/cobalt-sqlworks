@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Cell transforms in Edit Data.** Select cells, right-click › *Transform cells*: UPPER, lower and
+  Title case, trim, remove accents, set to NULL, new UUID, current date and time. Key, identity
+  and computed columns are left alone; the changes are staged like any other edit.
 - **Conditional formatting.** Right-click a cell › *Conditional formatting of …*: a colour scale
   (white → red, green → red…) over the column's range, data bars, or highlight rules (>, ≥, <, ≤,
   =, ≠, between, contains, is NULL) that colour the cell or its text. Scales and bars span the

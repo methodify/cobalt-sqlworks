@@ -225,6 +225,113 @@ pub fn open_table(state: &mut AppState, cx: &Ctx, profile: ProfileId, obj: &Obje
 
 /// A SQL literal for a cell's text, typed by the column: numbers raw when they parse, bits as
 /// 1/0, everything else quoted; `None` is NULL.
+/// Edit Data's cell transforms (the grid's context menu › Transform).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transform {
+    Upper,
+    Lower,
+    Title,
+    Trim,
+    RemoveAccents,
+    Null,
+    NewUuid,
+    Now,
+}
+
+impl Transform {
+    pub const ALL: [Transform; 8] = [Transform::Upper, Transform::Lower, Transform::Title, Transform::Trim, Transform::RemoveAccents, Transform::Null, Transform::NewUuid, Transform::Now];
+    pub fn label(self) -> &'static str {
+        match self {
+            Transform::Upper => "UPPER CASE",
+            Transform::Lower => "lower case",
+            Transform::Title => "Title Case",
+            Transform::Trim => "Trim spaces",
+            Transform::RemoveAccents => "Remove accents",
+            Transform::Null => "Set to NULL",
+            Transform::NewUuid => "New UUID",
+            Transform::Now => "Current date and time",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Transform> {
+        Some(match s {
+            "upper" => Transform::Upper,
+            "lower" => Transform::Lower,
+            "title" => Transform::Title,
+            "trim" => Transform::Trim,
+            "accents" => Transform::RemoveAccents,
+            "null" => Transform::Null,
+            "uuid" => Transform::NewUuid,
+            "now" => Transform::Now,
+            _ => return None,
+        })
+    }
+    /// The new value of a cell (`None` = NULL).
+    pub fn apply(self, current: Option<&str>, t: &SqlType) -> Option<String> {
+        match self {
+            Transform::Null => None,
+            Transform::NewUuid => Some(uuid::Uuid::new_v4().to_string()),
+            Transform::Now => {
+                let now = chrono::Local::now();
+                Some(match t {
+                    SqlType::Date => now.format("%Y-%m-%d").to_string(),
+                    SqlType::Time { .. } => now.format("%H:%M:%S").to_string(),
+                    _ => now.format("%Y-%m-%d %H:%M:%S").to_string(),
+                })
+            }
+            _ => {
+                let v = current?;
+                Some(match self {
+                    Transform::Upper => v.to_uppercase(),
+                    Transform::Lower => v.to_lowercase(),
+                    Transform::Title => v.split(' ').map(|w| {
+                        let mut c = w.chars();
+                        match c.next() {
+                            Some(f) => f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase(),
+                            None => String::new(),
+                        }
+                    }).collect::<Vec<_>>().join(" "),
+                    Transform::Trim => v.trim().to_string(),
+                    _ => strip_accents(v),
+                })
+            }
+        }
+    }
+}
+
+/// Latin letters with diacritics to their base letters (é → e, ß stays, ø → o).
+fn strip_accents(s: &str) -> String {
+    const FROM: &str = "ÀÁÂÃÄÅàáâãäåÇçÈÉÊËèéêëÌÍÎÏìíîïÑñÒÓÔÕÖØòóôõöøÙÚÛÜùúûüÝýÿŠšŽžČčĆćĐđŁłŃńŚśŹźŻżĘęĄą";
+    const TO: &str = "AAAAAAaaaaaaCcEEEEeeeeIIIIiiiiNnOOOOOOooooooUUUUuuuuYyySsZzCcCcDdLlNnSsZzZzEeAa";
+    let map: std::collections::HashMap<char, char> = FROM.chars().zip(TO.chars()).collect();
+    s.chars().map(|c| *map.get(&c).unwrap_or(&c)).collect()
+}
+
+/// Apply a transform to every selected, editable cell of a set (data rows only).
+pub fn transform_cells(state: &mut AppState, idx: usize, set: usize, tr: Transform) -> usize {
+    let fmt = state.formatter.clone();
+    let plain = cobalt_export::export_formatter(&fmt);
+    let Some(v) = state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) else { return 0 };
+    let rs = v.rs.clone();
+    let rows = rs.visible_count();
+    let Some((rr, cc)) = v.grid.selection.resolve(rows, rs.column_count()).or_else(|| v.grid.anchor.map(|(r, c)| (r..=r, c..=c))) else { return 0 };
+    let Some(e) = v.edits.as_mut() else { return 0 };
+    let mut n = 0;
+    for r in rr.clone() {
+        for c in cc.clone() {
+            if r >= rows || !e.editable.contains(&c) || e.deleted.contains(&r) {
+                continue;
+            }
+            let cur = e.current(&rs, &plain, r, c);
+            let next = tr.apply(cur.as_deref(), &rs.columns[c].sql_type);
+            if next != cur {
+                e.set_cell(&rs, &plain, r, c, next);
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 /// A SQL literal for a cell; with `tsql`, T-SQL's rules: `N'…'` for text (so Unicode survives), binary as `0x…`.
 pub fn literal_for(t: &SqlType, v: Option<&str>, pg: bool, tsql: bool) -> String {
     let Some(s) = v else { return "NULL".into() };
@@ -399,5 +506,23 @@ mod tests {
         assert_eq!(single_table("SELECT * FROM customers; SELECT 1"), None);
         assert_eq!(single_table("SELECT * FROM (SELECT * FROM customers)"), None);
         assert_eq!(single_table("SELECT a, b FROM t1, t2"), None);
+    }
+}
+
+#[cfg(test)]
+mod transform_tests {
+    use super::*;
+
+    #[test]
+    fn transforms() {
+        let t = SqlType::NVarChar { len: None };
+        assert_eq!(Transform::Upper.apply(Some("abc"), &t).as_deref(), Some("ABC"));
+        assert_eq!(Transform::Title.apply(Some("hello wORLD"), &t).as_deref(), Some("Hello World"));
+        assert_eq!(Transform::Trim.apply(Some("  x "), &t).as_deref(), Some("x"));
+        assert_eq!(Transform::RemoveAccents.apply(Some("Crème brûlée, Łódź"), &t).as_deref(), Some("Creme brulee, Lodz"));
+        assert_eq!(Transform::Null.apply(Some("x"), &t), None);
+        assert_eq!(Transform::Upper.apply(None, &t), None);
+        assert_eq!(Transform::NewUuid.apply(None, &SqlType::UniqueIdentifier).map(|s| s.len()), Some(36));
+        assert_eq!(Transform::Now.apply(None, &SqlType::Date).map(|s| s.len()), Some(10));
     }
 }

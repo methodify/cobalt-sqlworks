@@ -1563,6 +1563,13 @@ impl AgentApp for CobaltApp {
                         egui.request_repaint();
                         ActionResult::ok()
                     }
+                    // {action: transform, transform: upper|lower|title|trim|accents|null|uuid|now} → over the selection (Edit Data)
+                    "transform" => {
+                        let Some(tr) = arg_str(args, "transform").and_then(|s| crate::editq::Transform::parse(&s)) else { return ActionResult::BadArgs("transform is required".into()) };
+                        let n = crate::editq::transform_cells(&mut self.state, i, set, tr);
+                        egui.request_repaint();
+                        ActionResult::with(&json!({"changed": n}))
+                    }
                     // {action: cell_style, row, col} → the conditional style the grid draws
                     "cell_style" => {
                         let (row, col) = (arg_usize(args, "row").unwrap_or(0), arg_usize(args, "col").unwrap_or(0));

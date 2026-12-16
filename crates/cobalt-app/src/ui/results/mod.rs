@@ -24,6 +24,8 @@ use grid::GridAction;
 #[derive(Debug, Clone)]
 pub enum ResultsAction {
     FetchMore { rows: Option<u64> },
+    /// Edit Data: transform the selected cells.
+    TransformCells { set: usize, transform: crate::editq::Transform },
     /// Load the result's table links (foreign keys both ways) if not loaded yet.
     LoadLinks { set: usize },
     /// Open a referenced or related row in a new tab.
@@ -543,6 +545,17 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                                             view.grid.cond_dialog = Some(crate::state::CondDialog::new(c));
                                             close = true;
                                         }
+                                    }
+                                    // Edit Data: transforms over the selected cells
+                                    if view.edits.is_some() {
+                                        ui.menu_button("Transform cells", |ui| {
+                                            for tr in crate::editq::Transform::ALL {
+                                                if ui.button(tr.label()).clicked() {
+                                                    actions.push(ResultsAction::TransformCells { set, transform: tr });
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
                                     }
                                     if ui.button("Filter builder…").on_hover_text("Conditions with AND and OR groups; Apply to Query writes them into the WHERE clause").clicked() {
                                         let b = crate::state::FilterBuilder::from_view(&view.grid.view);
