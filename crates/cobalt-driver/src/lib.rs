@@ -138,6 +138,13 @@ pub trait Connection: Send {
     async fn list_parameters(&mut self, obj: &ObjectRef) -> Result<Vec<ParameterInfo>>;
     async fn list_indexes(&mut self, obj: &ObjectRef) -> Result<Vec<IndexInfo>>;
     async fn list_keys(&mut self, obj: &ObjectRef) -> Result<Vec<KeyInfo>>;
+    /// Foreign keys of other tables that point at `obj` (its "related rows"). In each result,
+    /// `columns` are the referencing table's columns and `references` holds that referencing
+    /// table with the columns of `obj` it points at. Empty where the engine cannot tell.
+    async fn list_referencing(&mut self, obj: &ObjectRef) -> Result<Vec<KeyInfo>> {
+        let _ = obj;
+        Ok(Vec::new())
+    }
     /// Full catalog snapshot for completion (objects + columns for tables/views).
     async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog>;
     /// T-SQL for "Script as ...".

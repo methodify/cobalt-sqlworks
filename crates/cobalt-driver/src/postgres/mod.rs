@@ -915,6 +915,28 @@ impl Connection for PostgresConnection {
             .collect())
     }
 
+    async fn list_referencing(&mut self, obj: &ObjectRef) -> Result<Vec<KeyInfo>> {
+        let sql = format!(
+            "SELECT k.conname, cn.nspname, c.relname, \
+             (SELECT string_agg(a.attname, ',' ORDER BY ord) FROM unnest(k.conkey) WITH ORDINALITY u(attnum, ord) JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.attnum), \
+             (SELECT string_agg(a.attname, ',' ORDER BY ord) FROM unnest(k.confkey) WITH ORDINALITY u(attnum, ord) JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.attnum), c.oid \
+             FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace \
+             JOIN pg_class t ON t.oid = k.confrelid JOIN pg_namespace tn ON tn.oid = t.relnamespace \
+             WHERE k.contype = 'f' AND tn.nspname = {} AND t.relname = {} ORDER BY cn.nspname, c.relname, k.conname",
+            lit(if obj.schema.is_empty() { "public" } else { &obj.schema }),
+            lit(&obj.name)
+        );
+        let rows = self.rows(&sql).await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let child = ObjectRef { database: obj.database.clone(), schema: cell(&r, 1), name: cell(&r, 2), kind: ObjectKind::Table, object_id: cell(&r, 5).parse::<i64>().ok().map(|v| v as i32) };
+                let split = |s: String| s.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect::<Vec<_>>();
+                KeyInfo { name: cell(&r, 0), kind: KeyKind::ForeignKey, columns: split(cell(&r, 3)), references: Some((child, split(cell(&r, 4)))), definition: None }
+            })
+            .collect())
+    }
+
     async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog> {
         let objects = self.list_objects(database).await?;
         let schemas = self.list_schemas(database).await.unwrap_or_default();

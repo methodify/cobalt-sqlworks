@@ -574,5 +574,10 @@ async fn serve(conn: &mut dyn Connection, kind: MetadataRequest) -> Result<Metad
         MetadataRequest::Script { obj, kind } => MetadataResponse::Script(conn.script(&obj, kind).await?),
         MetadataRequest::TableStats { obj } => MetadataResponse::TableStats(conn.table_stats(&obj).await?),
         MetadataRequest::DistinctValues { obj, column, limit } => MetadataResponse::Values(conn.distinct_values(&obj, &column, limit).await?),
+        MetadataRequest::TableLinks { obj } => {
+            let outgoing = conn.list_keys(&obj).await?.into_iter().filter(|k| k.kind == KeyKind::ForeignKey).collect();
+            let incoming = conn.list_referencing(&obj).await.unwrap_or_default();
+            MetadataResponse::Links { outgoing, incoming }
+        }
     })
 }

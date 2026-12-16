@@ -452,6 +452,20 @@ impl Connection for SqliteConnection {
         Ok(out)
     }
 
+    async fn list_referencing(&mut self, obj: &ObjectRef) -> Result<Vec<KeyInfo>> {
+        // SQLite keeps foreign keys only on the referencing side: ask every table
+        let mut out = Vec::new();
+        for t in self.list_objects(&obj.database).await?.into_iter().filter(|o| o.kind == ObjectKind::Table) {
+            for k in self.list_keys(&t).await.unwrap_or_default() {
+                if let Some((target, to)) = k.references.as_ref().filter(|(target, _)| target.name.eq_ignore_ascii_case(&obj.name)) {
+                    let _ = target;
+                    out.push(KeyInfo { name: format!("{}.{}", t.name, k.name), kind: KeyKind::ForeignKey, columns: k.columns.clone(), references: Some((t.clone(), to.clone())), definition: None });
+                }
+            }
+        }
+        Ok(out)
+    }
+
     async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog> {
         let objects = self.list_objects(database).await?;
         let mut cat = DatabaseCatalog { database: database.to_string(), schemas: Vec::new(), objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()) };

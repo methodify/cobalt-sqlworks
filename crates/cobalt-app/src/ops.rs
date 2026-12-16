@@ -1632,6 +1632,77 @@ pub fn open_file_as(state: &mut AppState, cx: &Ctx, path: PathBuf, preview: bool
     }
 }
 
+/// The table a tab's result reads, when its query is a single-table SELECT on a connection.
+fn result_table(t: &EditorTab) -> Option<cobalt_core::ObjectRef> {
+    let p = t.profile.as_ref()?;
+    if t.spark.is_some() || t.tabular.is_some() || t.local.is_some() {
+        return None;
+    }
+    let (schema, name) = crate::editq::single_table_parts(&t.run.as_ref()?.script)?;
+    let schema = schema.unwrap_or_else(|| p.engine.default_schema().to_string());
+    let database = t.conn.database().map(str::to_string).or_else(|| p.database.clone()).unwrap_or_else(|| "main".into());
+    Some(cobalt_core::ObjectRef { database, schema, name, kind: cobalt_core::ObjectKind::Table, object_id: None })
+}
+
+/// Ask for the foreign keys of a result's table (both ways), once per result set.
+pub fn load_links(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) {
+    let Some(t) = state.tabs.get(idx) else { return };
+    let Some(run) = t.run.as_ref() else { return };
+    if run.result_sets.get(set).map(|v| v.links.is_some()).unwrap_or(true) {
+        return;
+    }
+    let (tab, run_id) = (t.id, run.id);
+    let Some(obj) = result_table(t) else {
+        if let Some(v) = state.tabs[idx].run.as_mut().and_then(|r| r.result_sets.get_mut(set)) {
+            v.links = Some(Loadable::Failed("the query does not read a single table".into()));
+        }
+        return;
+    };
+    let Some(pid) = t.profile.as_ref().map(|p| p.id) else { return };
+    state.pending_link_table.insert((tab, set), obj.clone());
+    if let Some(v) = state.tabs[idx].run.as_mut().and_then(|r| r.result_sets.get_mut(set)) {
+        v.links = Some(Loadable::Loading);
+    }
+    if request_meta(state, cx, pid, MetadataRequest::TableLinks { obj }, MetaPurpose::GridLinks { tab, run: run_id, set }).is_none() {
+        // not connected for metadata yet: the next menu or form opening asks again
+        if let Some(v) = state.tabs[idx].run.as_mut().and_then(|r| r.result_sets.get_mut(set)) {
+            v.links = None;
+        }
+    }
+}
+
+/// Open the referenced row behind a foreign key, or the related rows of another table, in a
+/// new query tab on the same connection and database (run).
+pub fn open_link(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, row: usize, link: crate::ui::results::rowform::LinkKind) {
+    use crate::ui::results::filters::SqlFlavor;
+    let fmt = state.formatter.clone();
+    let Some(t) = state.tabs.get(idx) else { return };
+    let Some(v) = t.run.as_ref().and_then(|r| r.result_sets.get(set)) else { return };
+    let Some(Loadable::Loaded(links)) = v.links.as_ref().map(|l| match l { Loadable::Loaded(x) => Loadable::Loaded(x.clone()), _ => Loadable::NotLoaded }) else {
+        cx.toast(ToastKind::Info, "The table's keys are still loading; try again in a moment.");
+        return;
+    };
+    let Some(p) = t.profile.clone() else { return };
+    let flavor = match p.engine {
+        cobalt_core::EngineFamily::Tds => SqlFlavor::TSql,
+        cobalt_core::EngineFamily::Postgres => SqlFlavor::Ansi { pg: true },
+        _ => SqlFlavor::Ansi { pg: false },
+    };
+    let plain = cobalt_export::export_formatter(&fmt);
+    let rs = v.rs.clone();
+    let value = |name: &str| -> Option<Option<String>> {
+        let c = rs.columns.iter().position(|c| c.name.eq_ignore_ascii_case(name))?;
+        Some(if rs.is_null(row, c) { None } else { Some(rs.cell_text(row, c, &plain).to_string()) })
+    };
+    match crate::ui::results::rowform::link_sql(&links, &link, &value, &rs.columns, flavor, p.engine == cobalt_core::EngineFamily::Tds) {
+        Ok((target, sql)) => {
+            let database = if p.is_file() { None } else { t.conn.database().map(str::to_string) };
+            new_query_tab(state, cx, Some(p.id), database, Some((target.name.clone(), sql)), true);
+        }
+        Err(e) => cx.toast(ToastKind::Warning, e),
+    }
+}
+
 /// Top values: a filter on one display value (replacing other filters on that column when
 /// keeping, adding to them when hiding).
 pub fn top_value_filter(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, column: usize, value: String, exclude: bool) {
@@ -2553,6 +2624,8 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
         ResultsAction::PopOut { set } => pop_out_result(state, idx, set),
         ResultsAction::OpenInExcel { set, selection_only } => open_in_excel(state, cx, idx, set, selection_only),
         ResultsAction::ShowPastRun(i) => show_past_run(state, idx, i),
+        ResultsAction::LoadLinks { set } => load_links(state, cx, idx, set),
+        ResultsAction::OpenLink { set, row, link } => open_link(state, cx, idx, set, row, link),
         ResultsAction::TopValueFilter { set, column, value, exclude } => top_value_filter(state, cx, idx, set, column, value, exclude),
         ResultsAction::ApplyBuilder { set, to_query } => apply_builder(state, cx, idx, set, to_query),
         ResultsAction::StarRun(i) => {
@@ -2941,7 +3014,7 @@ pub fn pop_out_result(state: &mut AppState, idx: usize, set: usize) {
     nt.text = String::new();
     let mut run = RunView::new(RunId(0));
     run.state = RunViewState::Done;
-    run.result_sets.push(ResultSetView { rs, grid: GridState::default(), is_plan: false, profile: None, chart: None, edits: None });
+    run.result_sets.push(ResultSetView { rs, grid: GridState::default(), is_plan: false, profile: None, chart: None, edits: None, links: None });
     nt.run = Some(run);
     nt.results_fraction = 0.95;
     nt.mark_saved();

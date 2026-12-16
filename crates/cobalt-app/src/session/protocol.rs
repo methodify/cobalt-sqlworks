@@ -88,6 +88,8 @@ pub enum MetadataRequest {
     TableStats { obj: ObjectRef },
     /// Distinct values of a column (the Explore filter picker).
     DistinctValues { obj: ObjectRef, column: String, limit: usize },
+    /// A table's foreign keys both ways (the grid's referenced and related rows).
+    TableLinks { obj: ObjectRef },
 }
 
 /// Session runtime → UI.
@@ -137,4 +139,6 @@ pub enum MetadataResponse {
     Script(String),
     TableStats(TableStats),
     Values(Vec<String>),
+    /// `outgoing`: the table's foreign keys; `incoming`: other tables' keys pointing at it.
+    Links { outgoing: Vec<KeyInfo>, incoming: Vec<KeyInfo> },
 }

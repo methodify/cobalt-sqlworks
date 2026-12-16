@@ -2,6 +2,7 @@
 //! the fetch-more bar, the cell viewer, and the per-grid context menu.
 
 pub mod filters;
+pub mod rowform;
 pub mod chart;
 pub mod matrix;
 pub mod grid;
@@ -22,6 +23,10 @@ use grid::GridAction;
 #[derive(Debug, Clone)]
 pub enum ResultsAction {
     FetchMore { rows: Option<u64> },
+    /// Load the result's table links (foreign keys both ways) if not loaded yet.
+    LoadLinks { set: usize },
+    /// Open a referenced or related row in a new tab.
+    OpenLink { set: usize, row: usize, link: rowform::LinkKind },
     /// Top values: keep only (or hide) rows with this display value in `column`.
     TopValueFilter { set: usize, column: usize, value: String, exclude: bool },
     /// The filter builder: filter the grid, or write the conditions into the query and run it.
@@ -507,6 +512,29 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                                             close = true;
                                         }
                                     }
+                                    // the row form, and the row behind a foreign key under the anchor
+                                    if let Some((r, c)) = view.grid.anchor.filter(|(r, _)| *r < view.rs.visible_count()) {
+                                        let b = ui.button("Edit row…");
+                                        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "grid edit row"));
+                                        if b.on_hover_text("This row as a form: types, the rows its keys point at, related rows; editable with Edit Data on").clicked() {
+                                            view.grid.row_form = Some(r);
+                                            actions.push(ResultsAction::LoadLinks { set });
+                                            close = true;
+                                        }
+                                        match &view.links {
+                                            Some(crate::state::Loadable::Loaded(l)) => {
+                                                if let Some(k) = view.rs.columns.get(c).and_then(|col| rowform::key_of_column(l, &col.name)) {
+                                                    let target = l.outgoing[k].references.as_ref().map(|(t, _)| t.name.clone()).unwrap_or_default();
+                                                    if ui.button(format!("Open referenced row in {target}")).clicked() {
+                                                        actions.push(ResultsAction::OpenLink { set, row: r, link: rowform::LinkKind::Referenced(k) });
+                                                        close = true;
+                                                    }
+                                                }
+                                            }
+                                            None => actions.push(ResultsAction::LoadLinks { set }),
+                                            _ => {}
+                                        }
+                                    }
                                     if ui.button("Filter builder…").on_hover_text("Conditions with AND and OR groups; Apply to Query writes them into the WHERE clause").clicked() {
                                         let b = crate::state::FilterBuilder::from_view(&view.grid.view);
                                         view.grid.builder = Some(if b.all.is_empty() && b.any.is_empty() { crate::state::FilterBuilder { all: vec![crate::state::FilterCond { column: view.grid.anchor.map(|(_, c)| c).unwrap_or(0), ..Default::default() }], ..b } } else { b });
@@ -649,6 +677,7 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
         profile_window(ui.ctx(), tab.id, set, view, theme);
         filters::top_values_window(ui.ctx(), tab.id, set, view, theme, &mut actions);
         filters::builder_window(ui.ctx(), tab.id, set, view, theme, can_query, &mut actions);
+        rowform::row_form_window(ui.ctx(), tab.id, set, view, theme, args.fmt, &mut actions);
     }
     actions
 }

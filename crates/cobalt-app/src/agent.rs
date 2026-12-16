@@ -1537,6 +1537,36 @@ impl AgentApp for CobaltApp {
                         let err = t.run.as_ref().and_then(|r| r.result_sets.get(set)).and_then(|v| v.grid.builder.as_ref()).and_then(|b| b.error.clone());
                         ActionResult::with(&json!({"error": err, "text": t.text, "visible": t.run.as_ref().and_then(|r| r.result_sets.get(set)).map(|v| v.rs.visible_count())}))
                     }
+                    // {action: row_form, row} → open the Edit Row form (loads the table's keys)
+                    "row_form" => {
+                        let row = arg_usize(args, "row").unwrap_or(0);
+                        if let Some(v) = self.state.tabs.get_mut(i).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
+                            v.grid.row_form = Some(row);
+                        }
+                        self.with_ctx(egui, |s, cx| ops::load_links(s, cx, i, set));
+                        ActionResult::ok()
+                    }
+                    // {action: links} → the result's table and its keys both ways
+                    "links" => {
+                        let v = self.state.tabs.get(i).and_then(|t| t.run.as_ref()).and_then(|r| r.result_sets.get(set)).map(|v| match &v.links {
+                            Some(crate::state::Loadable::Loaded(l)) => json!({"state": "loaded", "table": format!("{}.{}", l.table.schema, l.table.name), "outgoing": l.outgoing.iter().map(|k| json!({"name": k.name, "columns": k.columns, "to": k.references.as_ref().map(|(t, c)| json!({"table": t.name, "columns": c}))})).collect::<Vec<_>>(), "incoming": l.incoming.iter().map(|k| json!({"name": k.name, "columns": k.columns, "from": k.references.as_ref().map(|(t, c)| json!({"table": t.name, "columns": c}))})).collect::<Vec<_>>()}),
+                            Some(crate::state::Loadable::Failed(e)) => json!({"state": "failed", "error": e}),
+                            Some(_) => json!({"state": "loading"}),
+                            None => json!({"state": "none"}),
+                        });
+                        ActionResult::with(&json!({"links": v}))
+                    }
+                    // {action: open_link, row, referenced?: index, related?: index}
+                    "open_link" => {
+                        let row = arg_usize(args, "row").unwrap_or(0);
+                        let link = match (arg_usize(args, "referenced"), arg_usize(args, "related")) {
+                            (Some(k), _) => crate::ui::results::rowform::LinkKind::Referenced(k),
+                            (None, Some(k)) => crate::ui::results::rowform::LinkKind::Related(k),
+                            _ => return ActionResult::BadArgs("referenced or related is required".into()),
+                        };
+                        self.with_ctx(egui, |s, cx| ops::open_link(s, cx, i, set, row, link));
+                        ActionResult::with(&json!({"tab": self.state.active_tab}))
+                    }
                     // {action: top_value, col, value, exclude?}
                     "top_value" => {
                         let col = arg_usize(args, "col").unwrap_or(0);

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Edit Row form, referenced and related rows.** Right-click a cell › *Edit row…* shows the row as
+  a form: each column's type, nullability and key flags, Previous / Next, and with Edit Data on,
+  editable fields (with NULL and Now buttons) that stage into the grid's changes. A foreign-key
+  column opens the row it points at; *Related rows* opens the rows of other tables that point at
+  this one. The grid's context menu also has *Open referenced row in …* on a foreign-key cell.
+  Works on SQL Server, PostgreSQL and SQLite results that read one table.
+- **The catalog follows DDL on every connection.** After a run with CREATE, ALTER or DROP the tab's
+  completion catalog and the tree reload on SQL Server and PostgreSQL too (it was file databases
+  only), so a table you just created can be completed and edited at once.
 - **Top values and the filter builder.** Right-click a cell › *Top values of …* lists the column's
   most frequent values over the visible rows, with counts and shares; click a value to keep only
   it, × to hide it. *Filter builder…* edits the grid's filters as conditions that must all hold

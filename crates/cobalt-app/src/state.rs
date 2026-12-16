@@ -190,6 +190,8 @@ pub enum MetaPurpose {
     ExploreColumns { tab: TabId },
     /// Distinct values of a column for an Explore tab's filter picker.
     ExploreDistinct { tab: TabId, table: String, column: String },
+    /// Foreign keys both ways of the table a result set reads (its referenced and related rows).
+    GridLinks { tab: TabId, run: RunId, set: usize },
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -975,6 +977,18 @@ pub struct ResultSetView {
     pub chart: Option<ChartView>,
     /// Edit Data: staged changes (Some while Edit Data is on).
     pub edits: Option<GridEdits>,
+    /// The table a single-table result reads, with its foreign keys both ways (loaded on demand).
+    pub links: Option<Loadable<TableLinks>>,
+}
+
+/// A result's table and its foreign keys (see `MetadataRequest::TableLinks`).
+#[derive(Clone, Debug)]
+pub struct TableLinks {
+    pub table: cobalt_core::ObjectRef,
+    /// The table's own foreign keys (columns here → `references`).
+    pub outgoing: Vec<cobalt_core::KeyInfo>,
+    /// Other tables' keys pointing here (`references` = the child table and the columns here).
+    pub incoming: Vec<cobalt_core::KeyInfo>,
 }
 
 /// A result set's chart: the spec the strip edits and the data built from the current view.
@@ -1206,6 +1220,8 @@ pub struct GridState {
     pub top_values: Option<TopValuesView>,
     /// The filter builder window (context menu → Filter builder…).
     pub builder: Option<FilterBuilder>,
+    /// The Edit Row form, on this visible row (context menu → Edit row…).
+    pub row_form: Option<usize>,
 }
 
 /// One column's most frequent values (see `ResultSet::top_values`).
@@ -1468,6 +1484,8 @@ pub struct FontSuggest {
 }
 
 pub struct AppState {
+    /// The table of each GridLinks request in flight, by (tab, set).
+    pub pending_link_table: HashMap<(TabId, usize), cobalt_core::ObjectRef>,
     /// Paths the agent asked to show as hovering over the window (the drop overlay), until cleared.
     pub simulated_hover: Vec<PathBuf>,
     pub fonts: FontsState,
@@ -1812,6 +1830,7 @@ pub struct ExportDialog {
 impl AppState {
     pub fn new() -> Self {
         Self {
+            pending_link_table: HashMap::new(),
             simulated_hover: Vec::new(),
             fonts: FontsState::default(),
             library: Library::default(),
@@ -2054,7 +2073,7 @@ impl AppState {
             Event::ResultSetStarted { tab, run, rs } => {
                 if let Some(r) = self.run_mut(tab, run) {
                     let is_plan = cobalt_driver::is_showplan_result(&rs.columns);
-                    r.result_sets.push(ResultSetView { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None });
+                    r.result_sets.push(ResultSetView { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None });
                 }
             }
             Event::ResultSetDone { tab, run, index, rows } => {
@@ -2162,11 +2181,11 @@ impl AppState {
                 if self.tab_mut(tab).map(|t| t.is_notebook()).unwrap_or(false) {
                     out.push(Followup::NotebookPump(tab, failed || cancelled));
                 }
-                // a file database's catalog follows a run with DDL (the completion and the tree)
+                // the catalog follows a run with DDL (the completion, the tree, Edit Data's keys)
                 let ddl = self.run_mut(tab, run).map(|r| { let u = r.script.to_ascii_uppercase(); ["CREATE ", "DROP ", "ALTER ", "ATTACH ", "DETACH "].iter().any(|k| u.contains(k)) }).unwrap_or(false);
                 if ddl {
                     if let Some(t) = self.tab_mut(tab) {
-                        if let Some(pid) = t.profile.as_ref().filter(|p| p.is_file()).map(|p| p.id) {
+                        if let Some(pid) = t.profile.as_ref().filter(|_| t.spark.is_none() && t.tabular.is_none() && t.local.is_none()).map(|p| p.id) {
                             if let Some(db) = t.conn.database().map(str::to_string) {
                                 out.push(Followup::ReloadCatalog(tab, db.clone()));
                                 out.push(Followup::RefreshDatabase { profile: pid, database: db });
@@ -2350,6 +2369,16 @@ impl AppState {
                         }
                         _ => {}
                     }
+                }
+            }
+            MetaPurpose::GridLinks { tab, run, set } => {
+                let table = self.pending_link_table.remove(&(tab, set));
+                if let Some(v) = self.tab_mut(tab).and_then(|t| t.run.as_mut()).filter(|r| r.id == run).and_then(|r| r.result_sets.get_mut(set)) {
+                    v.links = Some(match (result, table) {
+                        (Ok(R::Links { outgoing, incoming }), Some(table)) => Loadable::Loaded(TableLinks { table, outgoing, incoming }),
+                        (Err(e), _) => Loadable::Failed(e),
+                        _ => Loadable::Failed("unexpected response".into()),
+                    });
                 }
             }
             MetaPurpose::ExploreDistinct { tab, table, column } => {

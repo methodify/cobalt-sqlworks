@@ -162,7 +162,7 @@ pub enum SqlFlavor {
 }
 
 impl SqlFlavor {
-    fn name(self, n: &str) -> String {
+    pub fn name(self, n: &str) -> String {
         match self {
             SqlFlavor::TSql => format!("[{}]", n.replace(']', "]]")),
             SqlFlavor::Ansi { .. } => format!("\"{}\"", n.replace('"', "\"\"")),
@@ -173,7 +173,7 @@ impl SqlFlavor {
         let q = s.replace('\'', "''");
         if self == SqlFlavor::TSql { format!("N'{q}'") } else { format!("'{q}'") }
     }
-    fn literal(self, t: &cobalt_core::SqlType, v: &str) -> String {
+    pub fn literal(self, t: &cobalt_core::SqlType, v: &str) -> String {
         crate::editq::literal_for(t, Some(v), matches!(self, SqlFlavor::Ansi { pg: true }), self == SqlFlavor::TSql)
     }
     /// `LIKE` with `%` / `_` in the value escaped (`ESCAPE '\'` everywhere).

@@ -276,6 +276,44 @@ pub(crate) async fn list_indexes(conn: &mut MssqlConnection, obj: &ObjectRef) ->
     Ok(map.into_values().collect())
 }
 
+/// Foreign keys of other tables that reference `obj` (see `Connection::list_referencing`).
+pub(crate) async fn list_referencing(conn: &mut MssqlConnection, obj: &ObjectRef) -> Result<Vec<KeyInfo>> {
+    let db = if obj.database.is_empty() { conn.database.clone() } else { obj.database.clone() };
+    let rows = query_in_db(conn, &obj.database, |p| {
+        format!(
+            "SELECT fk.name, cs.name, ct.name, cc.name, rc.name, ct.object_id \
+             FROM {p}sys.foreign_keys fk \
+             JOIN {p}sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+             JOIN {p}sys.objects ct ON ct.object_id = fk.parent_object_id \
+             JOIN {p}sys.schemas cs ON cs.schema_id = ct.schema_id \
+             JOIN {p}sys.columns cc ON cc.object_id = fkc.parent_object_id AND cc.column_id = fkc.parent_column_id \
+             JOIN {p}sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id \
+             WHERE fk.referenced_object_id = {} ORDER BY cs.name, ct.name, fk.name, fkc.constraint_column_id",
+            object_id_expr(obj, p)
+        )
+    })
+    .await?;
+    let mut out: Vec<KeyInfo> = Vec::new();
+    for r in &rows {
+        let name = cell_string(r, 0).unwrap_or_default();
+        let child_col = cell_string(r, 3).unwrap_or_default();
+        let ref_col = cell_string(r, 4).unwrap_or_default();
+        match out.last_mut() {
+            Some(k) if k.name == name => {
+                k.columns.push(child_col);
+                if let Some((_, cols)) = k.references.as_mut() {
+                    cols.push(ref_col);
+                }
+            }
+            _ => {
+                let child = ObjectRef { database: db.clone(), schema: cell_string(r, 1).unwrap_or_default(), name: cell_string(r, 2).unwrap_or_default(), kind: ObjectKind::Table, object_id: cell_i64(r, 5).map(|v| v as i32) };
+                out.push(KeyInfo { name, kind: KeyKind::ForeignKey, columns: vec![child_col], references: Some((child, vec![ref_col])), definition: None });
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) async fn list_keys(conn: &mut MssqlConnection, obj: &ObjectRef) -> Result<Vec<KeyInfo>> {
     let mut keys = Vec::new();
 
