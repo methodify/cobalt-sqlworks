@@ -642,7 +642,7 @@ fn parse_query_plan(qp: &Elem, stmt: &mut Statement) {
     }
 }
 
-fn finish_statement(stmt: &mut Statement) {
+pub(crate) fn finish_statement(stmt: &mut Statement) {
     if let Some(r) = stmt.root {
         if stmt.subtree_cost <= 0.0 {
             stmt.subtree_cost = stmt.nodes[r].est_subtree_cost;
@@ -793,6 +793,7 @@ pub fn parse(xml: &str) -> Result<Plan, PlanError> {
         version: root.attr("Version").unwrap_or("").to_string(),
         build: root.attr("Build").unwrap_or("").to_string(),
         statements: Vec::new(),
+        source: PlanSource::SqlServer,
     };
     for seq in root.children_named("BatchSequence") {
         for batch in seq.children_named("Batch") {

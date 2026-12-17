@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Plans explain themselves.** Above the plan graph, one sentence says what matters most, and
+  below it the findings, ranked: a scan or seek that reads many rows to keep few, key lookups,
+  spills to tempdb, implicit conversions, estimates off by 10× or more (reported where the error
+  starts), missing indexes, uneven parallel threads, and the server's own warnings (no join
+  predicate, memory grant, missing statistics). Each finding shows its share of the elapsed time
+  (actual plans) or of the estimated cost, says whether it was *observed* or only *estimated*, and
+  gives a fix; where there is a safe statement (CREATE INDEX, UPDATE STATISTICS, ANALYZE) it can be
+  copied or inserted into the editor. Click a finding to select and centre its operator.
+- **Reading a plan.** *Highlight by → Estimate error* colours operators by how far the actual rows
+  were from the estimate; *Heaviest path* draws the path with the most work; a minimap appears in
+  the corner when the plan does not fit; the operators table has an *Est. error* column; long
+  object names are cut at the node's edge.
+- **Compare plans.** *Compare* on the plan toolbar puts another plan beside this one: an earlier
+  run of the tab, another plan of this run, a plan open in another tab, or a `.sqlplan` file. Both
+  graphs side by side, the headline figures with B against A (cost, rows, elapsed and CPU time,
+  reads, memory grant, parallelism, warnings), both verdicts, and the operators matched by kind
+  and object (*only in A*, *only in B*, rows or cost changed).
+- **STATISTICS IO and TIME as a table.** *Query › Include IO and Time Statistics* turns both on
+  for the tab; the Messages tab then offers *Statistics*: per statement its CPU, elapsed and
+  compile time and each table's scans, logical, physical and read-ahead reads, with totals by
+  table across the statements.
+- **PostgreSQL and DuckDB plans in the plan viewer.** *Est. plan* and *Actual plan* on PostgreSQL
+  and DuckDB connections now run `EXPLAIN (FORMAT JSON)` (with ANALYZE and, on PostgreSQL,
+  BUFFERS) and show the plan as a graph with the operators table, properties and findings, as
+  for SQL Server. Fixes are worded for the engine (`ANALYZE table` and `work_mem` on PostgreSQL).
 - **Cell transforms in Edit Data.** Select cells, right-click › *Transform cells*: UPPER, lower and
   Title case, trim, remove accents, set to NULL, new UUID, current date and time. Key, identity
   and computed columns are left alone; the changes are staged like any other edit.

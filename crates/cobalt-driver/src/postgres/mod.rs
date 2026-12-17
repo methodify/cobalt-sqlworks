@@ -560,7 +560,9 @@ impl RunState {
                         misfits = vec![0; cols.len()];
                         total = 0;
                         in_set = true;
-                        if send(StreamItem::ResultSetStart { columns: cols.clone() }).await.is_err() {
+                        // a plan goes to the plan viewer, not the grid
+                        let plan_set = plan != PlanMode::None && cols.len() == 1 && cols[0].name == "QUERY PLAN";
+                        if !plan_set && send(StreamItem::ResultSetStart { columns: cols.clone() }).await.is_err() {
                             return;
                         }
                     }
@@ -581,8 +583,12 @@ impl RunState {
                     Some(Ok(SimpleQueryMessage::CommandComplete(n))) => {
                         if in_set {
                             if plan != PlanMode::None && cols.len() == 1 && cols[0].name == "QUERY PLAN" {
-                                let text = rows.iter().map(|r| cell(r, 0)).collect::<Vec<_>>().join("\n");
-                                let _ = send(StreamItem::Message(ServerMessage { procedure: Some("plan".into()), ..info(format!("QUERY PLAN\n{text}")) })).await;
+                                // `plan:postgres`: the statement on the first line, the JSON after it
+                                let json = rows.iter().map(|r| cell(r, 0)).collect::<Vec<_>>().join("\n");
+                                let stmt = strip_explain(&st.text).split_whitespace().collect::<Vec<_>>().join(" ");
+                                let _ = send(StreamItem::Message(ServerMessage { procedure: Some("plan:postgres".into()), ..info(format!("{stmt}\n{json}")) })).await;
+                                in_set = false;
+                                continue;
                             }
                             if let Some(b) = flush(&mut rows, &cols, &mut misfits) {
                                 if send(StreamItem::Rows(b)).await.is_err() {
@@ -680,8 +686,8 @@ impl Connection for PostgresConnection {
         // the script's statements (dollar-quoted bodies kept whole); the plan modes wrap each in EXPLAIN
         let prefix = match plan {
             PlanMode::None => "",
-            PlanMode::Estimated => "EXPLAIN (FORMAT TEXT) ",
-            PlanMode::Actual => "EXPLAIN (ANALYZE, FORMAT TEXT) ",
+            PlanMode::Estimated => "EXPLAIN (FORMAT JSON) ",
+            PlanMode::Actual => "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ",
         };
         let spans = cobalt_sql::statements::statements_dialect(sql, cobalt_sql::Dialect::Postgres);
         let mut statements: Vec<Stmt> = Vec::new();
@@ -1060,6 +1066,14 @@ pub fn pg_type(t: &SqlType) -> String {
 pub fn create_table_sql(schema: &str, table: &str, columns: &[(String, SqlType, bool)]) -> String {
     let cols: Vec<String> = columns.iter().map(|(n, t, nullable)| format!("    {} {}{}", q(n), pg_type(t), if *nullable { "" } else { " NOT NULL" })).collect();
     format!("CREATE TABLE {}.{} (\n{}\n);", q(schema), q(table), cols.join(",\n"))
+}
+
+/// The statement under the `EXPLAIN (…) ` the plan modes put in front of it.
+fn strip_explain(text: &str) -> &str {
+    match text.strip_prefix("EXPLAIN (") {
+        Some(rest) => rest.split_once(") ").map(|(_, s)| s).unwrap_or(text),
+        None => text,
+    }
 }
 
 #[cfg(test)]

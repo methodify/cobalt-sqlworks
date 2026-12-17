@@ -5,7 +5,7 @@
 //! to it (showplan XML, PostgreSQL and DuckDB EXPLAIN). See `docs/design/plan_insights.md`.
 
 use crate::icons::{icon_for, IconCategory, OpIcon};
-use crate::model::{Node, Statement, WarningKind};
+use crate::model::{Node, PlanSource, Statement, WarningKind};
 use crate::summary::fmt_thousands;
 use serde::Serialize;
 
@@ -125,7 +125,7 @@ pub struct Insights {
 /// Own elapsed time per operator (ms), when the plan has timings. Row-mode times include the
 /// children's, so the slowest child is taken off; batch-mode times are the operator's own.
 fn own_elapsed(stmt: &Statement) -> Option<Vec<f64>> {
-    if !stmt.nodes.iter().any(|n| n.actual.as_ref().is_some_and(|a| a.elapsed_ms > 0)) {
+    if !stmt.nodes.iter().any(|n| n.actual.as_ref().is_some_and(|a| a.elapsed_ms > 0 || a.elapsed_exact_ms.is_some_and(|e| e > 0.0))) {
         return None;
     }
     Some(
@@ -134,18 +134,18 @@ fn own_elapsed(stmt: &Statement) -> Option<Vec<f64>> {
             .map(|n| {
                 let Some(a) = &n.actual else { return 0.0 };
                 let batch = a.execution_mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("batch"));
+                let own = a.elapsed_exact_ms.unwrap_or(a.elapsed_ms as f64);
                 if batch {
-                    return a.elapsed_ms as f64;
+                    return own;
                 }
                 let kids = n
                     .children
                     .iter()
                     .filter_map(|&c| stmt.nodes[c].actual.as_ref())
                     .filter(|c| !c.execution_mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("batch")))
-                    .map(|c| c.elapsed_ms)
-                    .max()
-                    .unwrap_or(0);
-                a.elapsed_ms.saturating_sub(kids) as f64
+                    .map(|c| c.elapsed_exact_ms.unwrap_or(c.elapsed_ms as f64))
+                    .fold(0.0f64, f64::max);
+                (own - kids).max(0.0)
             })
             .collect(),
     )
@@ -383,12 +383,17 @@ fn estimate_error(cx: &Ctx, n: &Node, out: &mut Vec<Finding>) {
         table_node = t.children.first().copied();
     }
     let obj = table_node.and_then(|i| cx.stmt.nodes[i].object.clone());
-    let sql = obj.as_ref().filter(|o| o.table.is_some()).map(|o| {
-        let b = |s: &str| format!("[{}]", s.replace(']', "]]"));
-        match &o.schema {
-            Some(s) => format!("UPDATE STATISTICS {}.{};", b(s), b(o.table.as_deref().unwrap_or_default())),
-            None => format!("UPDATE STATISTICS {};", b(o.table.as_deref().unwrap_or_default())),
+    let source = cx.stmt.source;
+    let sql = obj.as_ref().filter(|o| o.table.is_some()).and_then(|o| match source {
+        PlanSource::SqlServer => {
+            let b = |s: &str| format!("[{}]", s.replace(']', "]]"));
+            Some(match &o.schema {
+                Some(s) => format!("UPDATE STATISTICS {}.{};", b(s), b(o.table.as_deref().unwrap_or_default())),
+                None => format!("UPDATE STATISTICS {};", b(o.table.as_deref().unwrap_or_default())),
+            })
         }
+        PlanSource::Postgres => Some(format!("ANALYZE {};", o.table_name())),
+        PlanSource::DuckDb => None,
     });
     let dir = if a > e { "more" } else { "fewer" };
     out.push(Finding {
@@ -401,6 +406,8 @@ fn estimate_error(cx: &Ctx, n: &Node, out: &mut Vec<Finding>) {
         title: format!("{} returned {} rows where {} were estimated", n.physical_op, fmt_thousands(a), fmt_thousands(e)),
         detail: format!("{:.0}× {dir} rows than the optimizer planned for. Every choice above this operator (join type, memory grant, parallelism) was made for the wrong number.", ratio),
         fix: match &obj {
+            Some(o) if o.table.is_some() && source == PlanSource::Postgres => format!("Run ANALYZE on {}. If that does not help, look for functions on columns, correlated columns (CREATE STATISTICS … (dependencies)), or a parameter value unlike the one the plan was made for.", o.table_name()),
+            Some(o) if o.table.is_some() && source == PlanSource::DuckDb => format!("DuckDB keeps its statistics itself; look for functions on {}'s columns or filters on correlated columns.", o.table_name()),
             Some(o) if o.table.is_some() => format!("Update the statistics on {}. If that does not help, look for functions on columns, table variables, or a parameter value unlike the one the plan was compiled for.", o.table_name()),
             _ => "Look for functions on columns, table variables, or a parameter value unlike the one the plan was compiled for.".into(),
         },
@@ -474,9 +481,17 @@ fn node_warning(cx: &Ctx, n: &Node, kind: &WarningKind, detail: &str, out: &mut 
                 node: Some(n.index),
                 share: Some(cx.share(n.index)),
                 basis: cx.basis,
-                title: format!("The {what} ran out of memory and spilled to tempdb{writes}"),
-                detail: "The memory granted before the query ran was too small for the rows that arrived, so the work went to disk.".into(),
-                fix: "The grant follows the row estimate: fix an estimate error below this operator (update statistics), or sort fewer or narrower rows.".into(),
+                title: if cx.stmt.source == PlanSource::SqlServer { format!("The {what} ran out of memory and spilled to tempdb{writes}") } else { format!("The {what} did not fit in memory and went to disk") },
+                detail: if cx.stmt.source == PlanSource::Postgres {
+                    format!("It needed more than work_mem ({}).", detail)
+                } else {
+                    "The memory granted before the query ran was too small for the rows that arrived, so the work went to disk.".into()
+                },
+                fix: if cx.stmt.source == PlanSource::Postgres {
+                    "Raise work_mem for the session (SET work_mem = '256MB'), fix an estimate error below this operator, or sort fewer or narrower rows.".into()
+                } else {
+                    "The grant follows the row estimate: fix an estimate error below this operator (update statistics), or sort fewer or narrower rows.".into()
+                },
                 sql: None,
             });
         }
@@ -646,7 +661,7 @@ fn missing_indexes(cx: &Ctx, out: &mut Vec<Finding>) {
 /// `Key=123` (or `Key="123"`) out of an attribute summary.
 fn attr(detail: &str, key: &str) -> Option<f64> {
     detail
-        .split(|c| c == ',' || c == ';')
+        .split([',', ';'])
         .map(str::trim)
         .find_map(|p| p.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
         .and_then(|v| v.trim_matches('"').parse().ok())

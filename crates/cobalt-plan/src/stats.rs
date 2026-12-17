@@ -75,7 +75,7 @@ impl Statistics {
                 None => out.push(TableIo { counters: Vec::new(), ..t.clone() }),
             }
         }
-        out.sort_by(|a, b| b.logical_reads.cmp(&a.logical_reads));
+        out.sort_by_key(|t| std::cmp::Reverse(t.logical_reads));
         out
     }
     pub fn total_cpu_ms(&self) -> u64 {

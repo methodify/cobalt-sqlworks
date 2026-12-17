@@ -1,0 +1,204 @@
+{
+    "cumulative_cardinality": 2674,
+    "attach_load_storage_latency": 0.0,
+    "attach_replay_wal_latency": 0.0,
+    "blocked_thread_time": 0.0,
+    "checkpoint_latency": 0.0,
+    "cumulative_rows_scanned": 2004,
+    "commit_local_storage_latency": 0.0,
+    "cpu_time": 0.00012800000000000002,
+    "extra_info": {},
+    "latency": 0.001138,
+    "query_name": "EXPLAIN (ANALYZE, FORMAT JSON) SELECT o.customer_id, count(*) FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id % 3 = 1 GROUP BY 1 ORDER BY 2 DESC LIMIT 5",
+    "result_set_size": 0,
+    "rows_returned": 0,
+    "system_peak_buffer_memory": 5304320,
+    "system_peak_temp_dir_size": 0,
+    "total_bytes_read": 0,
+    "total_bytes_written": 0,
+    "total_memory_allocated": 786432,
+    "waiting_to_attach_latency": 0.0,
+    "wal_replay_entry_count": 0,
+    "write_to_wal_latency": 0.0,
+    "children": [
+        {
+            "cumulative_cardinality": 2674,
+            "cumulative_rows_scanned": 2004,
+            "cpu_time": 0.00012800000000000002,
+            "extra_info": {},
+            "operator_cardinality": 0,
+            "operator_name": "EXPLAIN_ANALYZE",
+            "operator_rows_scanned": 0,
+            "operator_timing": 1e-7,
+            "operator_type": "EXPLAIN_ANALYZE",
+            "result_set_size": 0,
+            "system_peak_buffer_memory": 0,
+            "system_peak_temp_dir_size": 0,
+            "children": [
+                {
+                    "cumulative_cardinality": 2674,
+                    "cumulative_rows_scanned": 2004,
+                    "cpu_time": 0.00012790000000000002,
+                    "extra_info": {
+                        "Top": "5",
+                        "Order By": "count_star() DESC"
+                    },
+                    "operator_cardinality": 1,
+                    "operator_name": "TOP_N",
+                    "operator_rows_scanned": 0,
+                    "operator_timing": 0.0000071,
+                    "operator_type": "TOP_N",
+                    "result_set_size": 16,
+                    "system_peak_buffer_memory": 0,
+                    "system_peak_temp_dir_size": 0,
+                    "children": [
+                        {
+                            "cumulative_cardinality": 2673,
+                            "cumulative_rows_scanned": 2004,
+                            "cpu_time": 0.00012080000000000001,
+                            "extra_info": {
+                                "Projections": [
+                                    "__internal_decompress_integral_bigint(#0, 1)",
+                                    "#1"
+                                ],
+                                "Estimated Cardinality": "3"
+                            },
+                            "operator_cardinality": 1,
+                            "operator_name": "PROJECTION",
+                            "operator_rows_scanned": 0,
+                            "operator_timing": 0.0000035,
+                            "operator_type": "PROJECTION",
+                            "result_set_size": 16,
+                            "system_peak_buffer_memory": 0,
+                            "system_peak_temp_dir_size": 0,
+                            "children": [
+                                {
+                                    "cumulative_cardinality": 2672,
+                                    "cumulative_rows_scanned": 2004,
+                                    "cpu_time": 0.0001173,
+                                    "extra_info": {
+                                        "Groups": "#0",
+                                        "Aggregates": "count_star()"
+                                    },
+                                    "operator_cardinality": 1,
+                                    "operator_name": "PERFECT_HASH_GROUP_BY",
+                                    "operator_rows_scanned": 0,
+                                    "operator_timing": 0.0000078,
+                                    "operator_type": "PERFECT_HASH_GROUP_BY",
+                                    "result_set_size": 9,
+                                    "system_peak_buffer_memory": 0,
+                                    "system_peak_temp_dir_size": 0,
+                                    "children": [
+                                        {
+                                            "cumulative_cardinality": 2671,
+                                            "cumulative_rows_scanned": 2004,
+                                            "cpu_time": 0.0001095,
+                                            "extra_info": {
+                                                "Projections": "customer_id",
+                                                "Estimated Cardinality": "400"
+                                            },
+                                            "operator_cardinality": 667,
+                                            "operator_name": "PROJECTION",
+                                            "operator_rows_scanned": 0,
+                                            "operator_timing": 2e-7,
+                                            "operator_type": "PROJECTION",
+                                            "result_set_size": 667,
+                                            "system_peak_buffer_memory": 0,
+                                            "system_peak_temp_dir_size": 0,
+                                            "children": [
+                                                {
+                                                    "cumulative_cardinality": 2004,
+                                                    "cumulative_rows_scanned": 2004,
+                                                    "cpu_time": 0.0001093,
+                                                    "extra_info": {
+                                                        "Projections": [
+                                                            "__internal_compress_integral_utinyint(#0, 1)",
+                                                            "__internal_compress_integral_utinyint(#1, 1)"
+                                                        ],
+                                                        "Estimated Cardinality": "400"
+                                                    },
+                                                    "operator_cardinality": 667,
+                                                    "operator_name": "PROJECTION",
+                                                    "operator_rows_scanned": 0,
+                                                    "operator_timing": 0.0000084,
+                                                    "operator_type": "PROJECTION",
+                                                    "result_set_size": 1334,
+                                                    "system_peak_buffer_memory": 0,
+                                                    "system_peak_temp_dir_size": 0,
+                                                    "children": [
+                                                        {
+                                                            "cumulative_cardinality": 1337,
+                                                            "cumulative_rows_scanned": 2004,
+                                                            "cpu_time": 0.0001009,
+                                                            "extra_info": {
+                                                                "Join Type": "INNER",
+                                                                "Conditions": "customer_id = CAST(id AS BIGINT)",
+                                                                "Estimated Cardinality": "400"
+                                                            },
+                                                            "operator_cardinality": 667,
+                                                            "operator_name": "HASH_JOIN",
+                                                            "operator_rows_scanned": 0,
+                                                            "operator_timing": 0.0000531,
+                                                            "operator_type": "HASH_JOIN",
+                                                            "result_set_size": 8004,
+                                                            "system_peak_buffer_memory": 0,
+                                                            "system_peak_temp_dir_size": 0,
+                                                            "children": [
+                                                                {
+                                                                    "cumulative_cardinality": 667,
+                                                                    "cumulative_rows_scanned": 2001,
+                                                                    "cpu_time": 0.0000334,
+                                                                    "extra_info": {
+                                                                        "Table": "shop.main.orders",
+                                                                        "Type": "Sequential Scan",
+                                                                        "Projections": "customer_id",
+                                                                        "Filters": "((id % 3) = 1)",
+                                                                        "Estimated Cardinality": "400",
+                                                                        "Dynamic Filters": "optional: customer_id IN (1, 2, 4) AND optional: customer_id>=1 AND optional: customer_id<=4"
+                                                                    },
+                                                                    "operator_cardinality": 667,
+                                                                    "operator_name": "SEQ_SCAN",
+                                                                    "operator_rows_scanned": 2001,
+                                                                    "operator_timing": 0.0000334,
+                                                                    "operator_type": "TABLE_SCAN",
+                                                                    "result_set_size": 5336,
+                                                                    "system_peak_buffer_memory": 0,
+                                                                    "system_peak_temp_dir_size": 0,
+                                                                    "children": []
+                                                                },
+                                                                {
+                                                                    "cumulative_cardinality": 3,
+                                                                    "cumulative_rows_scanned": 3,
+                                                                    "cpu_time": 0.0000144,
+                                                                    "extra_info": {
+                                                                        "Table": "shop.main.customers",
+                                                                        "Type": "Sequential Scan",
+                                                                        "Projections": "id",
+                                                                        "Estimated Cardinality": "4"
+                                                                    },
+                                                                    "operator_cardinality": 3,
+                                                                    "operator_name": "SEQ_SCAN",
+                                                                    "operator_rows_scanned": 3,
+                                                                    "operator_timing": 0.0000144,
+                                                                    "operator_type": "TABLE_SCAN",
+                                                                    "result_set_size": 12,
+                                                                    "system_peak_buffer_memory": 0,
+                                                                    "system_peak_temp_dir_size": 0,
+                                                                    "children": []
+                                                                }
+                                                            ]
+                                                        }
+                                                    ]
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

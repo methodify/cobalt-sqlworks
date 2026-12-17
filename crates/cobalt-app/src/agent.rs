@@ -22,7 +22,7 @@
 //! - `library {action: export|import, path}` → connection library as JSON (no secrets)
 //! - `import {path, table, schema?, existing?, delimiter?, header?, types?, exclude?, destination?: "file"}` → Import Data on the active tab; `import_start`, `import_state`
 //! - `results_to_table {table, schema?, existing?, set?, target?: tab index, selection_only?}` → Save results as table through the target tab's connection
-//! - `grid {action: totals|profile|find|find_state|chart|chart_state|format|cell, kind?, set?, text?, regex?, case?, word?, x?, y?, agg?, top_n?, bins?, stacked?, horizontal?, off?, column?, format?: auto|number[n]|currency[n]|percent[n]|compact, row?, col?}`; `files_root {path}`; `plan_view {text?, metric?: 0..5, heaviest_path?, minimap?, insights?, top_ops?, zoom?, finding?}` → the plan view state with its findings; `statistics {show?}` → SET STATISTICS IO/TIME parsed; `run {statistics: bool}` turns them on
+//! - `grid {action: totals|profile|find|find_state|chart|chart_state|format|cell, kind?, set?, text?, regex?, case?, word?, x?, y?, agg?, top_n?, bins?, stacked?, horizontal?, off?, column?, format?: auto|number[n]|currency[n]|percent[n]|compact, row?, col?}`; `files_root {path}`; `plan_view {text?, metric?: 0..5, heaviest_path?, minimap?, insights?, top_ops?, zoom?, finding?, compare?: past:N|file:PATH|off}` → the plan view state with its findings; `statistics {show?}` → SET STATISTICS IO/TIME parsed; `run {statistics: bool}` turns them on
 //! - `import_to {format, path | lakehouse, name, schema?, delta_mode?}` → with the Import dialog open in file mode, write the file to that export target (any format, local or OneLake)
 //! - `pointer {action: click|rclick|dblclick|tripleclick|drag|dbldrag|tripledrag|move, x, y, x2?, y2?, shift?, ctrl?, alt?}` → real mouse input in screenshot pixels
 //! - `paste {text}` → a paste event (bypasses the OS clipboard); `state` tabs carry `cursors: [[anchor, head]…]`
@@ -978,7 +978,7 @@ impl AgentApp for CobaltApp {
                 let plans: Vec<Value> = r
                     .plans
                     .iter()
-                    .map(|p| match cobalt_plan::parse(&p.xml) {
+                    .map(|p| match p.parsed.as_ref().map(|p| Ok((**p).clone())).unwrap_or_else(|| cobalt_plan::parse(&p.xml)) {
                         Ok(plan) => cobalt_plan::plan_to_json(&plan),
                         Err(e) => json!({"error": e.to_string()}),
                     })
@@ -1723,9 +1723,28 @@ impl AgentApp for CobaltApp {
             }
             "plan_view" => {
                 // {text?: bool, metric?: 0..4} on the active tab's shown plan
+                // {compare: "past:N" (an earlier run of this tab) | "file:PATH" | "off"}
+                let cmp_arg = arg_str(args, "compare");
                 let Some(t) = self.state.active_mut() else { return ActionResult::BadArgs("no active tab".into()) };
+                let cmp_plan: Option<(std::sync::Arc<cobalt_plan::Plan>, String)> = match cmp_arg.as_deref() {
+                    Some(c) if c.starts_with("past:") => {
+                        let n: usize = c[5..].parse().unwrap_or(0);
+                        let Some(p) = t.past_runs.get(n).and_then(|p| p.run.plans.first()).and_then(|v| v.plan()) else { return ActionResult::BadArgs("that earlier run has no plan".into()) };
+                        Some((p, format!("earlier run {n}")))
+                    }
+                    Some(c) if c.starts_with("file:") => match std::fs::read_to_string(&c[5..]).map_err(|e| e.to_string()).and_then(|x| cobalt_plan::parse(&x).map_err(|e| e.to_string())) {
+                        Ok(p) => Some((std::sync::Arc::new(p), c[5..].to_string())),
+                        Err(e) => return ActionResult::BadArgs(e),
+                    },
+                    _ => None,
+                };
                 let Some(pv) = t.run.as_mut().and_then(|r| r.plans.first_mut()) else { return ActionResult::BadArgs("no plan".into()) };
                 crate::ui::plan::ensure_parsed(pv);
+                if let Some((p, label)) = cmp_plan {
+                    crate::ui::plan::set_compare(pv, p, label);
+                } else if cmp_arg.as_deref() == Some("off") {
+                    pv.compare = None;
+                }
                 if let Some(b) = args.and_then(|a| a.get("text")).and_then(|v| v.as_bool()) { pv.text_view = b; }
                 if let Some(m) = arg_usize(args, "metric") { pv.metric = m; }
                 if let Some(b) = arg_bool(args, "heaviest_path") { pv.heaviest_path = b; }
@@ -1750,6 +1769,15 @@ impl AgentApp for CobaltApp {
                     "pan": [pv.pan.x, pv.pan.y],
                     "insights": pv.insights.as_ref().map(|(_, i)| serde_json::to_value(&**i).unwrap_or_default()),
                     "heaviest": pv.parsed.as_ref().and_then(|p| p.all_statements().get(pv.shown_statement).map(|s| s.heaviest_path())),
+                    "compare": pv.compare.as_ref().and_then(|o| {
+                        let a = pv.parsed.as_ref()?.all_statements().get(pv.shown_statement).map(|s| (*s).clone())?;
+                        let b = o.parsed.as_ref()?.all_statements().get(o.shown_statement).map(|s| (*s).clone())?;
+                        Some(json!({
+                            "label": pv.compare_label,
+                            "figures": cobalt_plan::compare_figures(&a, &b),
+                            "operators": cobalt_plan::compare_operators(&a, &b).iter().map(|r| json!({"op": r.op, "object": r.object, "a": r.a, "b": r.b, "status": r.status()})).collect::<Vec<_>>(),
+                        }))
+                    }),
                 }))
             }
             "results_to_table" => {

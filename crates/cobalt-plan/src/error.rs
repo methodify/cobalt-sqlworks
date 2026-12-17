@@ -14,4 +14,7 @@ pub enum PlanError {
     /// The document parsed as XML but is not a `<ShowPlanXML>` document.
     #[error("not a showplan document: {0}")]
     NotShowplan(String),
+    /// An EXPLAIN in JSON that did not have the expected shape.
+    #[error("could not read the plan: {0}")]
+    Json(String),
 }

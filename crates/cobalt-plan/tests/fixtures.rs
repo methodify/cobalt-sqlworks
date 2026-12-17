@@ -671,3 +671,21 @@ fn insights_parallel_counts_are_whole() {
     let s = &plan.statements[0];
     assert!(s.nodes.iter().any(|n| n.actual.as_ref().is_some_and(|a| a.thread_rows.len() == 16)));
 }
+
+// ───────────────────────────── compare ─────────────────────────────
+
+#[test]
+fn compare_scan_against_seek() {
+    let a = load("missing_index");
+    let b = load("simple_seek");
+    let (sa, sb) = (&a.statements[0], &b.statements[0]);
+    let figs = compare_figures(sa, sb);
+    let cost = figs.iter().find(|f| f.label == "Estimated cost").unwrap();
+    assert!(cost.ratio().unwrap() < 0.01, "{:?}", cost);
+    let rows = compare_operators(sa, sb);
+    assert!(rows.iter().any(|r| r.op == "Clustered Index Scan" && r.b.is_none() && r.status() == "only in A"), "{rows:?}");
+    assert!(rows.iter().any(|r| r.op == "Clustered Index Seek" && r.a.is_none()), "{rows:?}");
+    // a plan against itself: everything matched, nothing changed
+    let same = compare_operators(sa, sa);
+    assert!(same.iter().all(|r| r.a.is_some() && r.b.is_some() && r.status().is_empty()), "{same:?}");
+}

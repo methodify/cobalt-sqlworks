@@ -62,10 +62,8 @@ fn insights_strip(ui: &mut Ui, pv: &mut PlanView, editor: &mut crate::state::Edi
             ui.label(RichText::new(glyph).color(color).size(15.0));
             let r = ui.add(egui::Label::new(RichText::new(&ins.verdict).color(theme.text).size(12.5)).wrap().sense(Sense::click()));
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "plan verdict"));
-            if !ins.findings.is_empty() {
-                if r.clicked() {
-                    pv.show_insights = !pv.show_insights;
-                }
+            if !ins.findings.is_empty() && r.clicked() {
+                pv.show_insights = !pv.show_insights;
             }
         });
         if !pv.show_insights || ins.findings.is_empty() {
@@ -166,7 +164,21 @@ fn category_color(theme: &Theme, c: IconCategory) -> Color32 {
     }
 }
 
-pub fn show(ui: &mut Ui, tab: &mut EditorTab, theme: &Theme, settings: &Settings) {
+/// Put `plan` beside this one.
+pub fn set_compare(pv: &mut PlanView, plan: Arc<cobalt_plan::Plan>, label: String) {
+    let mut other = PlanView::from_plan(plan);
+    other.statement_index = 10_000 + pv.statement_index; // its own canvas ids
+    other.show_properties = false;
+    other.show_top_ops = false;
+    // the same statement position when the other plan has one
+    other.shown_statement = pv.shown_statement.min(other.parsed.as_ref().map(|p| p.all_statements().len().saturating_sub(1)).unwrap_or(0));
+    ensure_parsed(&mut other);
+    pv.compare = Some(Box::new(other));
+    pv.compare_label = label;
+    pv.zoom = 0.0;
+}
+
+pub fn show(ui: &mut Ui, tab: &mut EditorTab, theme: &Theme, settings: &Settings, others: &[(String, Arc<cobalt_plan::Plan>)]) {
     let Some(run) = tab.run.as_mut() else { return };
     if run.plans.is_empty() {
         ui.centered_and_justified(|ui| ui.label(RichText::new("No plan").color(theme.text_faint)));
@@ -180,6 +192,13 @@ pub fn show(ui: &mut Ui, tab: &mut EditorTab, theme: &Theme, settings: &Settings
     for pv in run.plans.iter_mut() {
         ensure_parsed(pv);
     }
+    let siblings: Vec<Option<Arc<cobalt_plan::Plan>>> = run.plans.iter().map(|p| p.parsed.clone()).collect();
+    let past: Vec<(String, Vec<Arc<cobalt_plan::Plan>>)> = tab
+        .past_runs
+        .iter()
+        .filter(|p| !p.run.plans.is_empty())
+        .map(|p| (p.run.started_at.format("%H:%M:%S").to_string(), p.run.plans.iter().filter_map(|v| v.plan()).collect()))
+        .collect();
     let pv = &mut run.plans[selected];
     let mut save_xml: Option<String> = None;
     let mut open_xml: Option<String> = None;
@@ -237,10 +256,75 @@ pub fn show(ui: &mut Ui, tab: &mut EditorTab, theme: &Theme, settings: &Settings
                 ui.toggle_value(&mut pv.text_view, format!("{} Tree", icons::TEXT_INDENT)).on_hover_text("The operator tree as indented text");
                 ui.toggle_value(&mut pv.heaviest_path, format!("{} Heaviest path", icons::PATH)).on_hover_text("Highlight the path from the result to the leaf with the most work below each step");
                 ui.separator();
-                if icon_button(ui, icons::FLOPPY_DISK, "Save plan as .sqlplan", true).clicked() {
+                // Compare: an earlier run of this tab, another plan of this run, another tab's, a file
+                let mut pick: Option<(Arc<cobalt_plan::Plan>, String)> = None;
+                let mut pick_file = false;
+                let comparing = pv.compare.is_some();
+                let cmp = ui.menu_button(format!("{} Compare", icons::COLUMNS), |ui| {
+                    if comparing && ui.button("Stop comparing").clicked() {
+                        pv.compare = None;
+                        pv.zoom = 0.0;
+                        ui.close();
+                        return;
+                    }
+                    let earlier: Vec<(String, Arc<cobalt_plan::Plan>)> = past
+                        .iter()
+                        .flat_map(|(label, plans)| plans.iter().enumerate().map(move |(k, p)| (if plans.len() > 1 { format!("{label} · plan {}", k + 1) } else { label.clone() }, p.clone())))
+                        .collect();
+                    if !earlier.is_empty() {
+                        ui.label(RichText::new("Earlier runs of this tab").color(theme.text_muted).size(11.0));
+                        for (label, p) in earlier {
+                            if ui.button(&label).clicked() {
+                                pick = Some((p, format!("earlier run {label}")));
+                                ui.close();
+                            }
+                        }
+                    }
+                    if siblings.len() > 1 {
+                        ui.label(RichText::new("This run").color(theme.text_muted).size(11.0));
+                        for (k, p) in siblings.iter().enumerate() {
+                            if k != selected {
+                                if let Some(p) = p {
+                                    if ui.button(format!("Plan {}", k + 1)).clicked() {
+                                        pick = Some((p.clone(), format!("plan {} of this run", k + 1)));
+                                        ui.close();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !others.is_empty() {
+                        ui.label(RichText::new("Other tabs").color(theme.text_muted).size(11.0));
+                        for (label, p) in others {
+                            if ui.button(label).clicked() {
+                                pick = Some((p.clone(), label.clone()));
+                                ui.close();
+                            }
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Open a .sqlplan file…").clicked() {
+                        pick_file = true;
+                        ui.close();
+                    }
+                });
+                cmp.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "compare plans"));
+                if pick_file {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Execution plan", &["sqlplan", "xml"]).pick_file() {
+                        match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|x| cobalt_plan::parse(&x).map_err(|e| e.to_string())) {
+                            Ok(p) => pick = Some((Arc::new(p), path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
+                            Err(e) => pv.error = Some(format!("{}: {e}", path.display())),
+                        }
+                    }
+                }
+                if let Some((p, label)) = pick {
+                    set_compare(pv, p, label);
+                }
+                let showplan = pv.source == cobalt_plan::PlanSource::SqlServer;
+                if showplan && icon_button(ui, icons::FLOPPY_DISK, "Save plan as .sqlplan", true).clicked() {
                     save_xml = Some(pv.xml.clone());
                 }
-                if icon_button(ui, icons::CODE, "Show plan XML", true).clicked() {
+                if icon_button(ui, icons::CODE, if showplan { "Copy plan XML" } else { "Copy the EXPLAIN JSON" }, true).clicked() {
                     open_xml = Some(pv.xml.clone());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -291,6 +375,10 @@ pub fn show(ui: &mut Ui, tab: &mut EditorTab, theme: &Theme, settings: &Settings
         insights_strip(ui, pv, &mut tab.editor, theme);
 
         let avail = ui.available_rect_before_wrap();
+        if pv.compare.is_some() {
+            compare_body(ui, avail, pv, stmt, &layout, theme, settings);
+            return;
+        }
         let props_w = if pv.show_properties { 320.0f32.min(avail.width() * 0.4) } else { 0.0 };
         let top_h = if pv.show_top_ops { 180.0f32.min(avail.height() * 0.4) } else { 0.0 };
         let canvas_rect = Rect::from_min_size(avail.min, Vec2::new(avail.width() - props_w, avail.height() - top_h));
@@ -421,11 +509,12 @@ fn canvas(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: 
             let name = if node.physical_op == node.logical_op || node.logical_op.is_empty() { node.physical_op.clone() } else { format!("{} ({})", node.physical_op, node.logical_op) };
             let name_galley = painter.layout(name, FontId::proportional(fs), theme.text, (r.w - 30.0) * z);
             painter.galley(nrect.left_top() + Vec2::new(28.0 * z, 6.0 * z), name_galley, theme.text);
-            let mut line2 = node.object.as_ref().map(|o| o.display()).unwrap_or_default();
-            if line2.len() > 40 {
-                line2 = format!("{}…", &line2[..40]);
-            }
-            painter.text(nrect.left_top() + Vec2::new(28.0 * z, 30.0 * z), Align2::LEFT_TOP, line2, FontId::proportional(fs - 1.0), theme.text_muted);
+            let line2 = node.object.as_ref().map(|o| o.display()).unwrap_or_default();
+            // one line, cut with an ellipsis at the node's edge
+            let mut job = egui::text::LayoutJob::simple_singleline(line2, FontId::proportional(fs - 1.0), theme.text_muted);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((r.w - 36.0) * z);
+            let g = painter.layout_job(job);
+            painter.galley(nrect.left_top() + Vec2::new(28.0 * z, 30.0 * z), g, theme.text_muted);
             let cost = format!("Cost: {:.0}%", node.cost_pct);
             painter.text(nrect.left_bottom() + Vec2::new(8.0 * z, -6.0 * z), Align2::LEFT_BOTTOM, cost, FontId::proportional(fs - 1.0), theme.text);
             let rows_txt = match &node.actual {
@@ -506,12 +595,136 @@ fn canvas(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: 
     // zoom badge
     painter.text(rect.right_top() + Vec2::new(-8.0, 8.0), Align2::RIGHT_TOP, format!("{:.0}%", z * 100.0), FontId::proportional(11.0), theme.text_faint);
     if ui.ctx().memory(|m| m.data.get_temp::<bool>(egui::Id::unique("plan-xml-copied")).unwrap_or(false)) {
-        painter.text(rect.left_top() + Vec2::new(8.0, 8.0), Align2::LEFT_TOP, "Plan XML copied to clipboard", FontId::proportional(11.0), theme.accent);
+        painter.text(rect.left_top() + Vec2::new(8.0, 8.0), Align2::LEFT_TOP, "Copied to the clipboard", FontId::proportional(11.0), theme.accent);
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(3));
         if ui.input(|i| i.time) as i64 % 7 == 0 {
             ui.ctx().memory_mut(|m| m.data.remove::<bool>(egui::Id::unique("plan-xml-copied")));
         }
     }
+}
+
+/// Two plans side by side: both graphs above, the figures and the matched operators below.
+fn compare_body(ui: &mut Ui, avail: Rect, pv: &mut PlanView, stmt: &Statement, layout: &cobalt_plan::Layout, theme: &Theme, settings: &Settings) {
+    let Some(mut other) = pv.compare.take() else { return };
+    ensure_parsed(&mut other);
+    let head_h = 20.0;
+    let top_h = (avail.height() * 0.5).max(140.0).min(avail.height() - 60.0);
+    let half = avail.width() / 2.0;
+    let ra = Rect::from_min_size(avail.min, Vec2::new(half - 3.0, top_h));
+    let rb = Rect::from_min_size(Pos2::new(avail.min.x + half + 3.0, avail.min.y), Vec2::new(half - 3.0, top_h));
+    let painter = ui.painter().clone();
+    for (r, label) in [(ra, "A · this plan".to_string()), (rb, format!("B · {}", pv.compare_label))] {
+        painter.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width(), head_h)), 0.0, theme.bg_sidebar);
+        painter.text(r.min + Vec2::new(8.0, head_h / 2.0), Align2::LEFT_CENTER, label, FontId::proportional(11.5), theme.text_muted);
+    }
+    canvas(ui, Rect::from_min_max(Pos2::new(ra.left(), ra.top() + head_h), ra.max), pv, stmt, layout, theme, settings);
+    let other_stmt = other.parsed.clone().and_then(|p| {
+        let stmts = p.all_statements();
+        stmts.get(other.shown_statement.min(stmts.len().saturating_sub(1))).map(|s| (*s).clone())
+    });
+    if let (Some(sb), Some(lb)) = (other_stmt, other.layout.clone()) {
+        canvas(ui, Rect::from_min_max(Pos2::new(rb.left(), rb.top() + head_h), rb.max), &mut other, &sb, &lb, theme, settings);
+        let rt = Rect::from_min_max(Pos2::new(avail.left(), avail.top() + top_h + 4.0), avail.max);
+        let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(rt).layout(egui::Layout::top_down(egui::Align::Min)));
+        tui.set_clip_rect(rt);
+        let ins_a = pv.insights.as_ref().map(|(_, i)| i.clone());
+        let ins_b = other.insights.as_ref().map(|(_, i)| i.clone());
+        let mut select: Option<(bool, usize)> = None;
+        egui::Frame::new().fill(theme.bg_panel).inner_margin(6.0).show(&mut tui, |ui| {
+            ui.set_min_size(ui.available_size());
+            egui::ScrollArea::both().id_salt(("plan-compare", stmt.id)).auto_shrink([false, false]).show(ui, |ui| {
+                compare_table(ui, stmt, &sb, ins_a.as_deref(), ins_b.as_deref(), theme, &mut select);
+            });
+        });
+        match select {
+            Some((false, n)) => {
+                pv.selected_node = Some(n);
+                pv.focus_node = Some(n);
+            }
+            Some((true, n)) => {
+                other.selected_node = Some(n);
+                other.focus_node = Some(n);
+            }
+            None => {}
+        }
+    } else if let Some(e) = &other.error {
+        ui.colored_label(theme.error, format!("Could not read the other plan: {e}"));
+    }
+    pv.compare = Some(other);
+}
+
+fn fmt_figure(label: &str, v: Option<f64>) -> String {
+    match v {
+        None => "–".into(),
+        Some(v) if label == "Estimated cost" => cobalt_plan::fmt_cost(v),
+        Some(v) => cobalt_plan::fmt_thousands(v),
+    }
+}
+
+fn compare_table(ui: &mut Ui, a: &Statement, b: &Statement, ins_a: Option<&cobalt_plan::Insights>, ins_b: Option<&cobalt_plan::Insights>, theme: &Theme, select: &mut Option<(bool, usize)>) {
+    let head = |ui: &mut Ui, cols: &[&str]| {
+        for c in cols {
+            ui.label(RichText::new(*c).strong().size(11.5).color(theme.text_muted));
+        }
+        ui.end_row();
+    };
+    let right = |ui: &mut Ui, t: String, c: Color32| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(t).size(11.5).color(c)));
+    };
+    egui::Grid::new("plan-compare-figures").striped(true).spacing([18.0, 3.0]).show(ui, |ui| {
+        head(ui, &["", "A", "B", "B against A"]);
+        for f in cobalt_plan::compare_figures(a, b) {
+            if f.a.is_none() && f.b.is_none() {
+                continue;
+            }
+            ui.label(RichText::new(f.label).size(11.5));
+            right(ui, fmt_figure(f.label, f.a), theme.text);
+            right(ui, fmt_figure(f.label, f.b), theme.text);
+            let (txt, col) = match f.ratio() {
+                Some(r) if (r - 1.0).abs() < 0.005 => ("same".to_string(), theme.text_faint),
+                Some(r) => {
+                    let better = if f.lower_is_better { r < 1.0 } else { false };
+                    let worse = f.lower_is_better && r > 1.0;
+                    let t = if r < 1.0 { format!("−{:.0}%", (1.0 - r) * 100.0) } else if r < 2.0 { format!("+{:.0}%", (r - 1.0) * 100.0) } else { format!("{r:.1}×") };
+                    (t, if better { theme.success } else if worse { theme.error } else { theme.text_muted })
+                }
+                None => (String::new(), theme.text_faint),
+            };
+            right(ui, txt, col);
+            ui.end_row();
+        }
+    });
+    ui.add_space(6.0);
+    for (tag, ins) in [("A", ins_a), ("B", ins_b)] {
+        if let Some(i) = ins {
+            ui.label(RichText::new(format!("{tag}: {}", i.verdict)).size(11.5).color(theme.text));
+        }
+    }
+    ui.add_space(6.0);
+    egui::Grid::new("plan-compare-ops").striped(true).spacing([16.0, 3.0]).show(ui, |ui| {
+        head(ui, &["Operation", "Object", "A rows", "B rows", "A cost %", "B cost %", "Change"]);
+        for r in cobalt_plan::compare_operators(a, b) {
+            let rows = |x: &Option<cobalt_plan::OpAgg>| x.as_ref().map(|g| cobalt_plan::fmt_thousands(g.actual_rows.map(|r| r as f64).unwrap_or(g.est_rows))).unwrap_or_default();
+            let cost = |x: &Option<cobalt_plan::OpAgg>| x.as_ref().map(|g| format!("{:.1}", g.cost_pct)).unwrap_or_default();
+            let status = r.status();
+            let color = if r.a.is_none() || r.b.is_none() { theme.warning } else if status.is_empty() { theme.text } else { theme.accent };
+            let op = ui.add(egui::Label::new(RichText::new(&r.op).size(11.5).color(color)).sense(Sense::click()));
+            if op.clicked() {
+                *select = match (&r.a, &r.b) {
+                    (Some(g), _) => Some((false, g.first_node)),
+                    (None, Some(g)) => Some((true, g.first_node)),
+                    _ => None,
+                };
+            }
+            ui.label(RichText::new(&r.object).size(11.5).color(theme.text_muted));
+            right(ui, rows(&r.a), theme.text);
+            right(ui, rows(&r.b), theme.text);
+            right(ui, cost(&r.a), theme.text);
+            right(ui, cost(&r.b), theme.text);
+            ui.label(RichText::new(status).size(11.5).color(color));
+            ui.end_row();
+        }
+    });
 }
 
 /// A small overview in the canvas corner when the plan does not fit: the operators, the visible
@@ -544,7 +757,7 @@ fn minimap(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout:
     }
     let vr = Rect::from_min_max(map(view.min.x.max(0.0), view.min.y.max(0.0)), map(view.max.x.min(w), view.max.y.min(h)));
     painter.rect_stroke(vr, 2.0, Stroke::new(1.5, theme.accent), egui::StrokeKind::Outside);
-    let resp = ui.interact(mm, egui::Id::unique(("plan-minimap", stmt.id)), Sense::click_and_drag());
+    let resp = ui.interact(mm, egui::Id::unique(("plan-minimap", stmt.id, pv.statement_index)), Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "plan minimap"));
     if resp.clicked() || resp.dragged() {
         if let Some(p) = resp.interact_pointer_pos() {

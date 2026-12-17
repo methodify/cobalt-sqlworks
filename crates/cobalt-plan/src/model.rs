@@ -18,6 +18,29 @@ pub struct Plan {
     pub version: String,
     /// `ShowPlanXML/@Build` (e.g. `16.0.4295.3`).
     pub build: String,
+    /// The engine the plan came from.
+    #[serde(default)]
+    pub source: PlanSource,
+}
+
+/// The engine a plan came from: SQL Server showplan XML, or another engine's EXPLAIN
+/// converted to this model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PlanSource {
+    #[default]
+    SqlServer,
+    Postgres,
+    DuckDb,
+}
+
+impl PlanSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SqlServer => "SQL Server",
+            Self::Postgres => "PostgreSQL",
+            Self::DuckDb => "DuckDB",
+        }
+    }
 }
 
 impl Plan {
@@ -123,6 +146,9 @@ pub struct Statement {
     pub is_actual: bool,
     /// Nested statements: `IF` branches, executed procedure bodies, extra cursor operations.
     pub children: Vec<Statement>,
+    /// The engine the plan came from (the findings word their fixes for it).
+    #[serde(default)]
+    pub source: PlanSource,
 }
 
 /// Metric used by [`Statement::most_expensive`].
@@ -440,6 +466,9 @@ pub struct ActualStats {
     /// Rows per worker thread (thread 0, the coordinator, left out when there are workers).
     #[serde(default)]
     pub thread_rows: Vec<u64>,
+    /// `elapsed_ms` with its fraction, for engines that time operators below a millisecond.
+    #[serde(default)]
+    pub elapsed_exact_ms: Option<f64>,
 }
 
 /// Known warning categories. Unknown ones keep their element name in `Other`.

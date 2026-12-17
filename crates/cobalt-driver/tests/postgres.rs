@@ -296,13 +296,16 @@ async fn t09_plans() {
     let mut conn = connect().await;
     let opts = ExecOptions { plan: PlanMode::Estimated, ..Default::default() };
     let items = run(&mut *conn, "SELECT * FROM shop.orders WHERE customer_id = 1", &opts).await;
-    let plan = messages(&items).into_iter().find(|m| m.procedure.as_deref() == Some("plan")).expect("a plan message");
-    assert!(plan.message.contains("Scan"), "{}", plan.message);
-    assert!(!plan.message.contains("actual time"), "{}", plan.message);
+    let plan = messages(&items).into_iter().find(|m| m.procedure.as_deref() == Some("plan:postgres")).expect("a plan message");
+    let (stmt, json) = plan.message.split_once('\n').expect("statement, then JSON");
+    assert_eq!(stmt, "SELECT * FROM shop.orders WHERE customer_id = 1");
+    assert!(json.contains("\"Node Type\""), "{json}");
+    assert!(!json.contains("Actual Rows"), "{json}");
+    assert!(!items.iter().any(|i| matches!(i, StreamItem::ResultSetStart { .. })), "the plan is not a result set");
     let opts = ExecOptions { plan: PlanMode::Actual, ..Default::default() };
     let items = run(&mut *conn, "SELECT count(*) FROM shop.orders", &opts).await;
-    let plan = messages(&items).into_iter().find(|m| m.procedure.as_deref() == Some("plan")).expect("a plan message");
-    assert!(plan.message.contains("actual time"), "{}", plan.message);
+    let plan = messages(&items).into_iter().find(|m| m.procedure.as_deref() == Some("plan:postgres")).expect("a plan message");
+    assert!(plan.message.contains("Actual Rows"), "{}", plan.message);
 }
 
 #[tokio::test]

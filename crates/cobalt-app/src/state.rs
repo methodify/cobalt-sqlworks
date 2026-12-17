@@ -1074,6 +1074,11 @@ pub struct PlanView {
     /// Draw the heaviest root-to-leaf path.
     pub heaviest_path: bool,
     pub minimap: bool,
+    /// The engine the plan came from (`xml` holds its JSON when it is not SQL Server).
+    pub source: cobalt_plan::PlanSource,
+    /// The plan shown beside this one, and what it is.
+    pub compare: Option<Box<PlanView>>,
+    pub compare_label: String,
 }
 
 impl PlanView {
@@ -1099,7 +1104,23 @@ impl PlanView {
             focus_node: None,
             heaviest_path: false,
             minimap: true,
+            source: cobalt_plan::PlanSource::SqlServer,
+            compare: None,
+            compare_label: String::new(),
         }
+    }
+
+    /// A view over a plan that is already parsed (another run's, a file's).
+    pub fn from_plan(plan: Arc<cobalt_plan::Plan>) -> Self {
+        let mut pv = Self::new(plan.source_xml.clone());
+        pv.source = plan.source;
+        pv.parsed = Some(plan);
+        pv
+    }
+
+    /// The parsed plan, parsing the XML when it has not been shown yet.
+    pub fn plan(&self) -> Option<Arc<cobalt_plan::Plan>> {
+        self.parsed.clone().or_else(|| cobalt_plan::parse(&self.xml).ok().map(Arc::new))
     }
 }
 
@@ -2160,8 +2181,28 @@ impl AppState {
                         }
                     }
                     text.push_str(&message.message);
-                    // a file engine's EXPLAIN text (marked by the driver) goes to the Plan pane
-                    if message.procedure.as_deref() == Some("plan") && !message.is_error {
+                    // PostgreSQL and DuckDB EXPLAIN in JSON: the plan viewer, like a showplan
+                    let imported = match message.procedure.as_deref() {
+                        Some("plan:postgres") if !message.is_error => Some(cobalt_plan::PlanSource::Postgres),
+                        Some("plan:duckdb") if !message.is_error => Some(cobalt_plan::PlanSource::DuckDb),
+                        _ => None,
+                    };
+                    if let Some(source) = imported {
+                        let (stmt, json) = message.message.split_once('\n').unwrap_or(("", message.message.as_str()));
+                        let parsed = match source {
+                            cobalt_plan::PlanSource::DuckDb => cobalt_plan::from_duckdb_json(json, stmt),
+                            _ => cobalt_plan::from_postgres_json(json, stmt),
+                        };
+                        let mut pv = PlanView::new(json.to_string());
+                        match parsed {
+                            Ok(p) => pv.parsed = Some(Arc::new(p)),
+                            Err(e) => pv.error = Some(e.to_string()),
+                        }
+                        pv.source = source;
+                        pv.statement_index = r.plans.len();
+                        r.plans.push(pv);
+                    } else if message.procedure.as_deref() == Some("plan") && !message.is_error {
+                        // a file engine's EXPLAIN text (marked by the driver) goes to the Plan pane
                         let (key, body) = message.message.split_once('\n').map(|(k, b)| (k.trim().to_string(), b.to_string())).unwrap_or_else(|| ("plan".to_string(), message.message.clone()));
                         r.text_plan.get_or_insert_with(Vec::new).push((key, body));
                     } else {

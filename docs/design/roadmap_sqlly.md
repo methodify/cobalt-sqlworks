@@ -80,7 +80,7 @@ beside number formats. Cell transforms in Edit Data. Edit Data on SQL Server, Az
 Fabric SQL database. *Why first:* every query touches the grid, and half of this builds on code
 that exists.
 
-**Slate 2 — Plans that explain themselves.** A plain-language summary and ranked findings over
+**Slate 2 — Plans that explain themselves.** *(Built 2026-12-16, unreleased: findings with a verdict, estimate-error colouring, heaviest path, minimap, compare, STATISTICS IO/TIME table, PostgreSQL and DuckDB EXPLAIN in the viewer; see `plan_insights.md`. Query Store insights remain for later.)* A plain-language summary and ranked findings over
 the showplan model (scans of large tables, key lookups, spills, implicit conversions, estimate
 errors, missing indexes, parallelism skew), each with its share of cost and a fix. Colour by
 estimate error; heaviest path; minimap; operators table; side-by-side compare of two plans.

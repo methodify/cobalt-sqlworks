@@ -1822,7 +1822,20 @@ fn editor_area(ui: &mut Ui, f: &mut Frame<'_>, idx: usize) {
             if tab.run.as_ref().map(|r| r.text_plan.is_some()).unwrap_or(false) {
                 text_plan(&mut plan_ui, tab, theme);
             } else {
-                plan::show(&mut plan_ui, tab, theme, f.cx.settings);
+                // plans in other tabs, to compare with (those already shown, so parsed)
+                let others: Vec<(String, Arc<cobalt_plan::Plan>)> = f
+                    .state
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != idx)
+                    .flat_map(|(_, t)| {
+                        let n = t.run.as_ref().map(|r| r.plans.len()).unwrap_or(0);
+                        t.run.iter().flat_map(|r| r.plans.iter().enumerate()).filter_map(move |(k, pv)| pv.parsed.clone().map(|p| (if n > 1 { format!("{} · plan {}", t.title, k + 1) } else { t.title.clone() }, p)))
+                    })
+                    .collect();
+                let tab = &mut f.state.tabs[idx];
+                plan::show(&mut plan_ui, tab, theme, f.cx.settings, &others);
             }
         }
         for a in actions {

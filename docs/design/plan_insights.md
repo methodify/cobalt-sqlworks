@@ -1,6 +1,6 @@
 # Plans that explain themselves (Slate 2)
 
-*Status: building, 2026-12-16. Roadmap Slate 2 (`roadmap_sqlly.md` §4).*
+*Status: built 2026-12-16, unreleased. Roadmap Slate 2 (`roadmap_sqlly.md` §4).*
 
 The plan viewer shows what SQL Server will do. This slate makes it say what is wrong and
 what to do about it, in plain language, and brings PostgreSQL and DuckDB plans into the same
@@ -45,3 +45,19 @@ there is a safe statement to offer).
 The verdict is one sentence: the top finding with its share, or, with no findings, the
 costliest step. The findings are the same rules for every engine; the PostgreSQL and DuckDB
 importers map their operators onto the model (scans are recognised by name).
+
+## Notes from building it
+
+- Estimated plans: a scan with no filter is not a finding (a TOP's row goal reads a handful of
+  rows however large the table), so "reads many, keeps few" needs a predicate.
+- Parallel operators count one execution per thread while the estimate covers all threads, so
+  estimate errors divide by executions per thread; a parallel Top N (N rows on every thread) is
+  left out.
+- PostgreSQL reports rows and times per loop: the importer multiplies by the loop count, and
+  compares estimates per loop. DuckDB has no costs: an estimated plan's operator cost is its
+  estimated cardinality, an analyzed plan's is its own time (DuckDB times operators without their
+  children).
+- EXPLAIN ANALYZE on PostgreSQL and DuckDB returns the plan instead of the rows, as before; an
+  actual plan there is a plan, not a run with a plan.
+- The plans travel from the drivers as `plan:postgres` / `plan:duckdb` messages (the statement on
+  the first line, the JSON after it); SQLite keeps its text plan.
