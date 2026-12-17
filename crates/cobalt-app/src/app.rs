@@ -518,6 +518,9 @@ impl CobaltApp {
                 ops::snapshot_tabs(&mut self.state, &cx, false);
             }
             *crate::ui::editor::COMPLETION_OPTIONS.write().unwrap() = crate::ui::editor::completion_options(&self.settings.editor);
+            if crate::ui::editor::REPORT_DIR.read().map(|d| d.is_none()).unwrap_or(false) {
+                *crate::ui::editor::REPORT_DIR.write().unwrap() = Some(self.paths.data_dir.join("completion-reports"));
+            }
             ops::completion_values(&mut self.state, &cx);
             if self.last_maintenance.elapsed() > Duration::from_secs(600) {
                 ops::maintenance(&mut self.state, &cx);

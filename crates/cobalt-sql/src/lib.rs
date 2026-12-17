@@ -28,6 +28,7 @@ pub mod dax;
 pub mod dax_functions;
 pub mod format;
 pub mod lexer;
+pub mod params;
 pub mod snippets;
 pub mod statements;
 

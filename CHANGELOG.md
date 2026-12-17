@@ -11,7 +11,14 @@
   offers the column's values as literals (`N'…'` for Unicode columns, numbers bare). They come from
   up to 100 distinct values in the first 10,000 rows, loaded once per column over the metadata
   connection, so a large table is never scanned.
-- Each of these can be turned off in *Settings › Editor*.
+- **Parameters before you run.** When a script uses `@name` without declaring it (T-SQL), or
+  `:name` / `?` (PostgreSQL, SQLite, DuckDB), a strip under the toolbar takes a value for each.
+  On run, T-SQL gets a `DECLARE` on the batch's first line, typed from the value; the other engines
+  get the value in place. Empty means NULL. Named `EXEC` arguments and procedure bodies don't count.
+- **Report a wrong suggestion.** *Wrong suggestions? Save a test case* at the foot of the
+  suggestion list saves the text, cursor, and suggestions as JSON in Cobalt's data folder, ready to
+  attach to an issue.
+- Joins, values, and the parameter strip can each be turned off in *Settings › Editor*.
 - **Plans explain themselves.** Above the plan graph, one sentence says what matters most, and
   below it the findings, ranked: a scan or seek that reads many rows to keep few, key lookups,
   spills to tempdb, implicit conversions, estimates off by 10× or more (reported where the error

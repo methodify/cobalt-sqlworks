@@ -1746,6 +1746,9 @@ fn editor_area(ui: &mut Ui, f: &mut Frame<'_>, idx: usize) {
         return;
     }
     editor_toolbar(ui, f, idx);
+    if f.cx.settings.editor.parameter_strip {
+        param_strip(ui, f, idx);
+    }
     let avail = ui.available_rect_before_wrap();
     let tab = &mut f.state.tabs[idx];
     let results_visible = tab.results_visible && tab.run.is_some();
@@ -2090,6 +2093,35 @@ fn text_plan(ui: &mut Ui, tab: &mut EditorTab, theme: &Theme) {
         ui.add_space(12.0);
     });
     let _ = theme;
+}
+
+/// One input per parameter the script uses but doesn't define; shown only when there are some.
+fn param_strip(ui: &mut Ui, f: &mut Frame<'_>, idx: usize) {
+    let theme = f.theme;
+    let t = &mut f.state.tabs[idx];
+    if t.spark.is_some() || t.tabular.is_some() || t.explore.is_some() || t.notebook.is_some() || t.dashboard.is_some() {
+        return;
+    }
+    let dialect = t.syntax().dialect();
+    let names = t.editor.refresh_params(&t.text, dialect).to_vec();
+    if names.is_empty() {
+        return;
+    }
+    egui::Frame::new().fill(theme.bg_sidebar).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(format!("{} Parameters", egui_phosphor::regular::SLIDERS_HORIZONTAL)).color(theme.text_muted))
+                .on_hover_text("Values for the parameters this script uses but doesn't define. In T-SQL each batch that uses them gets a DECLARE on its first line; elsewhere the value replaces the placeholder. Empty means NULL. Turn this off in Settings › Editor.");
+            for n in &names {
+                ui.label(egui::RichText::new(n).monospace());
+                let v = t.editor.param_values.entry(n.to_lowercase()).or_default();
+                let r = ui.add(egui::TextEdit::singleline(v).desired_width(110.0).hint_text("NULL"));
+                let label = format!("parameter {n}");
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, label.clone()));
+                ui.add_space(6.0);
+            }
+        });
+    });
 }
 
 fn editor_toolbar(ui: &mut Ui, f: &mut Frame<'_>, idx: usize) {

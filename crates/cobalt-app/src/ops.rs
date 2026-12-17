@@ -2027,7 +2027,16 @@ pub fn run_sql(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
     }
     t.last_run_mode = Some(mode);
     // Edit Data runs its own text (the save script, then the query again) in place of the editor's
-    let Some((script, start_line)) = t.script_override.take().map(|s| (s, 1)).or_else(|| script_for(t, mode)) else { return };
+    let overridden = t.script_override.is_some();
+    let Some((mut script, start_line)) = t.script_override.take().map(|s| (s, 1)).or_else(|| script_for(t, mode)) else { return };
+    // the parameter strip's values go in (a DECLARE on the batch's first line, or literals)
+    if !overridden && cx.settings.editor.parameter_strip {
+        let dialect = t.syntax().dialect();
+        if !cobalt_sql::params::find(&script, dialect).is_empty() {
+            let values: Vec<(String, Option<String>)> = t.editor.param_values.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect();
+            script = cobalt_sql::params::bind(&script, dialect, &values);
+        }
+    }
     let tab_id = t.id;
     // need a connection?
     if !t.conn.is_connected() {

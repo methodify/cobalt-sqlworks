@@ -87,7 +87,7 @@ estimate error; heaviest path; minimap; operators table; side-by-side compare of
 Parse SET STATISTICS IO/TIME output into a table. Import PostgreSQL and DuckDB EXPLAIN into the
 same view. *Later:* Query Store insights.
 
-**Slate 3 — IntelliSense that knows the data.** Distinct values after `col =` / `IN (`, cached per
+**Slate 3 — IntelliSense that knows the data.** *Built 2026-12-16; see `intellisense_data.md`.* Distinct values after `col =` / `IN (`, cached per
 column. Whole JOIN conditions from foreign keys. Alias generation styles. A parameter strip for
 `@name` / `:name` / `?` placeholders (the planned `@param` prompt). Optionally, a "this suggestion
 is wrong" report that files a test case.

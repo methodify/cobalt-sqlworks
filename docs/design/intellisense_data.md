@@ -1,6 +1,6 @@
 # IntelliSense that knows the data (Slate 3)
 
-Status: slices A and B built; C and D in progress.
+Status: built (slices A–D), 2026-12-16.
 
 Completion has always known names: schemas, tables, columns, functions, and variables. Slate 3
 teaches it what is *in* the database: how tables join, what values a column holds, and which
@@ -66,15 +66,28 @@ typed `=`. The tooltip on the setting says so.
 
 ## C. Parameter strip
 
-To do. Unbound `@name` (undeclared in its batch, T-SQL), `:name`, and `?` placeholders get a strip
-above the results with one input each. On run, T-SQL gets a `DECLARE` per batch, with the type
-inferred from the value. Other dialects get the literal substituted in. An empty input means
-`NULL`. Setting: **Ask for parameter values before running**.
+When the script uses parameters it doesn't define, a strip under the toolbar shows one input for
+each (`cobalt_sql::params`):
+
+- **T-SQL:** `@names` that nothing in their batch declares. A batch that creates a procedure,
+  function, or trigger has none, since its `@names` are its own parameters. Named arguments
+  (`EXEC p @arg = …`) aren't parameters, but a variable passed as their value is.
+- **Other engines:** `:name` and `?` (numbered `?1`, `?2` in the strip). Casts (`::int`) and
+  text inside strings or comments are left alone.
+
+On run, T-SQL gets one `DECLARE` per batch that uses parameters, on the batch's first line, so
+error line numbers stay right. Each type comes from its value: `int` / `bigint`, `decimal(p, s)`,
+`date` / `datetime2`, else `nvarchar(n)`. Other engines get the literal in place of the
+placeholder. An empty input is `NULL` (`sql_variant` in T-SQL). Values stay with the tab. The run
+that Edit Data generates is left as it is. Setting: **Ask for parameter values before running**
+(`editor.parameter_strip`).
 
 ## D. Report a wrong suggestion
 
-To do. A link at the foot of the completion list, **Wrong suggestions? Save a test case**, writes
-the text, cursor, dialect, and offered items as JSON to the app's data folder and shows the path.
+At the foot of the completion list, **Wrong suggestions? Save a test case** writes the text, the
+cursor, the dialect, the database, and the offered items as JSON to
+`<data dir>/completion-reports/`, and a toast shows the path. Nothing is sent anywhere. The file
+has an `expected` field to fill in, and it maps one-to-one onto a `completion.rs` unit test.
 
 ## Settings
 
@@ -84,3 +97,4 @@ the text, cursor, dialect, and offered items as JSON to the app's data folder an
 | `editor.completion_values` | on | Values, and the sample queries behind them |
 | `editor.alias_style` | `initials` | (style only) |
 | `editor.alias_on_table_insert` | off | (adds aliases to plain table picks) |
+| `editor.parameter_strip` | on | The strip, and the binding at run time |

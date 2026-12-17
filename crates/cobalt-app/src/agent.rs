@@ -1274,6 +1274,22 @@ impl AgentApp for CobaltApp {
                 let opened = if only_plan { 0 } else { self.with_ctx(egui, |s, cx| crate::drop::drop_files(s, cx, &paths)) };
                 ActionResult::with(&json!({"plan": plan, "opened": opened, "tab": self.state.active_tab, "dialog": dialog_name(&self.state.dialog)}))
             }
+            "params" => {
+                // the parameter strip: {set: {"@name": "value"}} fills inputs; returns the names
+                // the active tab's text uses and the values typed in
+                let Some(t) = self.state.active_mut() else { return ActionResult::BadArgs("no active tab".into()) };
+                if let Some(m) = args.and_then(|a| a.get("set")).and_then(Value::as_object) {
+                    for (k, v) in m {
+                        t.editor.param_values.insert(k.to_lowercase(), v.as_str().unwrap_or_default().to_string());
+                    }
+                }
+                let dialect = t.syntax().dialect();
+                let names = t.editor.refresh_params(&t.text, dialect).to_vec();
+                let values: serde_json::Map<String, Value> = t.editor.param_values.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+                let bound = cobalt_sql::params::bind(&t.text, dialect, &t.editor.param_values.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect::<Vec<_>>());
+                egui.request_repaint();
+                ActionResult::with(&json!({"params": names, "values": values, "bound": bound}))
+            }
             "complete" => {
                 let Some(t) = self.state.active_mut() else { return ActionResult::BadArgs("no active tab".into()) };
                 if let Some(text) = arg_str(args, "set") {
@@ -1296,11 +1312,13 @@ impl AgentApp for CobaltApp {
                 let items: Vec<String> = t.editor.completion.as_ref().map(|c| c.items.iter().map(|i| i.label.clone()).collect()).unwrap_or_default();
                 let entries: Vec<Value> = t.editor.completion.as_ref().map(|c| c.items.iter().take(20).map(|i| json!({"label": i.label, "insert": i.insert, "detail": i.detail})).collect()).unwrap_or_default();
                 let range = t.editor.completion.as_ref().map(|c| json!([c.replace_start, c.replace_end]));
+                // `save_report: true`: what the popup's "Save a test case" link does
+                let report = if args.and_then(|a| a.get("save_report")).and_then(Value::as_bool).unwrap_or(false) { Some(crate::ui::editor::save_completion_report(&mut t.host())) } else { None };
                 let waiting = t.editor.values_wait.as_ref().map(|w| w.0.clone());
                 let mut loaded: Vec<String> = t.editor.column_values.keys().cloned().collect();
                 loaded.sort();
                 egui.request_repaint();
-                ActionResult::with(&json!({"items": items, "entries": entries, "range": range, "waiting_values": waiting, "values_loaded": loaded}))
+                ActionResult::with(&json!({"items": items, "entries": entries, "range": range, "waiting_values": waiting, "values_loaded": loaded, "report": report}))
             }
             "press" => {
                 let Some(name) = arg_str(args, "key") else { return ActionResult::BadArgs("key is required".into()) };

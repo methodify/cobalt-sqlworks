@@ -86,6 +86,9 @@ pub struct EditorSettings {
     pub alias_style: String,
     /// A table picked from the suggestions after FROM / JOIN gets an alias too.
     pub alias_on_table_insert: bool,
+    /// Show an input for each parameter the script uses but doesn't define (`@name` in T-SQL,
+    /// `:name` / `?` elsewhere) and put the values in when it runs.
+    pub parameter_strip: bool,
     pub uppercase_keywords_on_complete: bool,
     pub auto_save: bool,
     /// Format document: keyword case, indent width, blank lines between statements.
@@ -108,6 +111,7 @@ impl Default for EditorSettings {
             completion_values: true,
             alias_style: "initials".into(),
             alias_on_table_insert: false,
+            parameter_strip: true,
             uppercase_keywords_on_complete: true,
             format_uppercase_keywords: true,
             format_indent: 4,

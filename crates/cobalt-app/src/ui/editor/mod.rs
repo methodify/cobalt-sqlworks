@@ -32,7 +32,7 @@ pub const GUTTER_W: f32 = 52.0;
 pub struct EditorOutput {
     pub changed: bool,
     /// Something to tell the user (a toast): "No more matches" after Ctrl+D, etc.
-    pub notice: Option<&'static str>,
+    pub notice: Option<String>,
     /// Byte offset of the cursor.
     pub cursor_byte: usize,
     /// Byte range of the selection, if any (sorted).
@@ -373,7 +373,13 @@ pub enum EditorLayout {
 
 impl EditorTab {
     pub fn host(&mut self) -> EditorHost<'_> {
-        let syntax = if self.spark.is_some() {
+        let syntax = self.syntax();
+        EditorHost { id: egui::Id::unique(("cobalt-editor", self.id)), text: &mut self.text, editor: &mut self.editor, catalog: self.catalog.as_deref(), databases: &self.databases, syntax, model: self.model_catalog.as_deref(), dax_functions: self.dax_functions.as_deref().map(|v| v.as_slice()).unwrap_or(&[]), local_functions: &[] }
+    }
+
+    /// The language of the tab's text.
+    pub fn syntax(&self) -> Syntax {
+        if self.spark.is_some() {
             Syntax::SparkSql
         } else if self.local.is_some() {
             Syntax::Local
@@ -387,8 +393,7 @@ impl EditorTab {
             Syntax::Sqlite
         } else {
             Syntax::Sql
-        };
-        EditorHost { id: egui::Id::unique(("cobalt-editor", self.id)), text: &mut self.text, editor: &mut self.editor, catalog: self.catalog.as_deref(), databases: &self.databases, syntax, model: self.model_catalog.as_deref(), dax_functions: self.dax_functions.as_deref().map(|v| v.as_slice()).unwrap_or(&[]), local_functions: &[] }
+        }
     }
 }
 
@@ -515,7 +520,7 @@ pub fn show_host(ui: &mut Ui, h: &mut EditorHost<'_>, timings: Vec<(u32, String,
                 }
                 .show(ui);
                 out.changed = output.changed;
-                out.notice = output.notice;
+                out.notice = output.notice.map(str::to_string);
                 out.focused = output.focused || focus_pending;
                 let text: &str = h.text;
                 let galley = &output.galley;
@@ -606,7 +611,9 @@ pub fn show_host(ui: &mut Ui, h: &mut EditorHost<'_>, timings: Vec<(u32, String,
                     h.editor.completion = None;
                 }
                 if let Some(anchor) = h.editor.completion.as_ref().map(|p| p.anchor) {
-                    draw_completion(ui, h, theme, anchor, row_h);
+                    if let Some(n) = draw_completion(ui, h, theme, anchor, row_h) {
+                        out.notice = Some(n);
+                    }
                 }
 
                 let _ = Rect::NOTHING; // (scrolling to the caret is done by the widget)
@@ -705,10 +712,11 @@ fn accept_completion(h: &mut EditorHost<'_>, sel: usize) {
     h.editor.pending_edit = Some(PendingEdit::Replace { start: p.replace_start, end: p.replace_end, text, cursor_after: cursor_after_chars });
 }
 
-fn draw_completion(ui: &mut Ui, h: &mut EditorHost<'_>, theme: &Theme, anchor: Pos2, row_h: f32) {
+fn draw_completion(ui: &mut Ui, h: &mut EditorHost<'_>, theme: &Theme, anchor: Pos2, row_h: f32) -> Option<String> {
     let mut accept: Option<usize> = None;
+    let mut report = false;
     let id = h.id.with("completion");
-    let Some(p) = h.editor.completion.as_mut() else { return };
+    let p = h.editor.completion.as_mut()?;
     let max_visible = 12usize;
     let item_h = 22.0;
     egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(anchor + Vec2::new(0.0, 2.0)).constrain(true).show(ui.ctx(), |ui| {
@@ -745,11 +753,51 @@ fn draw_completion(ui: &mut Ui, h: &mut EditorHost<'_>, theme: &Theme, anchor: P
                     }
                 }
             });
+            ui.separator();
+            let r = ui.add(egui::Label::new(egui::RichText::new("Wrong suggestions? Save a test case").size(11.0).color(theme.text_faint)).sense(Sense::click()))
+                .on_hover_text("Saves the query text, the cursor position and these suggestions as a JSON file in Cobalt's data folder, so you can attach it to an issue. Nothing is sent anywhere.");
+            if r.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if r.clicked() {
+                report = true;
+            }
         });
     });
     let _ = row_h;
+    if report {
+        return Some(save_completion_report(h));
+    }
     if let Some(i) = accept {
         accept_completion(h, i);
+    }
+    None
+}
+
+/// Where completion test cases go (`<data dir>/completion-reports`); set by the app at start-up.
+pub static REPORT_DIR: RwLock<Option<std::path::PathBuf>> = RwLock::new(None);
+
+/// Write the text, cursor, dialect and the offered suggestions to a JSON file; the message says where.
+pub fn save_completion_report(h: &mut EditorHost<'_>) -> String {
+    let Some(p) = h.editor.completion.take() else { return "No suggestions to save.".into() };
+    let Some(dir) = REPORT_DIR.read().ok().and_then(|d| d.clone()) else { return "No folder for test cases.".into() };
+    let cursor = char_to_byte(h.text, h.editor.cursor);
+    let items: Vec<serde_json::Value> = p.items.iter().map(|i| serde_json::json!({"label": i.label, "insert": i.insert, "detail": i.detail})).collect();
+    let doc = serde_json::json!({
+        "cobalt": crate::update::CURRENT_VERSION,
+        "dialect": format!("{:?}", h.syntax.dialect()),
+        "database": h.catalog.map(|c| c.database.clone()),
+        "text": h.text.as_str(),
+        "cursor": cursor,
+        "replace": [p.replace_start, p.replace_end],
+        "items": items,
+        "expected": "describe what you expected here",
+    });
+    let path = dir.join(format!("completion-{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+    let res = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap_or_default()));
+    match res {
+        Ok(()) => format!("Saved a completion test case to {}", path.display()),
+        Err(e) => format!("Could not save the test case: {e}"),
     }
 }
 

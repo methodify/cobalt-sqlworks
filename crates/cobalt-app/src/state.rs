@@ -850,6 +850,23 @@ pub struct EditorState {
     pub values_request: Option<cobalt_sql::ValueColumn>,
     /// Reopen the suggestions when these values arrive, if the cursor is still at this byte.
     pub values_wait: Option<(String, usize, egui::Pos2)>,
+    /// The parameters the text uses (`cobalt_sql::params::find`), for the text with this hash.
+    pub params: Vec<String>,
+    pub params_hash: u64,
+    /// Values typed into the parameter strip, by name (lower case).
+    pub param_values: std::collections::HashMap<String, String>,
+}
+
+impl EditorState {
+    /// The parameters of `text`, recomputed only when the text changes.
+    pub fn refresh_params(&mut self, text: &str, dialect: cobalt_sql::Dialect) -> &[String] {
+        let h = hash_text(text).wrapping_add(dialect as u64);
+        if h != self.params_hash {
+            self.params_hash = h;
+            self.params = cobalt_sql::params::find(text, dialect).into_iter().map(|p| p.name).collect();
+        }
+        &self.params
+    }
 }
 
 pub struct CompletionPopup {
