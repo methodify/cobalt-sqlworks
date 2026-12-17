@@ -135,7 +135,15 @@ jobs:
       - name: Build
         run: cargo build --release -p cobalt-app --locked
       - name: Package (deb, AppImage)
-        run: cargo packager --release --formats deb,appimage -p cobalt-app
+        # appimagetool's continuous builds (from 2026-11) refuse an AppDir whose AppRun isn't
+        # mode 0755, and cargo-packager copies AppRun from its download cache with the mode the
+        # file was saved with (0744). Make the cached copy 0755 and package again.
+        run: |
+          chmod 755 ~/.cache/.cargo-packager/AppImage/AppRun-* 2>/dev/null || true
+          cargo packager --release --formats deb,appimage -p cobalt-app || {
+            chmod 755 ~/.cache/.cargo-packager/AppImage/AppRun-*
+            cargo packager --release --formats deb,appimage -p cobalt-app
+          }
       - name: Tarball
         run: |
           v="${{ needs.check-version.outputs.version }}"
