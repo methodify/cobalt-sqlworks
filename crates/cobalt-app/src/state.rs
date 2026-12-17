@@ -1024,6 +1024,8 @@ pub struct ResultSetView {
     pub edits: Option<GridEdits>,
     /// The table a single-table result reads, with its foreign keys both ways (loaded on demand).
     pub links: Option<Loadable<TableLinks>>,
+    /// The pivot shown instead of the grid (the Pivot toggle, or `-- cobalt pivot`).
+    pub pivot: Option<PivotView>,
     /// 0-based batch (`GO`) the set came from.
     pub batch: usize,
     /// The statement of the run's [`RunView::views`] this set belongs to, and its 1-based set
@@ -1033,7 +1035,7 @@ pub struct ResultSetView {
 
 impl ResultSetView {
     pub fn new(rs: Arc<ResultSet>, is_plan: bool) -> Self {
-        Self { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None, batch: 0, bound: None }
+        Self { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None, pivot: None, batch: 0, bound: None }
     }
 }
 
@@ -1070,7 +1072,18 @@ pub fn apply_directives<'d>(v: &mut ResultSetView, directives: impl Iterator<Ite
                     }
                 }
             }
-            Verb::Pivot(_) | Verb::Layout(_) | Verb::Other(_) => {}
+            Verb::Pivot(p) => {
+                let rs = v.rs.clone();
+                let resolve = |list: &[String]| list.iter().filter_map(|n| column_named(&rs, n)).collect::<Vec<_>>();
+                let mut pv = PivotView::new(resolve(&p.rows), resolve(&p.cols), resolve(&p.values), p.agg);
+                if pv.values.is_empty() {
+                    pv = crate::ui::results::pivotview::default_pivot(v);
+                }
+                if v.chart.is_none() {
+                    v.pivot = Some(pv);
+                }
+            }
+            Verb::Layout(_) | Verb::Other(_) => {}
         }
     }
 }
@@ -1083,6 +1096,23 @@ pub struct TableLinks {
     pub outgoing: Vec<cobalt_core::KeyInfo>,
     /// Other tables' keys pointing here (`references` = the child table and the columns here).
     pub incoming: Vec<cobalt_core::KeyInfo>,
+}
+
+/// A result set's pivot: the fields by column name and the matrix built from the view.
+pub struct PivotView {
+    pub rows: Vec<String>,
+    pub cols: Vec<String>,
+    pub values: Vec<String>,
+    pub agg: cobalt_core::chart::Agg,
+    pub table: Option<Arc<cobalt_results::pivot::PivotTable>>,
+    /// The fields, aggregate and view generation the table was built for.
+    pub built_for: Option<(Vec<String>, Vec<String>, Vec<String>, cobalt_core::chart::Agg, u64)>,
+}
+
+impl PivotView {
+    pub fn new(rows: Vec<String>, cols: Vec<String>, values: Vec<String>, agg: cobalt_core::chart::Agg) -> Self {
+        Self { rows, cols, values, agg, table: None, built_for: None }
+    }
 }
 
 /// A result set's chart: the spec the strip edits and the data built from the current view.

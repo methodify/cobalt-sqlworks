@@ -6,6 +6,9 @@
 //! over `view_batches`, like `chart`; pure data, the drawing and the wells live in the app.
 
 use crate::chart::as_f64;
+use cobalt_core::chart::Agg;
+use cobalt_core::NumberFormat;
+use std::collections::HashSet;
 use crate::display::CellFormatter;
 use crate::ResultSet;
 use arrow::array::{Array, ArrayRef, BooleanArray, Float64Array, RecordBatch, StringArray};
@@ -32,6 +35,10 @@ pub struct PivotSpec {
     /// that field's subtotal, where the field itself is blank), when the query produced one.
     pub row_subtotal_flags: Vec<Option<usize>>,
     pub col_subtotal_flags: Vec<Option<usize>>,
+    /// How rows with the same (row key, column key) combine: `None` (or `Agg::None`) keeps the
+    /// last one, for input that is already aggregated (Explore); otherwise the values are
+    /// summed, counted, averaged… (a pivot of a raw result set).
+    pub agg: Option<Agg>,
 }
 
 impl PivotSpec {
@@ -163,7 +170,7 @@ pub fn pivot_spec_by_name(rs: &ResultSet, rows: &[&str], cols: &[&str], values: 
     let values_ix = resolve(values)?;
     let row_subtotal_flags = resolve_flags(row_flags, rows_ix.len())?;
     let col_subtotal_flags = resolve_flags(col_flags, cols_ix.len())?;
-    Some(PivotSpec { rows: rows_ix, cols: cols_ix, values: values_ix, row_subtotal_flags, col_subtotal_flags })
+    Some(PivotSpec { rows: rows_ix, cols: cols_ix, values: values_ix, row_subtotal_flags, col_subtotal_flags, agg: None })
 }
 
 fn col_index(rs: &ResultSet, name: &str) -> Option<usize> {
@@ -220,6 +227,57 @@ impl KeyColumns {
     }
 }
 
+/// One cell's running aggregate.
+#[derive(Default)]
+struct Acc {
+    sum: f64,
+    nums: usize,
+    count: usize,
+    min: Option<f64>,
+    max: Option<f64>,
+    distinct: HashSet<Arc<str>>,
+    /// Every value seen was a whole number.
+    whole: bool,
+}
+
+impl Acc {
+    fn add(&mut self, text: &Arc<str>, num: Option<f64>, null: bool, agg: Agg) {
+        if null {
+            return;
+        }
+        if self.count == 0 {
+            self.whole = true;
+        }
+        self.count += 1;
+        if agg == Agg::CountDistinct {
+            self.distinct.insert(text.clone());
+        }
+        if let Some(v) = num {
+            self.sum += v;
+            self.nums += 1;
+            self.min = Some(self.min.map_or(v, |m| m.min(v)));
+            self.max = Some(self.max.map_or(v, |m| m.max(v)));
+            self.whole &= v.fract() == 0.0;
+        }
+    }
+
+    /// `whole`: every value of the column was a whole number (decimals are chosen per column).
+    fn finish(&self, agg: Agg, format: Option<NumberFormat>, whole: bool) -> Option<PivotCell> {
+        let (v, whole) = match agg {
+            Agg::Count => (self.count as f64, true),
+            Agg::CountDistinct => (self.distinct.len() as f64, true),
+            _ if self.nums == 0 => return None,
+            Agg::Sum | Agg::None => (self.sum, whole),
+            Agg::Avg => (self.sum / self.nums as f64, false),
+            Agg::Min => (self.min?, whole),
+            Agg::Max => (self.max?, whole),
+        };
+        let counted = matches!(agg, Agg::Count | Agg::CountDistinct);
+        let f = if counted { NumberFormat::Number { decimals: 0 } } else { format.unwrap_or(NumberFormat::Number { decimals: if whole { 0 } else { 2 } }) };
+        Some(PivotCell { text: Arc::from(f.format(v)), num: Some(v) })
+    }
+}
+
 /// Build the matrix for `spec` over the current view (what the grid shows, sorted and filtered).
 /// Never panics on a bad spec: the result carries `error` instead.
 pub fn pivot(rs: &ResultSet, spec: &PivotSpec, fmt: &CellFormatter) -> PivotTable {
@@ -237,6 +295,8 @@ pub fn pivot(rs: &ResultSet, spec: &PivotSpec, fmt: &CellFormatter) -> PivotTabl
     let mut col_index: HashMap<PivotKey, usize> = HashMap::new();
     // sparse while the key sets grow; laid out densely at the end
     let mut sparse: HashMap<(usize, usize), Vec<Option<PivotCell>>> = HashMap::new();
+    let agg = spec.agg.filter(|a| *a != Agg::None);
+    let mut accs: HashMap<(usize, usize), Vec<Acc>> = HashMap::new();
     let mut rows_in = 0usize;
     let mut truncated = false;
     'batches: for batch in rs.view_batches(65_536) {
@@ -275,6 +335,19 @@ pub fn pivot(rs: &ResultSet, spec: &PivotSpec, fmt: &CellFormatter) -> PivotTabl
                 }
             };
             rows_in += 1;
+            if let Some(agg) = agg {
+                let acc = accs.entry((ri, ci)).or_insert_with(|| (0..nvals).map(|_| Acc::default()).collect());
+                for (v, a) in acc.iter_mut().enumerate() {
+                    let null = batch.column(spec.values[v]).is_null(r);
+                    let text = texts[v].get(r).cloned().unwrap_or_else(|| blank.clone());
+                    let num = match &nums[v] {
+                        Some(arr) if !arr.is_null(r) => Some(arr.value(r)),
+                        _ => None,
+                    };
+                    a.add(&text, num, null, agg);
+                }
+                continue;
+            }
             let cells: Vec<Option<PivotCell>> = (0..nvals)
                 .map(|v| {
                     let text = texts[v].get(r).cloned().unwrap_or_else(|| blank.clone());
@@ -287,6 +360,13 @@ pub fn pivot(rs: &ResultSet, spec: &PivotSpec, fmt: &CellFormatter) -> PivotTabl
                 .collect();
             // the query already aggregated: a repeat of the same combination replaces the cell
             sparse.insert((ri, ci), cells);
+        }
+    }
+    if let Some(agg) = agg {
+        let whole: Vec<bool> = (0..nvals).map(|v| accs.values().all(|a| a[v].count == 0 || a[v].whole)).collect();
+        for (key, acc) in accs {
+            let cells = acc.iter().enumerate().map(|(v, a)| a.finish(agg, fmt.column_formats.get(&rs.columns[spec.values[v]].name).copied(), whole[v])).collect();
+            sparse.insert(key, cells);
         }
     }
     let stride = col_keys.len() * nvals;
@@ -352,7 +432,7 @@ mod tests {
         let rs = sample();
         let fmt = CellFormatter::default();
         let spec = pivot_spec_by_name(&rs, &["category"], &["Year"], &["Sales", "Qty"], &[], &[]).unwrap();
-        assert_eq!(spec, PivotSpec { rows: vec![0], cols: vec![1], values: vec![2, 3], row_subtotal_flags: vec![None], col_subtotal_flags: vec![None] });
+        assert_eq!(spec, PivotSpec { rows: vec![0], cols: vec![1], values: vec![2, 3], row_subtotal_flags: vec![None], col_subtotal_flags: vec![None], agg: None });
         let t = pivot(&rs, &spec, &fmt);
         assert!(t.error.is_none(), "{:?}", t.error);
         assert!(!t.is_empty());
@@ -527,5 +607,33 @@ mod tests {
         assert!(pivot_spec_by_name(&rs, &["Nope"], &[], &["Sales"], &[], &[]).is_none());
         assert!(pivot_spec_by_name(&rs, &["Category"], &[], &["Sales"], &[Some("IsSubtotal 1")], &[]).is_none());
         assert!(pivot_spec_by_name(&rs, &[], &[], &[], &[], &[]).is_some());
+    }
+
+    #[test]
+    fn aggregates_repeated_combinations() {
+        let rs = sample();
+        let fmt = CellFormatter::default();
+        // Category alone: A has 2024 and 2025 rows
+        let mut spec = pivot_spec_by_name(&rs, &["Category"], &[], &["Sales", "Qty"], &[], &[]).unwrap();
+        spec.agg = Some(Agg::Sum);
+        let t = pivot(&rs, &spec, &fmt);
+        assert_eq!(t.row_keys.len(), 3);
+        assert_eq!(t.cell(0, 0, 0).unwrap().num, Some(21.5));
+        assert_eq!(&*t.cell(0, 0, 0).unwrap().text, "21.50");
+        // decimals per column: B's 20 shows as 20.00 beside A's 21.50
+        assert_eq!(&*t.cell(1, 0, 0).unwrap().text, "20.00");
+        assert_eq!(&*t.cell(0, 0, 1).unwrap().text, "3");
+        // B's 2025 Sales is NULL: sum of the rest, count of the non-null
+        assert_eq!(t.cell(1, 0, 0).unwrap().num, Some(20.0));
+        spec.agg = Some(Agg::Count);
+        let t = pivot(&rs, &spec, &fmt);
+        assert_eq!(t.cell(1, 0, 0).unwrap().num, Some(1.0));
+        assert_eq!(t.cell(1, 0, 1).unwrap().num, Some(2.0));
+        spec.agg = Some(Agg::Avg);
+        assert_eq!(pivot(&rs, &spec, &fmt).cell(0, 0, 1).unwrap().num, Some(1.5));
+        spec.agg = Some(Agg::Max);
+        assert_eq!(pivot(&rs, &spec, &fmt).cell(0, 0, 0).unwrap().num, Some(11.0));
+        spec.agg = Some(Agg::CountDistinct);
+        assert_eq!(pivot(&rs, &spec, &fmt).cell(0, 0, 1).unwrap().num, Some(2.0));
     }
 }

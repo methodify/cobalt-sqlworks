@@ -6,6 +6,7 @@ pub mod filters;
 pub mod rowform;
 pub mod chart;
 pub mod matrix;
+pub mod pivotview;
 pub mod grid;
 pub mod profile;
 pub mod viewer;
@@ -162,6 +163,17 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                                     _ => Vec::new(),
                                 };
                                 view.chart = Some(crate::state::ChartView::new(cobalt_results::chart::default_spec(&view.rs, &selected)));
+                                view.pivot = None;
+                            }
+                        }
+                        let pivoted = run.result_sets[set].pivot.is_some();
+                        let r = icon_button(ui, if pivoted { icons::TABLE } else { icons::GRID_NINE }, if pivoted { "Back to the grid" } else { "Pivot this result set (rows, columns and values, summed, counted or averaged)" }, true);
+                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "pivot toggle"));
+                        if r.clicked() {
+                            let view = &mut run.result_sets[set];
+                            view.pivot = if pivoted { None } else { Some(pivotview::default_pivot(view)) };
+                            if !pivoted {
+                                view.chart = None;
                             }
                         }
                         let r = icon_button(ui, if is_max { icons::ARROWS_IN } else { icons::ARROWS_OUT }, if is_max { "Restore the editor" } else { "Maximize this result set (hides the editor)" }, true);
@@ -420,6 +432,14 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                         for a in matrix::show(&mut child, theme, &pt, "explore matrix") {
                             match a {
                                 matrix::MatrixAction::CopyTsv(s) => ui.ctx().copy_text(s),
+                            }
+                        }
+                        Vec::new()
+                    } else if view.pivot.is_some() && view.chart.is_none() {
+                        for a in pivotview::show(&mut child, view, theme, fmt, set) {
+                            match a {
+                                pivotview::PivotAction::Close => view.pivot = None,
+                                pivotview::PivotAction::CopyTsv(s) => ui.ctx().copy_text(s),
                             }
                         }
                         Vec::new()
