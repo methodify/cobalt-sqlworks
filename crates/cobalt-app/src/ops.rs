@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Fabric cache key (survives cache clears: `pref:` prefix) holding the last lakehouse exported to.
 const LAST_LAKEHOUSE_KEY: &str = "pref:last_lakehouse";
@@ -2026,14 +2026,91 @@ fn views_base(text: &str, start: usize) -> usize {
 }
 
 /// The `-- cobalt` directives a run of `t` applies: (views, base offset in the editor text).
-fn run_views(t: &EditorTab, mode: RunMode) -> Option<(Arc<cobalt_sql::directives::ScriptViews>, usize)> {
+fn run_views(t: &EditorTab, mode: RunMode) -> Option<(Arc<cobalt_sql::directives::ScriptViews>, usize, usize)> {
     if t.syntax() == crate::ui::editor::Syntax::Dax || !t.text.contains("cobalt") {
         return None;
     }
     let (start, end) = run_range(t, mode)?;
     let base = views_base(&t.text, start);
     let views = cobalt_sql::directives::scan(&t.text[base..end], t.syntax().dialect());
-    Some((Arc::new(views), base))
+    Some((Arc::new(views), base, end))
+}
+
+/// How long a view change waits before it is written into the script.
+const VIEWS_DEBOUNCE: Duration = Duration::from_millis(500);
+
+/// Write view changes made in the results (chart, pivot, formats, layout) back into the active
+/// tab's script as `-- cobalt` lines, one change per call, after a short debounce. Nothing is
+/// written once the text has changed since the run (or the last write-back).
+pub fn write_views(state: &mut AppState, cx: &Ctx) {
+    use cobalt_sql::directives::{rewrite_block, scan, set_layout};
+    if !cx.settings.editor.view_directives_apply || !cx.settings.editor.view_directives_write {
+        return;
+    }
+    let Some(t) = state.active_tab.and_then(|i| state.tabs.get_mut(i)) else { return };
+    if t.notebook.is_some() || t.spark.is_some() || t.tabular.is_some() || t.local.is_some() {
+        return;
+    }
+    let dialect = t.syntax().dialect();
+    let Some(r) = t.run.as_mut() else { return };
+    let Some(views) = r.views.clone() else { return };
+    if r.views_hash != hash_text(&t.text) || r.views_end > t.text.len() {
+        return;
+    }
+    // the first difference: (set index, verb index, statement, set number, new line)
+    let mut change = None;
+    for (i, v) in r.result_sets.iter().enumerate() {
+        let (Some((stmt, set)), Some(written)) = (v.bound, v.written.as_ref()) else { continue };
+        let now = v.directive_lines(set);
+        if let Some(k) = (0..3).find(|&k| now[k] != written[k]) {
+            change = Some((i, k, stmt, set, now[k].clone()));
+            break;
+        }
+    }
+    // the layout line belongs to a whole-script run
+    let whole = r.views_base == 0 && r.views_end == t.text.len();
+    let layout_change = whole && change.is_none() && r.layout != r.layout_written;
+    if change.is_none() && !layout_change {
+        r.views_dirty = None;
+        return;
+    }
+    let since = *r.views_dirty.get_or_insert_with(Instant::now);
+    if since.elapsed() < VIEWS_DEBOUNCE {
+        cx.egui.request_repaint_after(VIEWS_DEBOUNCE);
+        return;
+    }
+    r.views_dirty = None;
+    let (base, end) = (r.views_base, r.views_end);
+    let slice = &t.text[base..end];
+    let edit = match &change {
+        Some((_, k, stmt, set, line)) => rewrite_block(slice, &views, *stmt, crate::state::ResultSetView::VERBS[*k], *set, line.as_deref()),
+        None => set_layout(slice, &views, Some(r.layout)),
+    };
+    // the baseline moves even when the text already says it
+    match &change {
+        Some((i, k, _, _, line)) => {
+            if let Some(w) = r.result_sets[*i].written.as_mut() {
+                w[*k] = line.clone();
+            }
+        }
+        None => r.layout_written = r.layout,
+    }
+    let Some(edit) = edit else { return };
+    let (start, stop) = (base + edit.range.0, base + edit.range.1);
+    let delta = edit.text.len() as isize - (stop - start) as isize;
+    // the caret stays on the same text
+    let caret = char_to_byte(&t.text, t.editor.cursors.primary().head);
+    let caret = if caret >= stop { (caret as isize + delta) as usize } else if caret > start { start } else { caret };
+    t.editor.undo.record(crate::ui::editor::core::EditKind::Other, &t.text, &t.editor.cursors);
+    t.text.replace_range(start..stop, &edit.text);
+    let c = crate::ui::editor::byte_to_char(&t.text, caret);
+    t.editor.cursors.set_single(crate::ui::editor::core::Sel::cursor(c));
+    t.editor.cursor = c;
+    let new_end = (end as isize + delta) as usize;
+    r.views = Some(Arc::new(scan(&t.text[base..new_end], dialect)));
+    r.views_end = new_end;
+    r.views_hash = hash_text(&t.text);
+    cx.egui.request_repaint();
 }
 
 pub fn run(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
@@ -2124,10 +2201,16 @@ pub fn run_sql(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
         }
     }
     execute(state, cx, idx, script, opts, start_line);
-    if let (Some((views, base)), Some(r)) = (views, state.tabs.get_mut(idx).and_then(|t| t.run.as_mut())) {
-        r.layout = views.layout.unwrap_or_default();
-        r.views = Some(views);
-        r.views_base = base;
+    if let Some(t) = state.tabs.get_mut(idx) {
+        let hash = hash_text(&t.text);
+        if let (Some((views, base, end)), Some(r)) = (views, t.run.as_mut()) {
+            r.layout = views.layout.unwrap_or_default();
+            r.layout_written = r.layout;
+            r.views = Some(views);
+            r.views_base = base;
+            r.views_end = end;
+            r.views_hash = hash;
+        }
     }
 }
 

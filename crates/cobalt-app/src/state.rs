@@ -957,6 +957,14 @@ pub struct RunView {
     pub layout: cobalt_sql::directives::Layout,
     /// The set shown in the tabs layout.
     pub active_set: Option<usize>,
+    /// Byte offset in the editor text where the scanned text ends.
+    pub views_end: usize,
+    /// Hash of the editor text `views` describes (after the run, or after a write-back).
+    pub views_hash: u64,
+    /// A view change waits here for the write-back's debounce.
+    pub views_dirty: Option<Instant>,
+    /// The layout the script says (the baseline a toolbar change is compared with).
+    pub layout_written: cobalt_sql::directives::Layout,
 }
 
 impl RunView {
@@ -989,6 +997,10 @@ impl RunView {
             views_base: 0,
             layout: cobalt_sql::directives::Layout::Stacked,
             active_set: None,
+            views_end: 0,
+            views_hash: 0,
+            views_dirty: None,
+            layout_written: cobalt_sql::directives::Layout::Stacked,
         }
     }
     pub fn is_live(&self) -> bool {
@@ -1031,11 +1043,34 @@ pub struct ResultSetView {
     /// The statement of the run's [`RunView::views`] this set belongs to, and its 1-based set
     /// within the statement (`-- cobalt … set=N`).
     pub bound: Option<(usize, usize)>,
+    /// The chart, pivot and format lines the script has for this set (see
+    /// [`ResultSetView::directive_lines`]); a difference is written back.
+    pub written: Option<[Option<String>; 3]>,
 }
 
 impl ResultSetView {
+    /// The verbs [`ResultSetView::directive_lines`] returns, in order.
+    pub const VERBS: [&'static str; 3] = ["chart", "pivot", "format"];
+
+    /// The `-- cobalt` chart, pivot and format lines for what the set shows now (`set` is its
+    /// number within the statement).
+    pub fn directive_lines(&self, set: usize) -> [Option<String>; 3] {
+        use cobalt_sql::directives::{ColumnFormat, PivotDirective, Verb};
+        let chart = self.chart.as_ref().map(|c| Verb::Chart(c.spec.clone()).to_line(set));
+        let pivot = self.pivot.as_ref().map(|p| Verb::Pivot(PivotDirective { rows: p.rows.clone(), cols: p.cols.clone(), values: p.values.clone(), agg: p.agg }).to_line(set));
+        let cols: Vec<(String, ColumnFormat)> = self
+            .rs
+            .columns
+            .iter()
+            .map(|c| (c.name.clone(), ColumnFormat { number: self.grid.formats.get(&c.name).copied(), rules: self.grid.cond_formats.get(&c.name).cloned().unwrap_or_default() }))
+            .filter(|(_, f)| !f.is_empty())
+            .collect();
+        let format = (!cols.is_empty()).then(|| Verb::Format(cols).to_line(set));
+        [chart, pivot, format]
+    }
+
     pub fn new(rs: Arc<ResultSet>, is_plan: bool) -> Self {
-        Self { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None, pivot: None, batch: 0, bound: None }
+        Self { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None, pivot: None, batch: 0, bound: None, written: None }
     }
 }
 
@@ -2257,6 +2292,7 @@ impl AppState {
                         v.bound = views.assign(v.batch, k);
                         if let Some((stmt, set)) = v.bound {
                             apply_directives(&mut v, views.for_set(stmt, set));
+                            v.written = Some(v.directive_lines(set));
                         }
                     }
                     r.result_sets.push(v);

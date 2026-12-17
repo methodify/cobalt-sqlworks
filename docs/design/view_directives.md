@@ -1,6 +1,13 @@
 # Queries that remember their view (Slate 4)
 
-Status: designed 2026-12-16; building.
+Status: built 2026-12-16 (slices A–D). Where the build differs from this design:
+
+- Directives apply to query tabs on a connection (SQL Server, Azure SQL, Fabric, PostgreSQL,
+  SQLite, DuckDB). Local engine tabs don't read them yet.
+- The layout line is written back only after a whole-script run; a statement or selection run
+  never moves line 1.
+- A view change is written back while the text is what the run (or the last write-back) left. Once
+  you type, changes stay in the results until the next run.
 
 A result set's view is how you choose to look at it: a chart, a pivot, number formats,
 conditional formatting, and how several result sets share the space. Today that view lasts until

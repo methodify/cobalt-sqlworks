@@ -172,9 +172,7 @@ fn words(s: &str) -> Vec<String> {
     out
 }
 
-/// `key=value` → (key, value) at the first `=` outside the key's own quoting (the quotes are
-/// already gone; a key never contains `=` unless it was quoted, and then the writer quotes the
-/// whole word, which [`words`] has unwrapped — so take the last `=` for format words only).
+/// `key=value` → (key, value) at the first `=` (a column name with `=` in it isn't supported).
 fn key_value(w: &str) -> Option<(&str, &str)> {
     w.split_once('=')
 }
@@ -670,7 +668,7 @@ pub fn rewrite_block(text: &str, views: &ScriptViews, stmt: usize, verb: &str, s
     match (old.first(), line) {
         (None, None) => None,
         (None, Some(l)) => Some(Edit { range: (stmt_line_start, stmt_line_start), text: format!("{indent}{l}\n") }),
-        (Some(first), _) => {
+        (Some(_), _) => {
             // replace the first old line, drop the others (each with its line break)
             let mut edits: Vec<Edit> = Vec::new();
             for (i, d) in old.iter().enumerate() {
@@ -685,7 +683,6 @@ pub fn rewrite_block(text: &str, views: &ScriptViews, stmt: usize, verb: &str, s
                 };
                 edits.push(Edit { range: (ls, le), text: replacement });
             }
-            let _ = first;
             // one edit spanning them all (they are in one block, in order)
             let start = edits.first()?.range.0;
             let end = edits.last()?.range.1;

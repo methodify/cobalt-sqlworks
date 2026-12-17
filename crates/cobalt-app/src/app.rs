@@ -474,6 +474,7 @@ impl CobaltApp {
                 followups.extend(self.state.apply_event(ev));
             }
             ops::handle_followups(&mut self.state, &cx, followups);
+            ops::write_views(&mut self.state, &cx);
             if self.state.local_functions.is_empty() {
                 self.state.local_functions = Arc::new(self.local.functions());
             }

@@ -2,7 +2,7 @@
 //!
 //! Verbs (all take/return JSON):
 //! - `state` → tabs, connections, run states
-//! - `views {layout?: stacked|tabs|canvas, columns?, active?: <set>}` → the active tab's run: layout, and per result set its `-- cobalt` binding, chart, pivot and formats
+//! - `views {layout?: stacked|tabs|canvas, columns?, active?: <set>, set?, format?: {col: key|null}}` → the active tab's run: layout, and per result set its `-- cobalt` binding, chart, pivot and formats
 //! - `add_profile {name?, server, user, password, database?, trust_server_certificate?}` → profile id (SQL login; the password is stored in the OS keychain)
 //! - `remove_profile {profile: <name or id>}` → deletes the connection from the library (every profile with that name)
 //! - `edit {action: begin|off|set|insert|delete|undelete|save|discard|pending, set?, row?, col?, value?}` → Edit Data on the active tab's grid (the pending summary comes back)
@@ -1283,6 +1283,18 @@ impl AgentApp for CobaltApp {
                 if let Some(l) = arg_str(args, "layout") {
                     let columns = args.and_then(|a| a.get("columns")).and_then(Value::as_u64).unwrap_or(2) as usize;
                     r.layout = match l.as_str() { "tabs" => Layout::Tabs, "canvas" => Layout::Canvas { columns }, _ => Layout::Stacked };
+                }
+                // {set: k, format: {"col": "currency0" | null}}: a number format, as the column menu sets it
+                if let Some(m) = args.and_then(|a| a.get("format")).and_then(Value::as_object) {
+                    let k = args.and_then(|a| a.get("set")).and_then(Value::as_u64).unwrap_or(0) as usize;
+                    if let Some(v) = r.result_sets.iter_mut().filter(|s| !s.is_plan).nth(k) {
+                        for (col, f) in m {
+                            match f.as_str().and_then(cobalt_core::NumberFormat::parse) {
+                                Some(nf) => v.grid.formats.insert(col.clone(), nf),
+                                None => v.grid.formats.remove(col),
+                            };
+                        }
+                    }
                 }
                 if let Some(a) = args.and_then(|a| a.get("active")).and_then(Value::as_u64) {
                     r.active_set = r.result_sets.iter().enumerate().filter(|(_, s)| !s.is_plan).nth(a as usize).map(|(i, _)| i);

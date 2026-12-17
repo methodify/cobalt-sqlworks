@@ -92,7 +92,7 @@ column. Whole JOIN conditions from foreign keys. Alias generation styles. A para
 `@name` / `:name` / `?` placeholders (the planned `@param` prompt). Optionally, a "this suggestion
 is wrong" report that files a test case.
 
-**Slate 4 — Queries that remember their view.** `-- cobalt chart …`, `-- cobalt pivot …`,
+**Slate 4 — Queries that remember their view.** *Built 2026-12-16; see `view_directives.md`.* `-- cobalt chart …`, `-- cobalt pivot …`,
 `-- cobalt format …`, `-- cobalt layout …` comments: written when the view changes, applied when
 the file runs, completed as you type `-- cobalt`. Result layouts: stacked (today), tabs, canvas.
 This is the place where charts, Explore and number formats become portable. The syntax is decided: comments in the SQL (`-- cobalt …`), not a sidecar file.

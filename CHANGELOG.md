@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Queries that remember their view.** A comment such as `-- cobalt chart bar x=Region y=Sales`
+  above a statement charts its result when the script runs. `-- cobalt pivot rows= cols= values=
+  agg=` pivots it, `-- cobalt format Sales=currency0+bars` sets number formats and conditional
+  formatting, and `-- cobalt layout tabs` (or `canvas columns=3`) arranges several result sets.
+  When you change a result's chart, pivot, or formats, or the layout, the line above the
+  statement is rewritten (**Ctrl+Z** undoes it), so the view comes back next time and travels
+  with the file. Other tools see ordinary comments. Typing `-- cobalt` offers the verbs, keys,
+  and the statement's column names. *Settings › Editor* has a switch for each half: applying
+  directives and writing changes back.
+- **Pivot a result set.** A **Pivot** button beside **Chart** shows the result as a matrix: rows,
+  columns, and values picked from its columns, summed, counted, averaged, or the min, max, or
+  distinct count.
+- **Result layouts.** With several result sets, the results toolbar switches between stacked (as
+  before), tabs (one set at a time), and a canvas two or three across.
+
 ## 0.17.0 — 2026-12-16
 
 - **Joins from foreign keys.** After `JOIN `, IntelliSense offers whole joins to the tables a
