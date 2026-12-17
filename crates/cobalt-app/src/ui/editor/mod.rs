@@ -655,7 +655,7 @@ fn complete_at(h: &mut EditorHost<'_>, cursor_byte: usize, anchor: Pos2, force: 
         h.editor.values_wait = Some((vc.key.clone(), cursor_byte, anchor));
     }
     let prefix_len = c.replace_end.saturating_sub(c.replace_start);
-    let data = c.items.first().is_some_and(|i| matches!(i.kind, cobalt_sql::CompletionKind::Join | cobalt_sql::CompletionKind::Value));
+    let data = c.items.first().is_some_and(|i| matches!(i.kind, cobalt_sql::CompletionKind::Join | cobalt_sql::CompletionKind::Value | cobalt_sql::CompletionKind::Directive));
     if c.items.is_empty() || (!force && prefix_len == 0 && !data) || (data_only && !data) {
         h.editor.completion = None;
         return;
@@ -687,6 +687,7 @@ fn completion_icon(kind: cobalt_sql::completion::CompletionKind) -> &'static str
         K::Database => i::DATABASE,
         K::Join => i::LINK,
         K::Value => i::QUOTES,
+        K::Directive => i::CHART_BAR,
     }
 }
 

@@ -55,6 +55,8 @@ pub enum CompletionKind {
     Join,
     /// A value of the column being compared (`col = |`, `col IN (|`), as a literal.
     Value,
+    /// A word of a `-- cobalt` view directive (see [`crate::directives`]).
+    Directive,
 }
 
 impl CompletionKind {
@@ -78,12 +80,13 @@ impl CompletionKind {
             CompletionKind::Measure => "Measure",
             CompletionKind::Join => "Join",
             CompletionKind::Value => "Value",
+            CompletionKind::Directive => "Directive",
         }
     }
 
     fn base_score(&self) -> i32 {
         match self {
-            CompletionKind::Value => 104,
+            CompletionKind::Value | CompletionKind::Directive => 104,
             CompletionKind::Join => 102,
             CompletionKind::Column => 100,
             CompletionKind::Alias => 95,
@@ -288,6 +291,27 @@ pub fn complete(req: &CompletionRequest) -> Completions {
     }
     let prefix_lower = prefix.to_lowercase();
     prefix = prefix_lower;
+
+    // inside a comment: a `-- cobalt` directive's words, otherwise nothing
+    let toks = tokenize_dialect(text, req.dialect);
+    if let Some(c) = toks.iter().find(|t| matches!(t.kind, TokenKind::LineComment | TokenKind::BlockComment) && t.start < cursor && cursor <= t.end) {
+        let line = &text[c.start..cursor];
+        let found = if c.kind == TokenKind::LineComment { crate::directives::complete(line, &directive_columns(text, c.end, req)) } else { None };
+        let Some((at, words)) = found else {
+            return Completions { items: Vec::new(), replace_start: cursor, replace_end: cursor, value_column: None };
+        };
+        let start = c.start + at;
+        let mut end = cursor;
+        while end < bytes.len() && !bytes[end].is_ascii_whitespace() {
+            end += 1;
+        }
+        let items = words.into_iter().enumerate().map(|(i, (label, insert, detail))| {
+            let mut it = item(label, insert, CompletionKind::Directive, Some(detail.to_string()));
+            it.score = 1000 - i as i32;
+            it
+        }).collect();
+        return Completions { items, replace_start: start, replace_end: end, value_column: None };
+    }
 
     // inside a string literal the "word" runs from the quote to the cursor
     let in_string = tokenize_dialect(text, req.dialect).into_iter().find(|t| t.kind == TokenKind::String && t.start < cursor && (cursor < t.end || !string_closed(t.text(text))));
@@ -1446,6 +1470,28 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// The result columns of the statement after a directive comment ending at `after`: the named
+/// items of its select list, or every column of its tables when it has `*` or names none.
+fn directive_columns(text: &str, after: usize, req: &CompletionRequest) -> Vec<String> {
+    let toks = tokenize_dialect(text, req.dialect);
+    let Some(first) = toks.iter().find(|t| t.start >= after && !t.kind.is_trivia()) else { return Vec::new() };
+    // the end of that statement: its last token before the next statement starts
+    let spans = crate::statements::statements_dialect(text, req.dialect);
+    let end = spans.iter().find(|s| s.start <= first.start && first.start < s.end.max(s.start + 1)).map(|s| s.end).unwrap_or(text.len());
+    let ctx = Ctx::new(text, end, req);
+    let body: Vec<usize> = ctx.stmt_tokens().collect();
+    let mut out = ctx.select_list_columns(&body);
+    let star = body.iter().any(|&i| ctx.txt(i) == "*");
+    if out.is_empty() || star {
+        for c in ctx.columns() {
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(&c.label)) {
+                out.push(c.label);
+            }
+        }
+    }
+    out
+}
+
 /// True when `o` is `schema.name` (an empty schema on either side matches any).
 fn same_table(o: &ObjectRef, schema: &str, name: &str) -> bool {
     o.name.eq_ignore_ascii_case(name) && (schema.is_empty() || o.schema.is_empty() || o.schema.eq_ignore_ascii_case(schema))
@@ -1660,6 +1706,16 @@ mod tests {
         assert_eq!(literal("true", &T::Bit, Dialect::Postgres), "true");
         assert_eq!(literal("2024-01-02", &T::Date, Dialect::TSql), "'2024-01-02'");
         assert!(string_closed("'a''b'") && !string_closed("'a''") && !string_closed("'") && string_closed("N'x'"));
+    }
+
+    #[test]
+    fn directive_words_inside_cobalt_comments() {
+        let c = at("-- cobalt chart bar x=|\nSELECT Name, Total FROM dbo.Orders");
+        assert_eq!(c.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), vec!["Name", "Total"]);
+        assert!(c.items.iter().all(|i| i.kind == CompletionKind::Directive));
+        let c = at("-- cobalt |\nSELECT 1");
+        assert_eq!(c.items[0].label, "chart");
+        assert!(at("-- a plain note |\nSELECT 1").items.is_empty());
     }
 
     #[test]

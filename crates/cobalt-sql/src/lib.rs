@@ -24,6 +24,7 @@
 pub mod batches;
 pub mod casing;
 pub mod completion;
+pub mod directives;
 pub mod dax;
 pub mod dax_functions;
 pub mod format;
