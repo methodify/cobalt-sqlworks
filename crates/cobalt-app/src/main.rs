@@ -9,6 +9,7 @@ mod app;
 mod commands;
 mod copy;
 mod fabric;
+mod studio;
 mod gpu;
 mod instance;
 mod kernel;

@@ -36,11 +36,14 @@ pub struct FeatureSettings {
     pub engine_plan_graphs: bool,
     /// Load every foreign key with the catalog (needed for join suggestions).
     pub catalog_foreign_keys: bool,
+    /// Fabric Studio's reports in the Fabric panel's menus (inventory, lineage, drift, Query
+    /// Insights).
+    pub fabric_studio: bool,
 }
 
 impl Default for FeatureSettings {
     fn default() -> Self {
-        Self { plan_findings: true, plan_minimap: true, engine_plan_graphs: true, catalog_foreign_keys: true }
+        Self { plan_findings: true, plan_minimap: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true }
     }
 }
 

@@ -31,6 +31,13 @@ fn pin_kind(p: &FabricPin) -> Option<SqlItemKind> {
     })
 }
 
+/// Fabric Studio's menu entries (Settings › Advanced › Features).
+pub static STUDIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+fn studio_on() -> bool {
+    STUDIO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn show(ui: &mut Ui, state: &mut AppState, theme: &Theme) -> Vec<FabricAction> {
     let mut actions = Vec::new();
     ui.add_space(6.0);
@@ -44,6 +51,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, theme: &Theme) -> Vec<FabricActio
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "fabric refresh"));
             if r.on_hover_text("Refresh workspaces").clicked() {
                 actions.push(FabricAction::Refresh);
+            }
+            if studio_on() {
+                let r = ui.add_enabled(ready, egui::Button::new(icons::LIST_BULLETS).frame(false));
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "fabric inventory all"));
+                if r.on_hover_text("Inventory of every workspace: each item with its type, folder and what Cobalt can do with it").clicked() {
+                    actions.push(FabricAction::Inventory { workspace: None });
+                }
             }
         });
     });
@@ -213,6 +227,23 @@ pub fn show(ui: &mut Ui, state: &mut AppState, theme: &Theme) -> Vec<FabricActio
                     if r.clicked() {
                         actions.push(FabricAction::ToggleWorkspace(w.id.clone()));
                     }
+                    if studio_on() {
+                        let wid = w.id.clone();
+                        r.context_menu(|ui| {
+                            let b = ui.button(format!("{} Inventory", icons::LIST_BULLETS));
+                            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "fabric studio inventory"));
+                            if b.on_hover_text("Every item in this workspace, with its type, folder and what Cobalt can do with it, as a result set").clicked() {
+                                actions.push(FabricAction::Inventory { workspace: Some(wid.clone()) });
+                                ui.close();
+                            }
+                            let b = ui.button(format!("{} Lineage", icons::FLOW_ARROW));
+                            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "fabric studio lineage"));
+                            if b.on_hover_text("What each notebook, pipeline, report and semantic model uses, read from the item definitions").clicked() {
+                                actions.push(FabricAction::Lineage { workspace: wid.clone() });
+                                ui.close();
+                            }
+                        });
+                    }
                     if expanded {
                         match items {
                             Some(Loadable::Loaded(_)) => {
@@ -241,6 +272,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState, theme: &Theme) -> Vec<FabricActio
             }
         }
         ui.add_space(8.0);
+        if let Some((title, done, total)) = &state.fabric.studio {
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.spinner();
+                let text = if *total > 0 { format!("{title}: {done} of {total}") } else { format!("{title}…") };
+                ui.label(RichText::new(text).size(11.0).color(theme.text_muted));
+            });
+        }
         if let Some(t) = state.fabric.last_refresh {
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
@@ -512,6 +551,27 @@ fn item_row(ui: &mut Ui, state: &mut AppState, theme: &Theme, item_id: &str, nam
         if is_lakehouse && ui.add_enabled(known, egui::Button::new(format!("{} Export results here…", icons::CLOUD))).clicked() {
             actions.push(FabricAction::ExportHere { item_id: item_id.to_string() });
             ui.close();
+        }
+        let insights = matches!(kind, Some(SqlItemKind::Lakehouse | SqlItemKind::Warehouse | SqlItemKind::SqlEndpoint | SqlItemKind::MirroredDatabase));
+        if insights && studio_on() {
+            ui.menu_button(format!("{} Query Insights", icons::GAUGE), |ui| {
+                for k in crate::studio::Insights::ALL {
+                    let b = ui.add_enabled(known, egui::Button::new(k.title()));
+                    b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("fabric studio insights {}", k.key())));
+                    if b.on_hover_text(k.hover()).clicked() {
+                        actions.push(FabricAction::Insights { item_id: item_id.to_string(), kind: k });
+                        ui.close();
+                    }
+                }
+            });
+        }
+        if is_lakehouse && studio_on() {
+            let b = ui.add_enabled(known, egui::Button::new(format!("{} Check SQL endpoint drift", icons::GIT_DIFF)));
+            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "fabric studio drift"));
+            if b.on_hover_text("Compare the lakehouse's Delta tables on OneLake with what its SQL analytics endpoint shows: missing tables and columns, type differences").clicked() {
+                actions.push(FabricAction::Drift { item_id: item_id.to_string() });
+                ui.close();
+            }
         }
         if ui.add_enabled(known, egui::Button::new("Save to Servers…")).clicked() {
             actions.push(FabricAction::SaveToServers { item_id: item_id.to_string() });

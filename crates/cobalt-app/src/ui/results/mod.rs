@@ -78,6 +78,8 @@ pub enum ResultsAction {
     EditDiscard { set: usize, off: bool },
     /// Persist this result set as `scratch.<name>` (back next session).
     SaveLocally { set: usize },
+    /// A text cell (a query's command text) in a new query tab on the same connection.
+    OpenCellAsQuery { set: usize, row: usize, col: usize },
 }
 
 pub struct ResultsArgs<'a> {
@@ -530,6 +532,16 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                                         actions.push(ResultsAction::OpenRecord { set, row: r, col: c });
                                     }
                                     close = true;
+                                }
+                                if let Some((r, c)) = view.grid.anchor.filter(|&(r, c)| r < view.rs.visible_count() && c < view.rs.columns.len()) {
+                                    if matches!(view.rs.cell_value(r, c), cobalt_results::CellValue::Text(_)) {
+                                        let b = ui.button("Open cell as query");
+                                        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "grid open cell as query"));
+                                        if b.on_hover_text("This cell's text in a new query tab on the same connection (Query Insights' command column, a saved script)").clicked() {
+                                            actions.push(ResultsAction::OpenCellAsQuery { set, row: r, col: c });
+                                            close = true;
+                                        }
+                                    }
                                 }
                                 ui.separator();
                                 if ui.button("Save results as…").clicked() {

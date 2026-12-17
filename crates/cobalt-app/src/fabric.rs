@@ -62,6 +62,8 @@ pub struct FabricState {
     pub loaded_once: bool,
     /// Item ids for which "open a tab" is queued until the detail arrives.
     pub open_after_detail: HashSet<String>,
+    /// What a queued open puts in the tab and runs (Query Insights).
+    pub open_content: HashMap<String, (String, String)>,
     /// Item ids for which "save to servers" is queued until the detail arrives.
     pub save_after_detail: HashSet<String>,
     /// Required Fabric permissions the current sign-in does not carry (older consent).
@@ -74,6 +76,23 @@ pub struct FabricState {
     pub admin_consent_url: Option<String>,
     /// Notebook items whose definition is being fetched (spinner on the row).
     pub opening: HashSet<String>,
+    /// A Fabric Studio report in progress: (title, done, total).
+    pub studio: Option<(String, usize, usize)>,
+    /// SQL endpoint drift checks by lakehouse item id.
+    pub drift: HashMap<String, DriftJob>,
+    /// Lakehouse ids whose drift check waits for the item's detail.
+    pub drift_after_detail: HashSet<String>,
+}
+
+/// A drift check: the Delta side (from OneLake) and the SQL side (the endpoint's catalog).
+pub struct DriftJob {
+    pub title: String,
+    pub profile: ProfileId,
+    pub database: String,
+    pub delta: Option<Result<Arc<DatabaseCatalog>, String>>,
+    pub sql: Option<Result<DatabaseCatalog, String>>,
+    pub requested: bool,
+    pub started: Instant,
 }
 
 impl FabricState {
@@ -145,6 +164,12 @@ pub enum FabricEvent {
     LocalOneLake { result: Result<String, String> },
     /// Analysis Services root: a profile's catalogs (models).
     TabularCatalogs { profile: uuid::Uuid, result: Result<Vec<String>, String> },
+    /// A drift check's Delta side.
+    DriftDelta { item_id: String, result: Result<Arc<DatabaseCatalog>, String> },
+    /// A Fabric Studio report's progress (items done of total).
+    StudioProgress { title: String, done: usize, total: usize },
+    /// A Fabric Studio report is ready: a tab with these result sets.
+    Report { title: String, note: String, result: Result<Vec<std::sync::Arc<cobalt_results::ResultSet>>, String> },
     /// The profile dialog's Test outcome.
     TabularTest { profile: uuid::Uuid, result: Result<String, String> },
     /// A notebook item's definition arrived (open it, or open a copy).
@@ -154,7 +179,7 @@ pub enum FabricEvent {
     OneLakeToken(Result<(), String>),
     /// Lakehouse pane: the tables of a lakehouse (from OneLake's `Tables/` layout).
     PaneTables { lakehouse_id: String, result: Result<Vec<cobalt_fabric::OneLakeTable>, String>, source: &'static str, elapsed_ms: u64 },
-    /// A Spark SQL tab's completion catalog: the lakehouse's tables and the columns read from
+        /// A Spark SQL tab's completion catalog: the lakehouse's tables and the columns read from
     /// their Delta logs.
     SparkCatalog { lakehouse_id: String, result: Result<std::sync::Arc<cobalt_core::DatabaseCatalog>, String>, source: &'static str, elapsed_ms: u64 },
     /// Lakehouse pane: one `Files/` folder (`path` relative to `Files/`, `""` = root).
@@ -196,6 +221,14 @@ pub enum FabricAction {
     Explore { item_id: String },
     /// An action from a model explorer row.
     Model(crate::ui::model_tree::ModelAction),
+    /// Fabric Studio: every item of a workspace (None = every workspace) as a result set.
+    Inventory { workspace: Option<String> },
+    /// Fabric Studio: what the workspace's items use, from their definitions.
+    Lineage { workspace: String },
+    /// Fabric Studio: a lakehouse's Delta tables against its SQL analytics endpoint.
+    Drift { item_id: String },
+    /// Fabric Studio: a query tab over the item's Query Insights views, run at once.
+    Insights { item_id: String, kind: crate::studio::Insights },
 }
 
 pub(crate) fn fabric_error_text(e: &FabricError) -> String {
@@ -275,6 +308,26 @@ pub fn action(state: &mut AppState, cx: &Ctx, a: FabricAction) {
     match a {
         FabricAction::SignIn => sign_in(state, cx),
         FabricAction::SignOut => sign_out(state, cx),
+        FabricAction::Inventory { workspace } => inventory(state, cx, workspace),
+        FabricAction::Lineage { workspace } => lineage(state, cx, workspace),
+        FabricAction::Insights { item_id, kind } => {
+            let name = state.fabric.item(&item_id).map(|i| i.display_name.clone()).unwrap_or_default();
+            state.fabric.open_content.insert(item_id.clone(), (format!("{} · {name}", kind.title()), kind.sql().to_string()));
+            match state.fabric.details.get(&item_id).and_then(|d| d.get()).cloned() {
+                Some(target) => open_item(state, cx, &item_id, target),
+                None => {
+                    state.fabric.open_after_detail.insert(item_id.clone());
+                    load_detail(state, cx, &item_id);
+                }
+            }
+        }
+        FabricAction::Drift { item_id } => match state.fabric.details.get(&item_id).and_then(|d| d.get()).cloned() {
+            Some(target) => drift(state, cx, &item_id, target),
+            None => {
+                state.fabric.drift_after_detail.insert(item_id.clone());
+                load_detail(state, cx, &item_id);
+            }
+        },
         FabricAction::Refresh => {
             state.fabric.items.clear();
             state.fabric.details.clear();
@@ -636,6 +689,224 @@ pub fn load_workspaces(state: &mut AppState, cx: &Ctx) {
     });
 }
 
+/// Fabric Studio: the inventory of one workspace, or of every workspace in the panel.
+pub fn inventory(state: &mut AppState, cx: &Ctx, workspace: Option<String>) {
+    let Some(slot) = state.fabric.slot else { return cx.toast(ToastKind::Warning, "Sign in to Fabric first.") };
+    let all: Vec<Workspace> = state.fabric.workspaces.get().cloned().unwrap_or_default();
+    let targets: Vec<Workspace> = match &workspace {
+        Some(id) => all.into_iter().filter(|w| &w.id == id).collect(),
+        None => all,
+    };
+    if targets.is_empty() {
+        return cx.toast(ToastKind::Warning, "No workspaces loaded yet.");
+    }
+    let title = match (&workspace, targets.first()) {
+        (Some(_), Some(w)) => format!("Inventory · {}", w.display_name),
+        _ => "Inventory · every workspace".to_string(),
+    };
+    // the capacities behind these workspaces, when Capacity.Read.All lists them
+    let mut caps: Vec<String> = Vec::new();
+    for w in &targets {
+        if let Some(c) = w.capacity_id.as_ref().and_then(|id| state.fabric.capacities.get(id)) {
+            let line = if c.state.is_empty() { format!("{} ({})", c.display_name, c.sku) } else { format!("{} ({}, {})", c.display_name, c.sku, c.state) };
+            if !caps.contains(&line) {
+                caps.push(line);
+            }
+        }
+    }
+    let caps = if caps.is_empty() { String::new() } else { format!("\n-- Capacity: {}.", caps.join("; ")) };
+    state.fabric.studio = Some((title.clone(), 0, targets.len()));
+    cx.toast(ToastKind::Info, format!("{title}: listing items…"));
+    let resolver = cx.resolver.clone();
+    let tx = cx.fabric_tx.clone();
+    let egui = cx.egui.clone();
+    let tenant = tenant_hint(cx);
+    cx.session.spawn(async move {
+        let result = async {
+            let tok = token(&resolver, slot, tenant.as_deref()).await.map_err(|e| e.unwrap_or_else(|| "sign in again".into()))?.0;
+            let client = FabricClient::new(tok);
+            let mut rows: Vec<Vec<String>> = Vec::new();
+            for w in &targets {
+                let listed = async {
+                    let items = client.list_items(&w.id, None).await?;
+                    let folders = client.list_folders(&w.id).await.unwrap_or_default();
+                    Ok::<_, FabricError>((items, folders))
+                }
+                .await
+                .map_err(|e| fabric_error_text(&e));
+                rows.extend(crate::studio::inventory_rows(&w.display_name, listed));
+            }
+            let n = rows.len();
+            Ok::<_, String>((vec![crate::studio::table(&crate::studio::INVENTORY_COLUMNS, rows)], n))
+        }
+        .await;
+        let (result, note) = match result {
+            Ok((sets, n)) => (Ok(sets), format!("-- {title}: {n} items in {} workspace{}. Right-click the grid to copy as Markdown, or use Save results as….{caps}", targets.len(), if targets.len() == 1 { "" } else { "s" })),
+            Err(e) => (Err(e), String::new()),
+        };
+        let _ = tx.send(FabricEvent::Report { title, note, result });
+        egui.request_repaint();
+    });
+}
+
+/// Fabric Studio: lineage of a workspace's items, from their definitions (read with
+/// `getDefinition`, four at a time). References resolve against this workspace's items and every
+/// other workspace's items already listed in the panel.
+pub fn lineage(state: &mut AppState, cx: &Ctx, workspace: String) {
+    let Some(slot) = state.fabric.slot else { return cx.toast(ToastKind::Warning, "Sign in to Fabric first.") };
+    let Some(ws) = state.fabric.workspace(&workspace).cloned() else { return };
+    let names: HashMap<String, String> = state.fabric.workspaces.get().map(|v| v.iter().map(|w| (w.id.clone(), w.display_name.clone())).collect()).unwrap_or_default();
+    // items of other workspaces the panel has listed (SQL items, notebooks, semantic models)
+    let mut others: Vec<(String, cobalt_fabric::FabricItem)> = Vec::new();
+    for (wid, l) in &state.fabric.items {
+        if *wid == workspace {
+            continue;
+        }
+        let wn = names.get(wid).cloned().unwrap_or_default();
+        for i in l.get().into_iter().flatten() {
+            others.push((wn.clone(), cobalt_fabric::FabricItem { id: i.id.clone(), workspace_id: i.workspace_id.clone(), display_name: i.display_name.clone(), description: String::new(), item_type: serde_json::to_value(i.kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), folder_id: None }));
+        }
+        for m in [&state.fabric.notebooks, &state.fabric.semantic_models] {
+            for i in m.get(wid).and_then(|l| l.get()).into_iter().flatten() {
+                others.push((wn.clone(), i.clone()));
+            }
+        }
+    }
+    let title = format!("Lineage · {}", ws.display_name);
+    state.fabric.studio = Some((title.clone(), 0, 0));
+    cx.toast(ToastKind::Info, format!("{title}: reading item definitions…"));
+    let resolver = cx.resolver.clone();
+    let tx = cx.fabric_tx.clone();
+    let egui = cx.egui.clone();
+    let tenant = tenant_hint(cx);
+    cx.session.spawn(async move {
+        let result = async {
+            let tok = token(&resolver, slot, tenant.as_deref()).await.map_err(|e| e.unwrap_or_else(|| "sign in again".into()))?.0;
+            let client = FabricClient::new(tok);
+            let items = client.list_items(&ws.id, None).await.map_err(|e| fabric_error_text(&e))?;
+            let mut all = others;
+            all.extend(items.iter().map(|i| (ws.display_name.clone(), i.clone())));
+            let known = crate::studio::known_items(&all);
+            let readable: Vec<cobalt_fabric::FabricItem> = items.iter().filter(|i| crate::studio::DEFINITION_TYPES.contains(&i.item_type.as_str())).cloned().collect();
+            let mut edges: Vec<Vec<String>> = Vec::new();
+            let mut unread: Vec<Vec<String>> = Vec::new();
+            let total = readable.len();
+            let mut done = 0usize;
+            let _ = tx.send(FabricEvent::StudioProgress { title: title.clone(), done, total });
+            egui.request_repaint();
+            for chunk in readable.chunks(8) {
+                // a definition is a long-running operation; one that hangs doesn't hold the rest
+                let defs = futures_util::future::join_all(chunk.iter().map(|i| tokio::time::timeout(std::time::Duration::from_secs(90), client.get_item_definition(&ws.id, &i.id, None)))).await;
+                done += chunk.len();
+                let _ = tx.send(FabricEvent::StudioProgress { title: title.clone(), done, total });
+                egui.request_repaint();
+                for (i, d) in chunk.iter().zip(defs) {
+                    let d = d.unwrap_or_else(|_| Err(FabricError::Decode("no answer within 90 seconds".into())));
+                    match d {
+                        Ok(def) => {
+                            let rows = crate::studio::lineage_rows(i, &def, &known, &items);
+                            if rows.is_empty() {
+                                unread.push(vec![i.display_name.clone(), i.item_type.clone(), String::new(), String::new(), String::new(), String::new(), "uses no item Cobalt knows".into()]);
+                            }
+                            edges.extend(rows);
+                        }
+                        Err(e) => unread.push(vec![i.display_name.clone(), i.item_type.clone(), String::new(), String::new(), String::new(), String::new(), format!("definition not readable: {}", fabric_error_text(&e))]),
+                    }
+                }
+            }
+            let (n_edges, n_items) = (edges.len(), readable.len());
+            edges.sort();
+            edges.extend(unread);
+            Ok::<_, String>((vec![crate::studio::table(&crate::studio::LINEAGE_COLUMNS, edges)], n_edges, n_items))
+        }
+        .await;
+        let (result, note) = match result {
+            Ok((sets, e, n)) => (Ok(sets), format!("-- {title}: {e} references found in the definitions of {n} items (notebooks, pipelines, reports, semantic models…).\n-- Filter To to see what uses an item. Items that use nothing, or whose definition couldn't be read, are listed after the references.")),
+            Err(e) => (Err(e), String::new()),
+        };
+        let _ = tx.send(FabricEvent::Report { title, note, result });
+        egui.request_repaint();
+    });
+}
+
+/// Fabric Studio: compare a lakehouse's Delta tables with its SQL analytics endpoint. The Delta
+/// side comes from OneLake; the SQL side over the inline explorer's metadata connection, which
+/// [`studio_tick`] asks for once it is connected.
+fn drift(state: &mut AppState, cx: &Ctx, item_id: &str, target: SqlTarget) {
+    let Some(slot) = state.fabric.slot else { return };
+    let Some(item) = state.fabric.item(item_id).cloned() else { return };
+    if state.fabric.drift.contains_key(item_id) {
+        return cx.toast(ToastKind::Info, "That drift check is already running.");
+    }
+    ensure_item_explorer(state, cx, item_id, target);
+    let pid = state.fabric.explorer_profile(item_id);
+    let Some(database) = state.library.profile(pid).and_then(|p| p.database.clone()) else { return };
+    let title = format!("Drift · {}", item.display_name);
+    state.fabric.studio = Some((title.clone(), 0, 0));
+    state.fabric.drift.insert(item_id.to_string(), DriftJob { title, profile: pid, database, delta: None, sql: None, requested: false, started: Instant::now() });
+    let resolver = cx.resolver.clone();
+    let tx = cx.fabric_tx.clone();
+    let egui = cx.egui.clone();
+    let tenant = tenant_hint(cx);
+    let (ws, lh, name, id) = (item.workspace_id.clone(), item.id.clone(), item.display_name.clone(), item_id.to_string());
+    cx.session.spawn(async move {
+        let result = delta_catalog(&resolver, slot, tenant.as_deref(), &ws, &lh, &name).await.map(|(c, _)| Arc::new(c));
+        let _ = tx.send(FabricEvent::DriftDelta { item_id: id, result });
+        egui.request_repaint();
+    });
+    studio_tick(state, cx);
+}
+
+/// Each frame: drift checks ask for the endpoint's catalog once connected, and become a report
+/// once both sides are in.
+pub fn studio_tick(state: &mut AppState, cx: &Ctx) {
+    if state.fabric.drift.is_empty() {
+        return;
+    }
+    let ids: Vec<String> = state.fabric.drift.keys().cloned().collect();
+    for id in ids {
+        let Some(j) = state.fabric.drift.get(&id) else { continue };
+        let (pid, db, requested) = (j.profile, j.database.clone(), j.requested);
+        if !requested && j.sql.is_none() {
+            let node = state.library.server(pid);
+            if node.creds.is_some() {
+                if ops::request_meta(state, cx, pid, crate::session::MetadataRequest::LoadCatalog { database: db, foreign_keys: false }, crate::state::MetaPurpose::FabricDrift { item_id: id.clone() }).is_some() {
+                    if let Some(j) = state.fabric.drift.get_mut(&id) {
+                        j.requested = true;
+                    }
+                }
+            } else if let Loadable::Failed(e) = &node.databases {
+                let e = e.clone();
+                if let Some(j) = state.fabric.drift.get_mut(&id) {
+                    j.sql = Some(Err(e));
+                }
+            } else if state.fabric.drift.get(&id).is_some_and(|j| j.started.elapsed().as_secs() > 180) {
+                if let Some(j) = state.fabric.drift.get_mut(&id) {
+                    j.sql = Some(Err("the SQL endpoint didn't connect within 3 minutes".into()));
+                }
+            }
+        }
+        let done = state.fabric.drift.get(&id).is_some_and(|j| j.delta.is_some() && j.sql.is_some());
+        if !done {
+            continue;
+        }
+        let Some(j) = state.fabric.drift.remove(&id) else { continue };
+        state.fabric.studio = None;
+        match (j.delta.unwrap(), j.sql.unwrap()) {
+            (Ok(delta), Ok(sql)) => {
+                let rows = crate::studio::drift_rows(&delta, &sql);
+                let n = delta.objects.len();
+                let found = rows.iter().filter(|r| !r[0].is_empty() || !r[1].is_empty()).count();
+                let note = format!("-- {}: {found} difference{} between the {n} Delta tables on OneLake and the SQL analytics endpoint.\n-- Text and date-time columns compare by kind (Delta string shows as varchar in the endpoint); nested types (struct, array, map) aren't endpoint columns.", j.title, if found == 1 { "" } else { "s" });
+                let idx = crate::studio::report_tab(state, &j.title, &note, vec![crate::studio::table(&crate::studio::DRIFT_COLUMNS, rows)]);
+                state.active_tab = Some(idx);
+            }
+            (Err(e), _) => cx.toast(ToastKind::Error, format!("{}: the Delta tables couldn't be read: {e}", j.title)),
+            (_, Err(e)) => cx.toast(ToastKind::Error, format!("{}: the SQL endpoint's catalog couldn't be read: {e}", j.title)),
+        }
+    }
+}
+
 /// Capacity names/SKUs; silently skipped when the registration lacks `Capacity.Read.All`.
 pub fn load_capacities(state: &mut AppState, cx: &Ctx) {
     let Some(slot) = state.fabric.slot else { return };
@@ -797,6 +1068,41 @@ pub fn load_pane_tables(state: &mut AppState, cx: &Ctx, workspace_id: &str, lake
     });
 }
 
+/// A lakehouse's tables and their columns: Fabric's table API when the lakehouse has it, else
+/// OneLake's `Tables/` layout with each table's schema read from its Delta log. Also says which.
+async fn delta_catalog(resolver: &cobalt_auth::CredentialResolver, slot: ProfileId, tenant: Option<&str>, ws: &str, lh: &str, name: &str) -> Result<(DatabaseCatalog, &'static str), String> {
+    let tok = crate::onelake_tokens::fetch(resolver, slot, tenant).await?;
+    let (tables, src) = list_lakehouse_tables(&tok, ws, lh).await?;
+    let api = cobalt_fabric::TableApiClient::new(tok.clone());
+    let dfs = cobalt_fabric::OneLakeClient::new(tok);
+    let via_api = src == "table API";
+    let mut cat = cobalt_core::DatabaseCatalog { database: name.to_string(), schemas: Vec::new(), objects: Vec::new(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()), foreign_keys: Vec::new(), format: 0 };
+    for (i, t) in tables.iter().enumerate().take(400) {
+        let schema = t.schema.clone().unwrap_or_default();
+        if !schema.is_empty() && !cat.schemas.iter().any(|s| s == &schema) {
+            cat.schemas.push(schema.clone());
+        }
+        let id = i as i32 + 1;
+        cat.objects.push(cobalt_core::ObjectRef { database: name.to_string(), schema: schema.clone(), name: t.name.to_string(), kind: cobalt_core::ObjectKind::Table, object_id: Some(id) });
+        let cols = if via_api {
+            // the API's columns (a plain lakehouse's tables are listed under `dbo`)
+            let api_schema = if schema.is_empty() { "dbo" } else { schema.as_str() };
+            match api.get_table(ws, lh, api_schema, &t.name).await {
+                Ok(Some(d)) => crate::sparkq::columns_from_fields(&d.columns.iter().map(|c| serde_json::json!({"name": c.name, "type": c.type_name, "nullable": c.nullable})).collect::<Vec<_>>()),
+                _ => Vec::new(),
+            }
+        } else {
+            // the newest metaData in the log, or the checkpoint's when the early commits
+            // are gone (log cleanup): the same reader the LakeSail catalog uses
+            crate::delta_schema::table_fields(&dfs, ws, &format!("{lh}/Tables/{}", t.rel_path())).await.map(|f| crate::sparkq::columns_from_fields(&f)).unwrap_or_default()
+        };
+        if !cols.is_empty() {
+            cat.columns.insert(id, cols);
+        }
+    }
+    Ok((cat, src))
+}
+
 /// A Spark SQL tab's completion catalog: the lakehouse's tables and their columns from Fabric's
 /// table API (one call per table, the API's own column types), or, when the API is not
 /// available for the lakehouse, from OneLake's `Tables/` layout with each table's schema read
@@ -813,41 +1119,9 @@ pub fn load_spark_catalog(state: &mut AppState, cx: &Ctx, workspace_id: &str, la
     let (ws, lh, name) = (workspace_id.to_string(), lakehouse_id.to_string(), lakehouse_name.to_string());
     cx.session.spawn(async move {
         let started = std::time::Instant::now();
-        let mut source = "";
-        let result = async {
-            let tok = crate::onelake_tokens::fetch(&resolver, slot, tenant.as_deref()).await?;
-            let (tables, src) = list_lakehouse_tables(&tok, &ws, &lh).await?;
-            source = src;
-            let api = cobalt_fabric::TableApiClient::new(tok.clone());
-            let dfs = cobalt_fabric::OneLakeClient::new(tok);
-            let via_api = src == "table API";
-            let mut cat = cobalt_core::DatabaseCatalog { database: name.clone(), schemas: Vec::new(), objects: Vec::new(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()), foreign_keys: Vec::new(), format: 0 };
-            for (i, t) in tables.iter().enumerate().take(400) {
-                let schema = t.schema.clone().unwrap_or_default();
-                if !schema.is_empty() && !cat.schemas.iter().any(|s| s == &schema) {
-                    cat.schemas.push(schema.clone());
-                }
-                let id = i as i32 + 1;
-                cat.objects.push(cobalt_core::ObjectRef { database: name.clone(), schema: schema.clone(), name: t.name.clone(), kind: cobalt_core::ObjectKind::Table, object_id: Some(id) });
-                let cols = if via_api {
-                    // the API's columns (a plain lakehouse's tables are listed under `dbo`)
-                    let api_schema = if schema.is_empty() { "dbo" } else { schema.as_str() };
-                    match api.get_table(&ws, &lh, api_schema, &t.name).await {
-                        Ok(Some(d)) => crate::sparkq::columns_from_fields(&d.columns.iter().map(|c| serde_json::json!({"name": c.name, "type": c.type_name, "nullable": c.nullable})).collect::<Vec<_>>()),
-                        _ => Vec::new(),
-                    }
-                } else {
-                    // the newest metaData in the log, or the checkpoint's when the early commits
-                    // are gone (log cleanup): the same reader the LakeSail catalog uses
-                    crate::delta_schema::table_fields(&dfs, &ws, &format!("{lh}/Tables/{}", t.rel_path())).await.map(|f| crate::sparkq::columns_from_fields(&f)).unwrap_or_default()
-                };
-                if !cols.is_empty() {
-                    cat.columns.insert(id, cols);
-                }
-            }
-            Ok::<_, String>(std::sync::Arc::new(cat))
-        }
-        .await;
+        let result = delta_catalog(&resolver, slot, tenant.as_deref(), &ws, &lh, &name).await;
+        let source = result.as_ref().map(|(_, s)| *s).unwrap_or("");
+        let result = result.map(|(c, _)| std::sync::Arc::new(c));
         let _ = tx.send(FabricEvent::SparkCatalog { lakehouse_id: lh, result, source, elapsed_ms: started.elapsed().as_millis() as u64 });
         egui.request_repaint();
     });
@@ -1007,6 +1281,24 @@ pub fn load_detail(state: &mut AppState, cx: &Ctx, item_id: &str) {
 
 pub fn on_event(state: &mut AppState, cx: &Ctx, ev: FabricEvent) {
     match ev {
+        FabricEvent::DriftDelta { item_id, result } => {
+            if let Some(j) = state.fabric.drift.get_mut(&item_id) {
+                j.delta = Some(result);
+            }
+            studio_tick(state, cx);
+        }
+        FabricEvent::StudioProgress { title, done, total } => state.fabric.studio = Some((title, done, total)),
+        FabricEvent::Report { title, note, result } => match result {
+            Ok(sets) => {
+                state.fabric.studio = None;
+                let idx = crate::studio::report_tab(state, &title, &note, sets);
+                state.active_tab = Some(idx);
+            }
+            Err(e) => {
+                state.fabric.studio = None;
+                cx.toast(ToastKind::Error, format!("{title}: {e}"));
+            }
+        },
         FabricEvent::SignedIn { slot, account, scope } => {
             if matches!(state.dialog, Dialog::AuthWaiting { .. }) {
                 state.dialog = Dialog::None;
@@ -1289,11 +1581,16 @@ pub fn on_event(state: &mut AppState, cx: &Ctx, ev: FabricEvent) {
                 if state.fabric.open_after_detail.remove(&item_id) {
                     open_item(state, cx, &item_id, target.clone());
                 }
+                if state.fabric.drift_after_detail.remove(&item_id) {
+                    drift(state, cx, &item_id, target.clone());
+                }
                 if state.fabric.save_after_detail.remove(&item_id) {
                     save_to_servers(state, cx, &item_id, target);
                 }
             }
             Err(e) => {
+                state.fabric.open_content.remove(&item_id);
+                state.fabric.drift_after_detail.remove(&item_id);
                 state.fabric.open_after_detail.remove(&item_id);
                 state.fabric.save_after_detail.remove(&item_id);
                 state.fabric.expand_after_detail.remove(&item_id);
@@ -1351,7 +1648,10 @@ fn open_item(state: &mut AppState, cx: &Ctx, item_id: &str, target: SqlTarget) {
     let id = profile.id;
     state.library.ephemeral.retain(|p| p.id != id);
     state.library.ephemeral.push(profile);
-    ops::new_query_tab(state, cx, Some(id), db, None, false);
+    // Query Insights: the tab comes with its SQL and runs once connected
+    let content = state.fabric.open_content.remove(item_id);
+    let run = content.is_some();
+    ops::new_query_tab(state, cx, Some(id), db, content, run);
     if let Some(item) = state.fabric.item(item_id).cloned() {
         let ws_name = state.fabric.workspace(&item.workspace_id).map(|w| w.display_name.clone()).unwrap_or_default();
         let _ = cx.store.fabric_touch_recent(&FabricPin { workspace_id: item.workspace_id.clone(), item_id: item.id.clone(), item_kind: format!("{:?}", item.kind), display_name: item.display_name.clone(), workspace_name: ws_name, position: 0 });

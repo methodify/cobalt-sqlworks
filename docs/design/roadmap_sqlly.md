@@ -97,7 +97,7 @@ is wrong" report that files a test case.
 the file runs, completed as you type `-- cobalt`. Result layouts: stacked (today), tabs, canvas.
 This is the place where charts, Explore and number formats become portable. The syntax is decided: comments in the SQL (`-- cobalt …`), not a sidecar file.
 
-**Slate 5 — Fabric Studio for Cobalt.** A workspace inventory (items, what Cobalt can do with
+**Slate 5 — Fabric Studio for Cobalt.** *Built 2026-12-17, unreleased; see `fabric_studio.md`.* A workspace inventory (items, what Cobalt can do with
 each, copy as CSV / Markdown). Schema drift between a lakehouse's Delta tables and its SQL
 analytics endpoint. Lineage between items from their definitions. Query Insights and capacity
 usage (already designed in `fabric_explorer.md` §7). *Why it ranks this high:* it is the area

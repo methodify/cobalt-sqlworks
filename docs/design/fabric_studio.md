@@ -1,6 +1,8 @@
 # Fabric Studio for Cobalt (Slate 5)
 
-Status: designed 2026-12-17; building.
+Status: designed and built 2026-12-17, unreleased. Checked read-only on the founder's work tenant
+(38 workspaces): inventory, lineage over 175 definitions, drift on a 66-table lakehouse, and all
+three Query Insights views.
 
 The Fabric panel today finds SQL items, notebooks, and semantic models and opens them. Fabric
 Studio answers the questions people ask about a workspace as a whole: what is in it, what feeds
@@ -85,7 +87,9 @@ queries**, and **Frequent queries**.
 `long_running_queries`, or `frequently_run_queries`, run at once. The query is ordinary SQL you can
 change. The recent queries show the last 24 hours, slowest first: start time, duration, status,
 rows, the login, the label, and the command text. A cell's command text opens in a new query tab on
-the same item through the grid's context menu (**Open as query**).
+the same item through the grid's context menu (**Open cell as query**). Query Insights stores
+`command` with each `'` doubled, so for the `command` and `last_run_command` columns the doubling is
+undone when every quote in the text is paired. The new tab isn't run.
 
 ## 5. Capacity
 
@@ -106,4 +110,13 @@ the tab's result sets come back through `state` and `views`.
 ## 8. Slices
 
 A inventory, B lineage, C drift, D Query Insights and the switch. Each slice is checked against the
-founder's work tenant, read-only, after he has signed in.
+founder's work tenant, read-only, after they have signed in.
+
+Notes from the live check:
+
+- Lineage reads definitions eight at a time with a 90-second limit per item; 175 definitions took
+  about eight minutes. Items whose definition can't be read are listed with the reason.
+- Drift found no differences on the lakehouse it ran against. The cases it reports (column missing,
+  type family differs, table on one side only) are covered by unit tests.
+- Capacity state appears only when `Capacity.Read.All` lists capacities, which the work tenant
+  doesn't grant.

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Fabric Studio.** Reports about a Fabric workspace as a whole, each one a result tab you can
+  filter, chart, pivot, export, or copy as Markdown. Everything reads; nothing changes an item.
+  - **Inventory.** Right-click a workspace (or use the list button in the Fabric panel's header for
+    every workspace) for its items, their folders, types, and what Cobalt can do with each.
+  - **Lineage.** Right-click a workspace for what uses what: notebooks to lakehouses and
+    environments, reports to semantic models, semantic models and pipelines to their sources. It
+    reads each item's definition, matching item ids and paths across workspaces.
+  - **SQL endpoint drift.** On a lakehouse, **Check SQL endpoint drift** compares the Delta tables
+    on OneLake with the SQL analytics endpoint: missing tables, missing columns, and types that
+    don't match.
+  - **Query Insights.** A warehouse's, lakehouse's, or SQL database's menu opens recent,
+    long-running, or frequent queries as ordinary SQL over `queryinsights`, run at once.
+  - **Open cell as query.** In any grid, right-click a text cell to open its text in a new query
+    tab on the same connection. Query Insights' escaped quotes are undone.
+  - *Settings › Advanced › Features* has a switch for the reports.
+
 - **Queries that remember their view.** A comment such as `-- cobalt chart bar x=Region y=Sales`
   above a statement charts its result when the script runs. `-- cobalt pivot rows= cols= values=
   agg=` pivots it, `-- cobalt format Sales=currency0+bars` sets number formats and conditional

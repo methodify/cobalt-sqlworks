@@ -23,7 +23,7 @@
 //! - `library {action: export|import, path}` → connection library as JSON (no secrets)
 //! - `import {path, table, schema?, existing?, delimiter?, header?, types?, exclude?, destination?: "file"}` → Import Data on the active tab; `import_start`, `import_state`
 //! - `results_to_table {table, schema?, existing?, set?, target?: tab index, selection_only?}` → Save results as table through the target tab's connection
-//! - `grid {action: totals|profile|find|find_state|chart|chart_state|format|cell, kind?, set?, text?, regex?, case?, word?, x?, y?, agg?, top_n?, bins?, stacked?, horizontal?, off?, column?, format?: auto|number[n]|currency[n]|percent[n]|compact, row?, col?}`; `files_root {path}`; `plan_view {text?, metric?: 0..5, heaviest_path?, minimap?, insights?, top_ops?, zoom?, finding?, compare?: past:N|file:PATH|off}` → the plan view state with its findings; `statistics {show?}` → SET STATISTICS IO/TIME parsed; `run {statistics: bool}` turns them on
+//! - `grid {action: totals|profile|find|find_state|chart|chart_state|format|cell|open_query, kind?, set?, text?, regex?, case?, word?, x?, y?, agg?, top_n?, bins?, stacked?, horizontal?, off?, column?, format?: auto|number[n]|currency[n]|percent[n]|compact, row?, col?}`; `files_root {path}`; `plan_view {text?, metric?: 0..5, heaviest_path?, minimap?, insights?, top_ops?, zoom?, finding?, compare?: past:N|file:PATH|off}` → the plan view state with its findings; `statistics {show?}` → SET STATISTICS IO/TIME parsed; `run {statistics: bool}` turns them on
 //! - `import_to {format, path | lakehouse, name, schema?, delta_mode?}` → with the Import dialog open in file mode, write the file to that export target (any format, local or OneLake)
 //! - `pointer {action: click|rclick|dblclick|tripleclick|drag|dbldrag|tripledrag|move, x, y, x2?, y2?, shift?, ctrl?, alt?}` → real mouse input in screenshot pixels
 //! - `paste {text}` → a paste event (bypasses the OS clipboard); `state` tabs carry `cursors: [[anchor, head]…]`
@@ -1732,6 +1732,12 @@ impl AgentApp for CobaltApp {
                         }
                         ActionResult::with(&json!({"text": v.rs.cell_text(row, col, fmt).to_string(), "column": v.rs.columns[col].name, "format": v.grid.formats.get(&v.rs.columns[col].name).map(|f| f.key())}))
                     }
+                    // the grid menu's Open cell as query
+                    "open_query" => {
+                        let (row, col) = (arg_usize(args, "row").unwrap_or(0), arg_usize(args, "col").unwrap_or(0));
+                        self.with_ctx(egui, |s, cx| ops::results_action(s, cx, i, crate::ui::results::ResultsAction::OpenCellAsQuery { set, row, col }));
+                        ActionResult::ok()
+                    }
                     "totals" => {
                         let kind = arg_str(args, "kind").and_then(|k| crate::state::TotalKind::ALL.iter().copied().find(|t| t.label().eq_ignore_ascii_case(&k)));
                         self.with_ctx(egui, |s, cx| ops::results_action(s, cx, i, crate::ui::results::ResultsAction::SetTotals { set, kind }));
@@ -2094,10 +2100,11 @@ impl AgentApp for CobaltApp {
                     "recent": f.recent.iter().map(|p| json!({"item_id": p.item_id, "name": p.display_name, "workspace": p.workspace_name})).collect::<Vec<_>>(),
                     "capacities": f.capacities.values().map(|c| json!({"id": c.id, "name": c.display_name, "sku": c.sku, "region": c.region})).collect::<Vec<_>>(),
                     "expanded_items": f.expanded_items.iter().cloned().collect::<Vec<_>>(),
+                    "studio": f.studio.as_ref().map(|(t, d, n)| json!({"title": t, "done": d, "total": n})),
                 }))
             }
             "fabric" => {
-                // {action: sign_in|sign_out|grant|refresh|expand|open|pin|save|copy|portal|explore|export_here, workspace?: name, item?: name}
+                // {action: sign_in|sign_out|grant|refresh|expand|open|pin|save|copy|portal|explore|export_here|inventory|lineage, workspace?: name, item?: name}
                 use crate::fabric::FabricAction as FA;
                 let act = arg_str(args, "action").unwrap_or_default();
                 // prefer the parent item over its SQL-endpoint child when names collide
@@ -2125,6 +2132,15 @@ impl AgentApp for CobaltApp {
                             _ => FA::OpenInPortal { item_id: id },
                         }
                     }
+                    // Fabric Studio: {action: inventory, workspace?} / {action: lineage, workspace}
+                    "inventory" => FA::Inventory { workspace: match arg_str(args, "workspace") { Some(n) => match find_ws(&n) { Some(id) => Some(id), None => return ActionResult::BadArgs("no such workspace".into()) }, None => None } },
+                    "insights" => {
+                        let Some(id) = arg_str(args, "item").and_then(|n| find_item(&n)) else { return ActionResult::BadArgs("no such item (expand its workspace first)".into()) };
+                        let Some(kind) = crate::studio::Insights::parse(&arg_str(args, "kind").unwrap_or_else(|| "recent".into())) else { return ActionResult::BadArgs("kind: recent|long_running|frequent".into()) };
+                        FA::Insights { item_id: id, kind }
+                    }
+                    "drift" => match arg_str(args, "item").and_then(|n| find_item(&n)) { Some(id) => FA::Drift { item_id: id }, None => return ActionResult::BadArgs("no such item (expand its workspace first)".into()) },
+                    "lineage" => match arg_str(args, "workspace").and_then(|n| find_ws(&n)) { Some(id) => FA::Lineage { workspace: id }, None => return ActionResult::BadArgs("no such workspace".into()) },
                     _ => return ActionResult::BadArgs("unknown fabric action".into()),
                 };
                 self.with_ctx(egui, |s, cx| crate::fabric::action(s, cx, action));

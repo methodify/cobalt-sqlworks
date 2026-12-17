@@ -194,6 +194,8 @@ pub enum MetaPurpose {
     GridLinks { tab: TabId, run: RunId, set: usize },
     /// A column's values for completion in an editor tab.
     CompletionValues { tab: TabId, key: String },
+    /// Fabric Studio: a lakehouse SQL endpoint's catalog for a drift check.
+    FabricDrift { item_id: String },
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2588,6 +2590,15 @@ impl AppState {
                 Err(e) => tracing::warn!(error = %e, "catalog load failed"),
                 _ => {}
             },
+            MetaPurpose::FabricDrift { item_id } => {
+                if let Some(j) = self.fabric.drift.get_mut(&item_id) {
+                    j.sql = Some(match result {
+                        Ok(R::Catalog(c)) => Ok(c),
+                        Ok(_) => Err("unexpected answer".into()),
+                        Err(e) => Err(e),
+                    });
+                }
+            }
             MetaPurpose::ScriptToTab { title, profile: pid, database, run } => match result {
                 Ok(R::Script(sql)) => out.push(Followup::OpenScriptTab { title, sql, profile: pid, database, run }),
                 Err(e) => out.push(Followup::Toast(ToastKind::Error, e)),

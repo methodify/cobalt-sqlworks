@@ -475,6 +475,7 @@ impl CobaltApp {
             }
             ops::handle_followups(&mut self.state, &cx, followups);
             ops::write_views(&mut self.state, &cx);
+            crate::fabric::studio_tick(&mut self.state, &cx);
             if self.state.local_functions.is_empty() {
                 self.state.local_functions = Arc::new(self.local.functions());
             }
@@ -523,6 +524,7 @@ impl CobaltApp {
                 *crate::ui::editor::REPORT_DIR.write().unwrap() = Some(self.paths.data_dir.join("completion-reports"));
             }
             ops::completion_values(&mut self.state, &cx);
+            crate::ui::fabric::STUDIO.store(self.settings.features.fabric_studio, std::sync::atomic::Ordering::Relaxed);
             crate::ui::plan::PLAN_FINDINGS.store(self.settings.features.plan_findings, std::sync::atomic::Ordering::Relaxed);
             crate::ui::plan::MINIMAP.store(self.settings.features.plan_minimap, std::sync::atomic::Ordering::Relaxed);
             if self.last_maintenance.elapsed() > Duration::from_secs(600) {

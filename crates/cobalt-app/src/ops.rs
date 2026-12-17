@@ -2793,6 +2793,18 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
                 v.grid.viewer = Some((row, col));
             }
         }
+        ResultsAction::OpenCellAsQuery { set, row, col } => {
+            let Some(t) = state.tabs.get(idx) else { return };
+            let Some(v) = t.run.as_ref().and_then(|r| r.result_sets.get(set)) else { return };
+            let cobalt_results::CellValue::Text(text) = v.rs.cell_value(row, col) else { return };
+            // Query Insights keeps its command text with quotes doubled
+            let insights = matches!(v.rs.columns.get(col).map(|c| c.name.as_str()), Some("command" | "last_run_command"));
+            let text = if insights { crate::studio::undouble_quotes(&text) } else { text };
+            let profile = t.profile.as_ref().map(|p| p.id);
+            let db = t.conn.database().map(str::to_string);
+            let title = text.split_whitespace().take(4).collect::<Vec<_>>().join(" ");
+            new_query_tab(state, cx, profile, db, Some((format!("Query · {}", title.chars().take(40).collect::<String>()), text)), false);
+        }
         ResultsAction::OpenRecord { set, row, col } => {
             if let Some(v) = state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
                 v.grid.viewer = Some((row, col));
