@@ -2,6 +2,7 @@
 //!
 //! Verbs (all take/return JSON):
 //! - `state` → tabs, connections, run states
+//! - `views {layout?: stacked|tabs|canvas, columns?, active?: <set>}` → the active tab's run: layout, and per result set its `-- cobalt` binding, chart, pivot and formats
 //! - `add_profile {name?, server, user, password, database?, trust_server_certificate?}` → profile id (SQL login; the password is stored in the OS keychain)
 //! - `remove_profile {profile: <name or id>}` → deletes the connection from the library (every profile with that name)
 //! - `edit {action: begin|off|set|insert|delete|undelete|save|discard|pending, set?, row?, col?, value?}` → Edit Data on the active tab's grid (the pending summary comes back)
@@ -1273,6 +1274,30 @@ impl AgentApp for CobaltApp {
                 self.state.simulated_hover.clear();
                 let opened = if only_plan { 0 } else { self.with_ctx(egui, |s, cx| crate::drop::drop_files(s, cx, &paths)) };
                 ActionResult::with(&json!({"plan": plan, "opened": opened, "tab": self.state.active_tab, "dialog": dialog_name(&self.state.dialog)}))
+            }
+            "views" => {
+                use cobalt_sql::directives::Layout;
+                let Some(t) = self.state.active_mut() else { return ActionResult::BadArgs("no active tab".into()) };
+                let text = t.text.clone();
+                let Some(r) = t.run.as_mut() else { return ActionResult::BadArgs("no run".into()) };
+                if let Some(l) = arg_str(args, "layout") {
+                    let columns = args.and_then(|a| a.get("columns")).and_then(Value::as_u64).unwrap_or(2) as usize;
+                    r.layout = match l.as_str() { "tabs" => Layout::Tabs, "canvas" => Layout::Canvas { columns }, _ => Layout::Stacked };
+                }
+                if let Some(a) = args.and_then(|a| a.get("active")).and_then(Value::as_u64) {
+                    r.active_set = r.result_sets.iter().enumerate().filter(|(_, s)| !s.is_plan).nth(a as usize).map(|(i, _)| i);
+                }
+                let layout = match r.layout { Layout::Canvas { columns } => format!("canvas:{columns}"), l => l.key().to_string() };
+                let sets: Vec<Value> = r.result_sets.iter().filter(|s| !s.is_plan).map(|s| json!({
+                    "batch": s.batch,
+                    "bound": s.bound.map(|(st, set)| json!({"statement": st, "set": set})),
+                    "chart": s.chart.as_ref().map(|c| serde_json::to_value(&c.spec).unwrap_or(Value::Null)),
+                    "formats": s.grid.formats.iter().map(|(k, v)| (k.clone(), json!(v.key()))).collect::<serde_json::Map<_, _>>(),
+                    "cond_formats": s.grid.cond_formats.iter().map(|(k, v)| (k.clone(), json!(v.len()))).collect::<serde_json::Map<_, _>>(),
+                })).collect();
+                let statements = r.views.as_ref().map(|v| v.statements.iter().map(|s| json!({"batch": s.batch, "returns": format!("{:?}", s.returns), "directives": s.directives.iter().map(|d| d.verb.to_line(d.set)).collect::<Vec<_>>()})).collect::<Vec<_>>());
+                egui.request_repaint();
+                ActionResult::with(&json!({"layout": layout, "active_set": r.active_set, "sets": sets, "statements": statements, "views_base": r.views_base, "text": text}))
             }
             "params" => {
                 // the parameter strip: {set: {"@name": "value"}} fills inputs; returns the names

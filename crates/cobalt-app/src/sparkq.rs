@@ -7,7 +7,7 @@
 use crate::kernel::{self, KernelState, RunReq, SqlRun};
 use crate::notebook::{self, SparkPrep};
 use crate::ops::{self, Ctx};
-use crate::state::{fmt_count, fmt_duration, hash_text, AppState, EditorTab, Followup, GridState, MessageLine, NotebookFabric, PendingEdit, ResultSetView, ResultsTab, RunMode, RunView, RunViewState, SparkSqlMode, SparkSqlRun, SparkTab, ToastKind};
+use crate::state::{fmt_count, fmt_duration, hash_text, AppState, EditorTab, Followup, MessageLine, NotebookFabric, PendingEdit, ResultSetView, ResultsTab, RunMode, RunView, RunViewState, SparkSqlMode, SparkSqlRun, SparkTab, ToastKind};
 use cobalt_core::TabId;
 use cobalt_store::NewHistoryEntry;
 use serde_json::Value;
@@ -331,7 +331,7 @@ pub fn on_sql_batch(state: &mut AppState, idx: usize, statement: usize, bytes: &
                 let _ = sink.tx.send(SinkMsg::SetStart { index: i, columns: rs.columns.clone(), schema: rs.schema.clone() });
                 sql.sink_open = Some(statement);
             }
-            run.result_sets.push(ResultSetView { rs, grid: GridState::default(), is_plan: false, profile: None, chart: None, edits: None, links: None });
+            run.result_sets.push(ResultSetView::new(rs, false));
             sql.sets.insert(statement, i);
             i
         }
@@ -505,7 +505,7 @@ pub fn on_done(state: &mut AppState, idx: usize, result: &Result<Value, String>,
     let mut sets = Vec::new();
     for rs in o.result_sets {
         sets.push(rs.clone());
-        run.result_sets.push(ResultSetView { rs, grid: GridState::default(), is_plan: false, profile: None, chart: None, edits: None, links: None });
+        run.result_sets.push(ResultSetView::new(rs, false));
     }
     run.total_rows = run.result_sets.iter().map(|s| s.rs.row_count() as u64).sum();
     run.messages.extend(o.messages);

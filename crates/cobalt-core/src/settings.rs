@@ -111,6 +111,11 @@ pub struct EditorSettings {
     /// Show an input for each parameter the script uses but doesn't define (`@name` in T-SQL,
     /// `:name` / `?` elsewhere) and put the values in when it runs.
     pub parameter_strip: bool,
+    /// Apply `-- cobalt` view directives (chart, pivot, format, layout) when the script runs.
+    pub view_directives_apply: bool,
+    /// Write view changes made in the results (chart, pivot, formats, layout) back into the
+    /// script as `-- cobalt` lines.
+    pub view_directives_write: bool,
     pub uppercase_keywords_on_complete: bool,
     pub auto_save: bool,
     /// Format document: keyword case, indent width, blank lines between statements.
@@ -134,6 +139,8 @@ impl Default for EditorSettings {
             alias_style: "initials".into(),
             alias_on_table_insert: false,
             parameter_strip: true,
+            view_directives_apply: true,
+            view_directives_write: true,
             uppercase_keywords_on_complete: true,
             format_uppercase_keywords: true,
             format_indent: 4,

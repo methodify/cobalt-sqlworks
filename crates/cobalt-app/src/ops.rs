@@ -1989,6 +1989,53 @@ pub(crate) fn script_for(t: &EditorTab, mode: RunMode) -> Option<(String, u32)> 
     Some((script, start_line))
 }
 
+/// The editor bytes a run covers, as [`script_for`] picks them (None for several selections).
+fn run_range(t: &EditorTab, mode: RunMode) -> Option<(usize, usize)> {
+    let sels: Vec<_> = t.editor.cursors.sels.iter().filter(|s| !s.is_empty()).collect();
+    match sels.len() {
+        0 => {}
+        1 => return Some((char_to_byte(&t.text, sels[0].min()), char_to_byte(&t.text, sels[0].max()))),
+        _ => return None,
+    }
+    match mode {
+        RunMode::Current => {
+            let cursor = char_to_byte(&t.text, t.editor.cursor);
+            Some(cobalt_sql::statements::statement_at(&t.text, cursor).map(|s| (s.start, s.end)).unwrap_or((0, t.text.len())))
+        }
+        _ => Some((0, t.text.len())),
+    }
+}
+
+/// Where the `-- cobalt` scan of a run starts: the run's own start, or the start of the
+/// comment lines directly above it when it starts a line.
+fn views_base(text: &str, start: usize) -> usize {
+    let line_start = text[..start].rfind('\n').map(|p| p + 1).unwrap_or(0);
+    if !text[line_start..start].trim().is_empty() {
+        return start;
+    }
+    let mut base = line_start;
+    while base > 0 {
+        let prev = text[..base - 1].rfind('\n').map(|p| p + 1).unwrap_or(0);
+        if text[prev..base - 1].trim_start().starts_with("--") {
+            base = prev;
+        } else {
+            break;
+        }
+    }
+    base
+}
+
+/// The `-- cobalt` directives a run of `t` applies: (views, base offset in the editor text).
+fn run_views(t: &EditorTab, mode: RunMode) -> Option<(Arc<cobalt_sql::directives::ScriptViews>, usize)> {
+    if t.syntax() == crate::ui::editor::Syntax::Dax || !t.text.contains("cobalt") {
+        return None;
+    }
+    let (start, end) = run_range(t, mode)?;
+    let base = views_base(&t.text, start);
+    let views = cobalt_sql::directives::scan(&t.text[base..end], t.syntax().dialect());
+    Some((Arc::new(views), base))
+}
+
 pub fn run(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
     let Some(t) = state.tabs.get_mut(idx) else { return };
     if let Some(nb) = t.notebook.as_deref() {
@@ -2029,6 +2076,7 @@ pub fn run_sql(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
     // Edit Data runs its own text (the save script, then the query again) in place of the editor's
     let overridden = t.script_override.is_some();
     let Some((mut script, start_line)) = t.script_override.take().map(|s| (s, 1)).or_else(|| script_for(t, mode)) else { return };
+    let views = if !overridden && cx.settings.editor.view_directives_apply { run_views(t, mode) } else { None };
     // the parameter strip's values go in (a DECLARE on the batch's first line, or literals)
     if !overridden && cx.settings.editor.parameter_strip {
         let dialect = t.syntax().dialect();
@@ -2076,6 +2124,11 @@ pub fn run_sql(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
         }
     }
     execute(state, cx, idx, script, opts, start_line);
+    if let (Some((views, base)), Some(r)) = (views, state.tabs.get_mut(idx).and_then(|t| t.run.as_mut())) {
+        r.layout = views.layout.unwrap_or_default();
+        r.views = Some(views);
+        r.views_base = base;
+    }
 }
 
 pub fn execute(state: &mut AppState, cx: &Ctx, idx: usize, script: String, mut opts: ExecOptions, start_line: u32) {
@@ -3070,7 +3123,7 @@ pub fn pop_out_result(state: &mut AppState, idx: usize, set: usize) {
     nt.text = String::new();
     let mut run = RunView::new(RunId(0));
     run.state = RunViewState::Done;
-    run.result_sets.push(ResultSetView { rs, grid: GridState::default(), is_plan: false, profile: None, chart: None, edits: None, links: None });
+    run.result_sets.push(ResultSetView::new(rs, false));
     nt.run = Some(run);
     nt.results_fraction = 0.95;
     nt.mark_saved();

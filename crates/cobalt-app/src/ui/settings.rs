@@ -130,6 +130,10 @@ pub fn show(ctx: &egui::Context, draft: &mut Settings, theme: &Theme, paths_info
                 ui.checkbox(&mut draft.editor.alias_on_table_insert, "Alias tables picked after FROM / JOIN too");
             });
             ui.checkbox(&mut draft.editor.parameter_strip, "Ask for parameter values before running").on_hover_text("When the script uses @name (T-SQL, not declared in its batch), :name or ? placeholders, a strip above the editor takes a value for each. On run, T-SQL gets a DECLARE on the batch's first line; other engines get the value in place. Empty means NULL.");
+            ui.checkbox(&mut draft.editor.view_directives_apply, "Apply -- cobalt view directives when a script runs").on_hover_text("A comment such as -- cobalt chart bar x=Region y=Sales above a statement charts its result; pivot, format and layout lines work the same way.");
+            ui.add_enabled_ui(draft.editor.view_directives_apply, |ui| {
+                ui.checkbox(&mut draft.editor.view_directives_write, "Write view changes back into the script").on_hover_text("When you change a result's chart, pivot, formats or the layout, the -- cobalt lines above the statement are rewritten (Ctrl+Z undoes it). Never in notebooks, dashboards, DAX or Spark tabs.");
+            });
             ui.horizontal(|ui| {
                 ui.label("Format document:");
                 ui.checkbox(&mut draft.editor.format_uppercase_keywords, "Uppercase keywords");

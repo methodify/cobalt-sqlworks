@@ -949,6 +949,14 @@ pub struct RunView {
     pub stats: Option<(usize, Arc<cobalt_plan::Statistics>)>,
     /// Messages tab shows the statistics table instead of the raw messages.
     pub show_stats: bool,
+    /// The `-- cobalt` directives of the text this run came from (None when off or not SQL).
+    pub views: Option<Arc<cobalt_sql::directives::ScriptViews>>,
+    /// Byte offset in the editor text where the scanned text (`views`) starts.
+    pub views_base: usize,
+    /// How the result sets share the area (from `-- cobalt layout`, or the toolbar).
+    pub layout: cobalt_sql::directives::Layout,
+    /// The set shown in the tabs layout.
+    pub active_set: Option<usize>,
 }
 
 impl RunView {
@@ -977,6 +985,10 @@ impl RunView {
             show_stats: true,
             capped: false,
             script: String::new(),
+            views: None,
+            views_base: 0,
+            layout: cobalt_sql::directives::Layout::Stacked,
+            active_set: None,
         }
     }
     pub fn is_live(&self) -> bool {
@@ -1012,6 +1024,55 @@ pub struct ResultSetView {
     pub edits: Option<GridEdits>,
     /// The table a single-table result reads, with its foreign keys both ways (loaded on demand).
     pub links: Option<Loadable<TableLinks>>,
+    /// 0-based batch (`GO`) the set came from.
+    pub batch: usize,
+    /// The statement of the run's [`RunView::views`] this set belongs to, and its 1-based set
+    /// within the statement (`-- cobalt … set=N`).
+    pub bound: Option<(usize, usize)>,
+}
+
+impl ResultSetView {
+    pub fn new(rs: Arc<ResultSet>, is_plan: bool) -> Self {
+        Self { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None, batch: 0, bound: None }
+    }
+}
+
+/// A column of `rs` by name: exact, else ignoring case.
+pub fn column_named(rs: &ResultSet, name: &str) -> Option<String> {
+    rs.columns.iter().find(|c| c.name == name).or_else(|| rs.columns.iter().find(|c| c.name.eq_ignore_ascii_case(name))).map(|c| c.name.clone())
+}
+
+/// A set's `-- cobalt` chart and formats (pivot: see `pivot`); names the result doesn't have are skipped.
+pub fn apply_directives<'d>(v: &mut ResultSetView, directives: impl Iterator<Item = &'d cobalt_sql::directives::Directive>) {
+    use cobalt_sql::directives::Verb;
+    for d in directives {
+        match &d.verb {
+            Verb::Chart(spec) => {
+                let mut spec = spec.clone();
+                spec.x = spec.x.and_then(|x| column_named(&v.rs, &x));
+                spec.y = spec.y.iter().filter_map(|y| column_named(&v.rs, y)).collect();
+                if spec.y.is_empty() && spec.x.is_none() {
+                    // nothing named: the chart the toggle would make
+                    let kind = spec.kind;
+                    spec = cobalt_results::chart::default_spec(&v.rs, &[]);
+                    spec.kind = kind;
+                }
+                v.chart = Some(ChartView::new(spec));
+            }
+            Verb::Format(cols) => {
+                for (name, f) in cols {
+                    let Some(col) = column_named(&v.rs, name) else { continue };
+                    if let Some(n) = f.number {
+                        v.grid.formats.insert(col.clone(), n);
+                    }
+                    if !f.rules.is_empty() {
+                        v.grid.cond_formats.insert(col, f.rules.clone());
+                    }
+                }
+            }
+            Verb::Pivot(_) | Verb::Layout(_) | Verb::Other(_) => {}
+        }
+    }
 }
 
 /// A result's table and its foreign keys (see `MetadataRequest::TableLinks`).
@@ -2158,7 +2219,17 @@ impl AppState {
             Event::ResultSetStarted { tab, run, rs } => {
                 if let Some(r) = self.run_mut(tab, run) {
                     let is_plan = cobalt_driver::is_showplan_result(&rs.columns);
-                    r.result_sets.push(ResultSetView { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None });
+                    let mut v = ResultSetView::new(rs, is_plan);
+                    v.batch = r.current_batch;
+                    if let (false, Some(views)) = (is_plan, r.views.clone()) {
+                        // the k-th set of this batch goes to the statement that returns it
+                        let k = r.result_sets.iter().filter(|s| !s.is_plan && s.batch == v.batch).count();
+                        v.bound = views.assign(v.batch, k);
+                        if let Some((stmt, set)) = v.bound {
+                            apply_directives(&mut v, views.for_set(stmt, set));
+                        }
+                    }
+                    r.result_sets.push(v);
                 }
             }
             Event::ResultSetDone { tab, run, index, rows } => {

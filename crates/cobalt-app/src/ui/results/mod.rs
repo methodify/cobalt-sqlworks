@@ -14,6 +14,7 @@ use crate::copy::CopyKind;
 use crate::state::{EditorTab, ResultsTab, RunViewState, Selection};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::icon_button;
+use cobalt_sql::directives::Layout;
 use cobalt_core::Settings;
 use cobalt_results::CellFormatter;
 use egui::{Pos2, RichText, Ui, Vec2};
@@ -123,6 +124,26 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                     if r.clicked() {
                         tab.results_side = Some(!side);
                     }
+                }
+                if tab.results_tab == ResultsTab::Results && data_sets.len() > 1 {
+                    let current = run.layout;
+                    let icon = match current {
+                        Layout::Stacked => icons::ROWS,
+                        Layout::Tabs => icons::TABS,
+                        Layout::Canvas { .. } => icons::SQUARES_FOUR,
+                    };
+                    let r = ui.menu_button(RichText::new(icon).size(14.0), |ui| {
+                        for (l, label) in [(Layout::Stacked, "Stacked"), (Layout::Tabs, "Tabs"), (Layout::Canvas { columns: 2 }, "Canvas, 2 across"), (Layout::Canvas { columns: 3 }, "Canvas, 3 across")] {
+                            let b = ui.selectable_label(current == l, label);
+                            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("layout {}", label.to_lowercase())));
+                            if b.clicked() {
+                                run.layout = l;
+                                ui.close();
+                            }
+                        }
+                    });
+                    r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "results layout"));
+                    r.response.on_hover_text("How the result sets share the area: stacked, tabs, or a canvas");
                 }
                 if tab.results_tab == ResultsTab::Results {
                     if let Some(&set) = data_sets.first() {
@@ -318,327 +339,377 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                 });
             } else {
                 let avail = ui.available_height();
+                let layout = if run.maximized.is_some_and(|m| data_sets.contains(&m)) { Layout::Stacked } else { run.layout };
                 let shown: Vec<usize> = match run.maximized {
                     Some(m) if data_sets.contains(&m) => vec![m],
                     _ => data_sets.clone(),
                 };
-                let n = shown.len();
-                let each = if n == 1 { avail } else { (avail / n as f32).max(160.0) };
-                egui::ScrollArea::vertical().id_salt(("results-stack", tab.id)).auto_shrink([false, false]).show(ui, |ui| {
-                    for (k, &set) in shown.iter().enumerate() {
-                        let paused = run.paused_set == Some(set);
-                        let bar_h = if paused { 30.0 } else { 0.0 };
-                        let show_header = n > 1 || run.export_target.is_some();
-                        let header_h = if show_header { 20.0 } else { 0.0 };
-                        let grid_h = (each - bar_h - header_h - if k + 1 < n { 6.0 } else { 0.0 }).max(80.0);
-                        if show_header {
+                // the tabs layout: one set at a time, a tab for each
+                let mut tabs_h = 0.0;
+                let shown = if layout == Layout::Tabs && shown.len() > 1 {
+                    let active = run.active_set.filter(|s| shown.contains(s)).unwrap_or(shown[0]);
+                    let r = ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        for (i, &set) in shown.iter().enumerate() {
                             let rs = &run.result_sets[set].rs;
-                            ui.horizontal(|ui| {
-                                ui.add_space(6.0);
-                                let rows_label = if rs.visible_count() != rs.row_count() {
-                                    format!("{} of {} rows", crate::state::fmt_count(rs.visible_count() as u64), crate::state::fmt_count(rs.row_count() as u64))
-                                } else {
-                                    format!("{} rows", crate::state::fmt_count(rs.row_count() as u64))
-                                };
-                                let rows_label = match &run.export_target {
-                                    Some(target) => format!("preview of the first {} rows  ·  {} {target}", crate::state::fmt_count(rs.row_count() as u64), if run.is_live() { "streaming to" } else { "exported to" }),
-                                    None => rows_label,
-                                };
-                                ui.label(RichText::new(format!("Result {}  ·  {rows_label}", set + 1)).size(11.0).color(theme.text_muted));
-                            });
-                        }
-                        let view = &mut run.result_sets[set];
-                        // the view's number formats (Explore's values, the column menu) on top of the app's formatter
-                        let fmt_owned = crate::exploreq::view_formatter(args.fmt, tab.explore.as_deref(), tab.model_catalog.as_deref(), &view.grid);
-                        let fmt: &CellFormatter = fmt_owned.as_ref().unwrap_or(args.fmt);
-                        // keep the totals row current when rows arrive or the view changes
-                        if let Some(t) = view.grid.totals.as_mut() {
-                            let g = view.rs.generation();
-                            if t.generation != g {
-                                t.values = profile::totals(&view.rs, t.kind);
-                                t.generation = g;
+                            let label = format!("Result {}  ·  {} rows", i + 1, crate::state::fmt_count(rs.visible_count() as u64));
+                            let b = ui.selectable_label(set == active, RichText::new(label).size(12.0));
+                            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, true, format!("result set tab {}", i + 1)));
+                            if b.clicked() {
+                                run.active_set = Some(set);
                             }
                         }
-                        let find_h = if view.grid.find.is_some() { 28.0 } else { 0.0 };
-                        if view.grid.find.is_some() {
-                            find_bar(ui, view, theme, fmt);
+                    });
+                    tabs_h = r.response.rect.height() + ui.spacing().item_spacing.y;
+                    vec![active]
+                } else {
+                    shown
+                };
+                let avail = avail - tabs_h;
+                let n = shown.len();
+                let columns = match layout {
+                    Layout::Canvas { columns } if n > 1 => columns.clamp(1, n),
+                    _ => 1,
+                };
+                let rows = n.div_ceil(columns);
+                let each = if rows == 1 { avail } else { (avail / rows as f32).max(if columns > 1 { 200.0 } else { 160.0 }) };
+                let mut draw = |ui: &mut Ui, k: usize, set: usize, each: f32, n: usize| {
+                    let paused = run.paused_set == Some(set);
+                    let bar_h = if paused { 30.0 } else { 0.0 };
+                    let show_header = n > 1 || run.export_target.is_some();
+                    let header_h = if show_header { 20.0 } else { 0.0 };
+                    let grid_h = (each - bar_h - header_h - if k + 1 < n { 6.0 } else { 0.0 }).max(80.0);
+                    if show_header {
+                        let rs = &run.result_sets[set].rs;
+                        ui.horizontal(|ui| {
+                            ui.add_space(6.0);
+                            let rows_label = if rs.visible_count() != rs.row_count() {
+                                format!("{} of {} rows", crate::state::fmt_count(rs.visible_count() as u64), crate::state::fmt_count(rs.row_count() as u64))
+                            } else {
+                                format!("{} rows", crate::state::fmt_count(rs.row_count() as u64))
+                            };
+                            let rows_label = match &run.export_target {
+                                Some(target) => format!("preview of the first {} rows  ·  {} {target}", crate::state::fmt_count(rs.row_count() as u64), if run.is_live() { "streaming to" } else { "exported to" }),
+                                None => rows_label,
+                            };
+                            ui.label(RichText::new(format!("Result {}  ·  {rows_label}", set + 1)).size(11.0).color(theme.text_muted));
+                        });
+                    }
+                    let view = &mut run.result_sets[set];
+                    // the view's number formats (Explore's values, the column menu) on top of the app's formatter
+                    let fmt_owned = crate::exploreq::view_formatter(args.fmt, tab.explore.as_deref(), tab.model_catalog.as_deref(), &view.grid);
+                    let fmt: &CellFormatter = fmt_owned.as_ref().unwrap_or(args.fmt);
+                    // keep the totals row current when rows arrive or the view changes
+                    if let Some(t) = view.grid.totals.as_mut() {
+                        let g = view.rs.generation();
+                        if t.generation != g {
+                            t.values = profile::totals(&view.rs, t.kind);
+                            t.generation = g;
                         }
-                        let grid_h = (grid_h - find_h).max(60.0);
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), grid_h), egui::Sense::hover());
-                        let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("rs-child", run.id, set)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
-                        child.set_clip_rect(rect.intersect(ui.clip_rect()));
-                        let matrix = if set == 0 && view.chart.is_none() { tab.explore.as_deref().filter(|e| e.matrix).and_then(|e| e.pivot.clone()) } else { None };
-                        let grid_actions = if let Some(pt) = matrix {
-                            for a in matrix::show(&mut child, theme, &pt, "explore matrix") {
-                                match a {
-                                    matrix::MatrixAction::CopyTsv(s) => ui.ctx().copy_text(s),
+                    }
+                    let find_h = if view.grid.find.is_some() { 28.0 } else { 0.0 };
+                    if view.grid.find.is_some() {
+                        find_bar(ui, view, theme, fmt);
+                    }
+                    let grid_h = (grid_h - find_h).max(60.0);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), grid_h), egui::Sense::hover());
+                    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("rs-child", run.id, set)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+                    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+                    let matrix = if set == 0 && view.chart.is_none() { tab.explore.as_deref().filter(|e| e.matrix).and_then(|e| e.pivot.clone()) } else { None };
+                    let grid_actions = if let Some(pt) = matrix {
+                        for a in matrix::show(&mut child, theme, &pt, "explore matrix") {
+                            match a {
+                                matrix::MatrixAction::CopyTsv(s) => ui.ctx().copy_text(s),
+                            }
+                        }
+                        Vec::new()
+                    } else if view.chart.is_some() {
+                        // the chart in place of the grid; the grid's state (selection, view) stays
+                        for a in chart::show(&mut child, view, theme, fmt, set, false) {
+                            match a {
+                                chart::ChartAction::Capture { save } => actions.push(ResultsAction::CaptureChart { set, purpose: if save { crate::state::CapturePurpose::SaveFile } else { crate::state::CapturePurpose::Clipboard } }),
+                                chart::ChartAction::Keep => {}
+                                chart::ChartAction::Close => view.chart = None,
+                            }
+                        }
+                        Vec::new()
+                    } else {
+                        if view.edits.is_some() {
+                            edit_strip(&mut child, view, theme, fmt, set, &mut actions);
+                        }
+                        grid::show(
+                            &mut child,
+                            grid::GridArgs {
+                                rs: &view.rs,
+                                grid: &mut view.grid,
+                                theme,
+                                fmt,
+                                font_size: args.settings.appearance.grid_font_size,
+                                id_salt: egui::Id::unique(("grid", tab.id, run.id, set)),
+                                show_row_numbers: args.settings.results.show_row_numbers,
+                                max_col_width: args.settings.results.max_column_width,
+                                sample_rows: args.settings.results.auto_size_sample_rows,
+                                row_tint: if diff_tab { grid::DiffTint::from_columns(&view.rs.columns) } else { None },
+                                edits: view.edits.as_mut(),
+                            },
+                        )
+                    };
+                    for ga in grid_actions {
+                        match ga {
+                            GridAction::ApplyView(spec) => actions.push(ResultsAction::ApplyView { set, spec }),
+                            GridAction::OpenViewer(r, c) => actions.push(ResultsAction::OpenViewer { set, row: r, col: c }),
+                            GridAction::ContextMenu(pos) => {
+                                view.grid.focused = true;
+                                ui.memory_mut(|m| m.data.insert_temp(egui::Id::unique(("grid-ctx", tab.id, set)), pos));
+                            }
+                            GridAction::Copy => actions.push(ResultsAction::Copy { set, kind: CopyKind::Tsv }),
+                        }
+                    }
+                    // Escape in a maximized grid brings the editor back
+                    let restore = view.grid.focused && view.grid.filter_popup.is_none() && view.grid.find.is_none() && view.grid.viewer.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    if restore && run.maximized.is_some() {
+                        run.maximized = None;
+                    }
+                    // context menu
+                    let ctx_id = egui::Id::unique(("grid-ctx", tab.id, set));
+                    let ctx_pos: Option<Pos2> = ui.memory(|m| m.data.get_temp(ctx_id));
+                    if let Some(pos) = ctx_pos {
+                        let mut close = false;
+                        egui::Area::new(ctx_id.with("area")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
+                            egui::Frame::popup(ui.style()).fill(theme.bg_panel).show(ui, |ui| {
+                                ui.set_min_width(220.0);
+                                let items: &[(&str, CopyKind)] = &[
+                                    ("Copy", CopyKind::Tsv),
+                                    ("Copy with headers", CopyKind::TsvWithHeaders),
+                                    ("Copy headers", CopyKind::HeadersOnly),
+                                    ("Copy as CSV", CopyKind::Csv),
+                                    ("Copy as Markdown table", CopyKind::Markdown),
+                                    ("Copy as JSON", CopyKind::Json),
+                                    ("Copy as INSERT statements", CopyKind::Insert),
+                                    ("Copy as IN list", CopyKind::InList),
+                                ];
+                                for (label, kind) in items {
+                                    if ui.button(*label).clicked() {
+                                        actions.push(ResultsAction::Copy { set, kind: *kind });
+                                        close = true;
+                                    }
                                 }
-                            }
-                            Vec::new()
-                        } else if view.chart.is_some() {
-                            // the chart in place of the grid; the grid's state (selection, view) stays
-                            for a in chart::show(&mut child, view, theme, fmt, set, false) {
-                                match a {
-                                    chart::ChartAction::Capture { save } => actions.push(ResultsAction::CaptureChart { set, purpose: if save { crate::state::CapturePurpose::SaveFile } else { crate::state::CapturePurpose::Clipboard } }),
-                                    chart::ChartAction::Keep => {}
-                                    chart::ChartAction::Close => view.chart = None,
+                                ui.separator();
+                                if ui.button("Select all").clicked() {
+                                    view.grid.selection = Selection::All;
+                                    close = true;
                                 }
-                            }
-                            Vec::new()
-                        } else {
-                            if view.edits.is_some() {
-                                edit_strip(&mut child, view, theme, fmt, set, &mut actions);
-                            }
-                            grid::show(
-                                &mut child,
-                                grid::GridArgs {
-                                    rs: &view.rs,
-                                    grid: &mut view.grid,
-                                    theme,
-                                    fmt,
-                                    font_size: args.settings.appearance.grid_font_size,
-                                    id_salt: egui::Id::unique(("grid", tab.id, run.id, set)),
-                                    show_row_numbers: args.settings.results.show_row_numbers,
-                                    max_col_width: args.settings.results.max_column_width,
-                                    sample_rows: args.settings.results.auto_size_sample_rows,
-                                    row_tint: if diff_tab { grid::DiffTint::from_columns(&view.rs.columns) } else { None },
-                                    edits: view.edits.as_mut(),
-                                },
-                            )
-                        };
-                        for ga in grid_actions {
-                            match ga {
-                                GridAction::ApplyView(spec) => actions.push(ResultsAction::ApplyView { set, spec }),
-                                GridAction::OpenViewer(r, c) => actions.push(ResultsAction::OpenViewer { set, row: r, col: c }),
-                                GridAction::ContextMenu(pos) => {
-                                    view.grid.focused = true;
-                                    ui.memory_mut(|m| m.data.insert_temp(egui::Id::unique(("grid-ctx", tab.id, set)), pos));
+                                if ui.button("Open cell in viewer").clicked() {
+                                    if let Some((r, c)) = view.grid.anchor {
+                                        actions.push(ResultsAction::OpenViewer { set, row: r, col: c });
+                                    }
+                                    close = true;
                                 }
-                                GridAction::Copy => actions.push(ResultsAction::Copy { set, kind: CopyKind::Tsv }),
-                            }
-                        }
-                        // Escape in a maximized grid brings the editor back
-                        let restore = view.grid.focused && view.grid.filter_popup.is_none() && view.grid.find.is_none() && view.grid.viewer.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
-                        if restore && run.maximized.is_some() {
-                            run.maximized = None;
-                        }
-                        // context menu
-                        let ctx_id = egui::Id::unique(("grid-ctx", tab.id, set));
-                        let ctx_pos: Option<Pos2> = ui.memory(|m| m.data.get_temp(ctx_id));
-                        if let Some(pos) = ctx_pos {
-                            let mut close = false;
-                            egui::Area::new(ctx_id.with("area")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
-                                egui::Frame::popup(ui.style()).fill(theme.bg_panel).show(ui, |ui| {
-                                    ui.set_min_width(220.0);
-                                    let items: &[(&str, CopyKind)] = &[
-                                        ("Copy", CopyKind::Tsv),
-                                        ("Copy with headers", CopyKind::TsvWithHeaders),
-                                        ("Copy headers", CopyKind::HeadersOnly),
-                                        ("Copy as CSV", CopyKind::Csv),
-                                        ("Copy as Markdown table", CopyKind::Markdown),
-                                        ("Copy as JSON", CopyKind::Json),
-                                        ("Copy as INSERT statements", CopyKind::Insert),
-                                        ("Copy as IN list", CopyKind::InList),
-                                    ];
-                                    for (label, kind) in items {
-                                        if ui.button(*label).clicked() {
-                                            actions.push(ResultsAction::Copy { set, kind: *kind });
-                                            close = true;
-                                        }
+                                if ui.button("View row as record").on_hover_text("Every column of this row, one per line — handy for wide tables").clicked() {
+                                    if let Some((r, c)) = view.grid.anchor {
+                                        actions.push(ResultsAction::OpenRecord { set, row: r, col: c });
                                     }
-                                    ui.separator();
-                                    if ui.button("Select all").clicked() {
-                                        view.grid.selection = Selection::All;
-                                        close = true;
-                                    }
-                                    if ui.button("Open cell in viewer").clicked() {
-                                        if let Some((r, c)) = view.grid.anchor {
-                                            actions.push(ResultsAction::OpenViewer { set, row: r, col: c });
-                                        }
-                                        close = true;
-                                    }
-                                    if ui.button("View row as record").on_hover_text("Every column of this row, one per line — handy for wide tables").clicked() {
-                                        if let Some((r, c)) = view.grid.anchor {
-                                            actions.push(ResultsAction::OpenRecord { set, row: r, col: c });
-                                        }
-                                        close = true;
-                                    }
-                                    ui.separator();
-                                    if ui.button("Save results as…").clicked() {
-                                        actions.push(ResultsAction::Export { set, selection_only: false });
-                                        close = true;
-                                    }
-                                    if ui.button("Save selection as…").clicked() {
-                                        actions.push(ResultsAction::Export { set, selection_only: true });
-                                        close = true;
-                                    }
-                                    if ui.button(format!("{} Pin to dashboard…", icons::PUSH_PIN)).on_hover_text("A tile with this query, its connection and its chart, refreshed on an interval").clicked() {
-                                        actions.push(ResultsAction::PinToDashboard { set });
-                                        close = true;
-                                    }
-                                    if ui.button("Find in results…").on_hover_text("Ctrl+F while the grid has focus; match case, whole word and regex toggles").clicked() {
-                                        view.grid.find.get_or_insert_with(Default::default);
-                                        close = true;
-                                    }
-                                    // the columns the menu's number format applies to: the selected ones, else the clicked one
-                                    let fmt_cols: Vec<String> = {
-                                        let (c0, c1) = match view.grid.selection {
-                                            crate::state::Selection::Cols { c0, c1 } | crate::state::Selection::Cells { c0, c1, .. } => (c0.min(c1), c0.max(c1)),
-                                            _ => match view.grid.anchor {
-                                                Some((_, c)) => (c, c),
-                                                None => (usize::MAX, 0),
-                                            },
-                                        };
-                                        view.rs.columns.iter().enumerate().filter(|(i, c)| *i >= c0 && *i <= c1 && c.sql_type.is_numeric()).map(|(_, c)| c.name.clone()).collect()
+                                    close = true;
+                                }
+                                ui.separator();
+                                if ui.button("Save results as…").clicked() {
+                                    actions.push(ResultsAction::Export { set, selection_only: false });
+                                    close = true;
+                                }
+                                if ui.button("Save selection as…").clicked() {
+                                    actions.push(ResultsAction::Export { set, selection_only: true });
+                                    close = true;
+                                }
+                                if ui.button(format!("{} Pin to dashboard…", icons::PUSH_PIN)).on_hover_text("A tile with this query, its connection and its chart, refreshed on an interval").clicked() {
+                                    actions.push(ResultsAction::PinToDashboard { set });
+                                    close = true;
+                                }
+                                if ui.button("Find in results…").on_hover_text("Ctrl+F while the grid has focus; match case, whole word and regex toggles").clicked() {
+                                    view.grid.find.get_or_insert_with(Default::default);
+                                    close = true;
+                                }
+                                // the columns the menu's number format applies to: the selected ones, else the clicked one
+                                let fmt_cols: Vec<String> = {
+                                    let (c0, c1) = match view.grid.selection {
+                                        crate::state::Selection::Cols { c0, c1 } | crate::state::Selection::Cells { c0, c1, .. } => (c0.min(c1), c0.max(c1)),
+                                        _ => match view.grid.anchor {
+                                            Some((_, c)) => (c, c),
+                                            None => (usize::MAX, 0),
+                                        },
                                     };
-                                    if !fmt_cols.is_empty() {
-                                        ui.menu_button("Number format", |ui| {
-                                            let current = view.grid.formats.get(&fmt_cols[0]).copied();
-                                            ui.label(RichText::new(if fmt_cols.len() == 1 { fmt_cols[0].clone() } else { format!("{} columns", fmt_cols.len()) }).size(11.0).color(theme.text_muted));
-                                            if ui.selectable_label(current.is_none(), "As the engine sends it").clicked() {
-                                                actions.push(ResultsAction::SetFormat { set, columns: fmt_cols.clone(), format: None });
-                                                ui.close();
-                                            }
-                                            for p in cobalt_core::NumberFormat::PRESETS {
-                                                if ui.selectable_label(current == Some(p), p.label()).clicked() {
-                                                    actions.push(ResultsAction::SetFormat { set, columns: fmt_cols.clone(), format: Some(p) });
-                                                    ui.close();
-                                                }
-                                            }
-                                        });
-                                    }
-                                    // the column under the anchor: Top values; the whole set: the filter builder
-                                    if let Some((_, c)) = view.grid.anchor.filter(|(_, c)| *c < view.rs.columns.len()) {
-                                        let r = ui.button(format!("Top values of {}…", view.rs.columns[c].name));
-                                        if r.on_hover_text("The column's most frequent values over the visible rows; click one to keep only it").clicked() {
-                                            filters::open_top_values(view, c, args.fmt);
-                                            close = true;
-                                        }
-                                    }
-                                    // the row form, and the row behind a foreign key under the anchor
-                                    if let Some((r, c)) = view.grid.anchor.filter(|(r, _)| *r < view.rs.visible_count()) {
-                                        let b = ui.button("Edit row…");
-                                        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "grid edit row"));
-                                        if b.on_hover_text("This row as a form: types, the rows its keys point at, related rows; editable with Edit Data on").clicked() {
-                                            view.grid.row_form = Some(r);
-                                            actions.push(ResultsAction::LoadLinks { set });
-                                            close = true;
-                                        }
-                                        match &view.links {
-                                            Some(crate::state::Loadable::Loaded(l)) => {
-                                                if let Some(k) = view.rs.columns.get(c).and_then(|col| rowform::key_of_column(l, &col.name)) {
-                                                    let target = l.outgoing[k].references.as_ref().map(|(t, _)| t.name.clone()).unwrap_or_default();
-                                                    if ui.button(format!("Open referenced row in {target}")).clicked() {
-                                                        actions.push(ResultsAction::OpenLink { set, row: r, link: rowform::LinkKind::Referenced(k) });
-                                                        close = true;
-                                                    }
-                                                }
-                                            }
-                                            None => actions.push(ResultsAction::LoadLinks { set }),
-                                            _ => {}
-                                        }
-                                    }
-                                    if let Some((_, c)) = view.grid.anchor.filter(|(_, c)| *c < view.rs.columns.len()) {
-                                        let b = ui.button(format!("Conditional formatting of {}…", view.rs.columns[c].name));
-                                        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "grid conditional formatting"));
-                                        if b.on_hover_text("Colour scales, data bars and highlight rules for this column").clicked() {
-                                            view.grid.cond_dialog = Some(crate::state::CondDialog::new(c));
-                                            close = true;
-                                        }
-                                    }
-                                    // Edit Data: transforms over the selected cells
-                                    if view.edits.is_some() {
-                                        ui.menu_button("Transform cells", |ui| {
-                                            for tr in crate::editq::Transform::ALL {
-                                                if ui.button(tr.label()).clicked() {
-                                                    actions.push(ResultsAction::TransformCells { set, transform: tr });
-                                                    ui.close();
-                                                }
-                                            }
-                                        });
-                                    }
-                                    if ui.button("Filter builder…").on_hover_text("Conditions with AND and OR groups; Apply to Query writes them into the WHERE clause").clicked() {
-                                        let b = crate::state::FilterBuilder::from_view(&view.grid.view);
-                                        view.grid.builder = Some(if b.all.is_empty() && b.any.is_empty() { crate::state::FilterBuilder { all: vec![crate::state::FilterCond { column: view.grid.anchor.map(|(_, c)| c).unwrap_or(0), ..Default::default() }], ..b } } else { b });
-                                        close = true;
-                                    }
-                                    ui.menu_button("Totals row", |ui| {
-                                        let current = view.grid.totals.as_ref().map(|t| t.kind);
-                                        if ui.selectable_label(current.is_none(), "None").clicked() {
-                                            actions.push(ResultsAction::SetTotals { set, kind: None });
+                                    view.rs.columns.iter().enumerate().filter(|(i, c)| *i >= c0 && *i <= c1 && c.sql_type.is_numeric()).map(|(_, c)| c.name.clone()).collect()
+                                };
+                                if !fmt_cols.is_empty() {
+                                    ui.menu_button("Number format", |ui| {
+                                        let current = view.grid.formats.get(&fmt_cols[0]).copied();
+                                        ui.label(RichText::new(if fmt_cols.len() == 1 { fmt_cols[0].clone() } else { format!("{} columns", fmt_cols.len()) }).size(11.0).color(theme.text_muted));
+                                        if ui.selectable_label(current.is_none(), "As the engine sends it").clicked() {
+                                            actions.push(ResultsAction::SetFormat { set, columns: fmt_cols.clone(), format: None });
                                             ui.close();
                                         }
-                                        for k in crate::state::TotalKind::ALL {
-                                            if ui.selectable_label(current == Some(k), k.label()).clicked() {
-                                                actions.push(ResultsAction::SetTotals { set, kind: Some(k) });
+                                        for p in cobalt_core::NumberFormat::PRESETS {
+                                            if ui.selectable_label(current == Some(p), p.label()).clicked() {
+                                                actions.push(ResultsAction::SetFormat { set, columns: fmt_cols.clone(), format: Some(p) });
                                                 ui.close();
                                             }
                                         }
                                     });
-                                    if ui.button("Profile columns…").on_hover_text("Nulls, distinct values, min/max/avg, top values and distribution per column").clicked() {
-                                        actions.push(ResultsAction::Profile { set });
+                                }
+                                // the column under the anchor: Top values; the whole set: the filter builder
+                                if let Some((_, c)) = view.grid.anchor.filter(|(_, c)| *c < view.rs.columns.len()) {
+                                    let r = ui.button(format!("Top values of {}…", view.rs.columns[c].name));
+                                    if r.on_hover_text("The column's most frequent values over the visible rows; click one to keep only it").clicked() {
+                                        filters::open_top_values(view, c, args.fmt);
                                         close = true;
                                     }
-                                    if ui.button("Save as table…").on_hover_text("Load these rows into a new or existing table on any connected tab's database").clicked() {
-                                        actions.push(ResultsAction::SaveAsTable { set, selection_only: false });
+                                }
+                                // the row form, and the row behind a foreign key under the anchor
+                                if let Some((r, c)) = view.grid.anchor.filter(|(r, _)| *r < view.rs.visible_count()) {
+                                    let b = ui.button("Edit row…");
+                                    b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "grid edit row"));
+                                    if b.on_hover_text("This row as a form: types, the rows its keys point at, related rows; editable with Edit Data on").clicked() {
+                                        view.grid.row_form = Some(r);
+                                        actions.push(ResultsAction::LoadLinks { set });
                                         close = true;
                                     }
-                                    if ui.button("Open in Excel").on_hover_text("Writes a temporary .xlsx and opens it").clicked() {
-                                        actions.push(ResultsAction::OpenInExcel { set, selection_only: false });
-                                        close = true;
-                                    }
-                                    ui.separator();
-                                    // filter every column the selection spans to the selected values
-                                    let single = matches!(view.grid.selection, Selection::Cells { r0, c0, r1, c1 } if r0 == r1 && c0 == c1);
-                                    let sel_filter = filter_to_selection(&view.grid, &view.rs, args.fmt);
-                                    if ui.add_enabled(sel_filter.is_some(), egui::Button::new(if single { "Filter to this value" } else { "Filter to selected values" })).on_hover_text("Keep only rows whose values in the selected columns match the selected cells").clicked() {
-                                        if let Some(spec) = sel_filter {
-                                            actions.push(ResultsAction::ApplyView { set, spec });
+                                    match &view.links {
+                                        Some(crate::state::Loadable::Loaded(l)) => {
+                                            if let Some(k) = view.rs.columns.get(c).and_then(|col| rowform::key_of_column(l, &col.name)) {
+                                                let target = l.outgoing[k].references.as_ref().map(|(t, _)| t.name.clone()).unwrap_or_default();
+                                                if ui.button(format!("Open referenced row in {target}")).clicked() {
+                                                    actions.push(ResultsAction::OpenLink { set, row: r, link: rowform::LinkKind::Referenced(k) });
+                                                    close = true;
+                                                }
+                                            }
                                         }
+                                        None => actions.push(ResultsAction::LoadLinks { set }),
+                                        _ => {}
+                                    }
+                                }
+                                if let Some((_, c)) = view.grid.anchor.filter(|(_, c)| *c < view.rs.columns.len()) {
+                                    let b = ui.button(format!("Conditional formatting of {}…", view.rs.columns[c].name));
+                                    b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "grid conditional formatting"));
+                                    if b.on_hover_text("Colour scales, data bars and highlight rules for this column").clicked() {
+                                        view.grid.cond_dialog = Some(crate::state::CondDialog::new(c));
                                         close = true;
                                     }
-                                    let excl_filter = exclude_selection(&view.grid, &view.rs, args.fmt);
-                                    if ui.add_enabled(excl_filter.is_some(), egui::Button::new(if single { "Exclude this value" } else { "Exclude selected values" })).on_hover_text("Hide rows whose values in the selected columns match the selected cells").clicked() {
-                                        if let Some(spec) = excl_filter {
-                                            actions.push(ResultsAction::ApplyView { set, spec });
+                                }
+                                // Edit Data: transforms over the selected cells
+                                if view.edits.is_some() {
+                                    ui.menu_button("Transform cells", |ui| {
+                                        for tr in crate::editq::Transform::ALL {
+                                            if ui.button(tr.label()).clicked() {
+                                                actions.push(ResultsAction::TransformCells { set, transform: tr });
+                                                ui.close();
+                                            }
                                         }
-                                        close = true;
+                                    });
+                                }
+                                if ui.button("Filter builder…").on_hover_text("Conditions with AND and OR groups; Apply to Query writes them into the WHERE clause").clicked() {
+                                    let b = crate::state::FilterBuilder::from_view(&view.grid.view);
+                                    view.grid.builder = Some(if b.all.is_empty() && b.any.is_empty() { crate::state::FilterBuilder { all: vec![crate::state::FilterCond { column: view.grid.anchor.map(|(_, c)| c).unwrap_or(0), ..Default::default() }], ..b } } else { b });
+                                    close = true;
+                                }
+                                ui.menu_button("Totals row", |ui| {
+                                    let current = view.grid.totals.as_ref().map(|t| t.kind);
+                                    if ui.selectable_label(current.is_none(), "None").clicked() {
+                                        actions.push(ResultsAction::SetTotals { set, kind: None });
+                                        ui.close();
                                     }
-                                    if ui.button("Clear filters and sorts").clicked() {
-                                        actions.push(ResultsAction::ApplyView { set, spec: cobalt_results::ViewSpec::default() });
-                                        close = true;
-                                    }
-                                    if ui.button(if run.maximized == Some(set) { "Restore" } else { "Maximize" }).clicked() {
-                                        run.maximized = if run.maximized == Some(set) { None } else { Some(set) };
-                                        close = true;
+                                    for k in crate::state::TotalKind::ALL {
+                                        if ui.selectable_label(current == Some(k), k.label()).clicked() {
+                                            actions.push(ResultsAction::SetTotals { set, kind: Some(k) });
+                                            ui.close();
+                                        }
                                     }
                                 });
+                                if ui.button("Profile columns…").on_hover_text("Nulls, distinct values, min/max/avg, top values and distribution per column").clicked() {
+                                    actions.push(ResultsAction::Profile { set });
+                                    close = true;
+                                }
+                                if ui.button("Save as table…").on_hover_text("Load these rows into a new or existing table on any connected tab's database").clicked() {
+                                    actions.push(ResultsAction::SaveAsTable { set, selection_only: false });
+                                    close = true;
+                                }
+                                if ui.button("Open in Excel").on_hover_text("Writes a temporary .xlsx and opens it").clicked() {
+                                    actions.push(ResultsAction::OpenInExcel { set, selection_only: false });
+                                    close = true;
+                                }
+                                ui.separator();
+                                // filter every column the selection spans to the selected values
+                                let single = matches!(view.grid.selection, Selection::Cells { r0, c0, r1, c1 } if r0 == r1 && c0 == c1);
+                                let sel_filter = filter_to_selection(&view.grid, &view.rs, args.fmt);
+                                if ui.add_enabled(sel_filter.is_some(), egui::Button::new(if single { "Filter to this value" } else { "Filter to selected values" })).on_hover_text("Keep only rows whose values in the selected columns match the selected cells").clicked() {
+                                    if let Some(spec) = sel_filter {
+                                        actions.push(ResultsAction::ApplyView { set, spec });
+                                    }
+                                    close = true;
+                                }
+                                let excl_filter = exclude_selection(&view.grid, &view.rs, args.fmt);
+                                if ui.add_enabled(excl_filter.is_some(), egui::Button::new(if single { "Exclude this value" } else { "Exclude selected values" })).on_hover_text("Hide rows whose values in the selected columns match the selected cells").clicked() {
+                                    if let Some(spec) = excl_filter {
+                                        actions.push(ResultsAction::ApplyView { set, spec });
+                                    }
+                                    close = true;
+                                }
+                                if ui.button("Clear filters and sorts").clicked() {
+                                    actions.push(ResultsAction::ApplyView { set, spec: cobalt_results::ViewSpec::default() });
+                                    close = true;
+                                }
+                                if ui.button(if run.maximized == Some(set) { "Restore" } else { "Maximize" }).clicked() {
+                                    run.maximized = if run.maximized == Some(set) { None } else { Some(set) };
+                                    close = true;
+                                }
                             });
-                            let clicked_elsewhere = ui.input(|i| i.pointer.any_click()) && !ui.ctx().rect_contains_pointer(egui::LayerId::new(egui::Order::Foreground, ctx_id.with("area")), egui::Rect::from_min_size(pos, Vec2::new(240.0, 360.0)));
-                            if close || clicked_elsewhere || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                                ui.memory_mut(|m| m.data.remove::<Pos2>(ctx_id));
-                            }
+                        });
+                        let clicked_elsewhere = ui.input(|i| i.pointer.any_click()) && !ui.ctx().rect_contains_pointer(egui::LayerId::new(egui::Order::Foreground, ctx_id.with("area")), egui::Rect::from_min_size(pos, Vec2::new(240.0, 360.0)));
+                        if close || clicked_elsewhere || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            ui.memory_mut(|m| m.data.remove::<Pos2>(ctx_id));
                         }
-                        if paused {
-                            let rows = view.rs.row_count();
-                            egui::Frame::new().fill(theme.tint(theme.warning, 0.15)).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(format!("{} Showing {} rows — the query is still open on the server.", icons::PAUSE_CIRCLE, crate::state::fmt_count(rows as u64))).size(12.0));
-                                    let cap = args.settings.execution.row_cap.max(1000);
-                                    if ui.small_button(format!("Fetch {} more", crate::state::fmt_count(cap))).clicked() {
-                                        actions.push(ResultsAction::FetchMore { rows: Some(cap) });
-                                    }
-                                    if ui.small_button("Fetch all").clicked() {
-                                        actions.push(ResultsAction::FetchMore { rows: None });
-                                    }
-                                    if ui.small_button("Stop").clicked() {
-                                        actions.push(ResultsAction::Cancel);
-                                    }
-                                });
+                    }
+                    if paused {
+                        let rows = view.rs.row_count();
+                        egui::Frame::new().fill(theme.tint(theme.warning, 0.15)).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("{} Showing {} rows — the query is still open on the server.", icons::PAUSE_CIRCLE, crate::state::fmt_count(rows as u64))).size(12.0));
+                                let cap = args.settings.execution.row_cap.max(1000);
+                                if ui.small_button(format!("Fetch {} more", crate::state::fmt_count(cap))).clicked() {
+                                    actions.push(ResultsAction::FetchMore { rows: Some(cap) });
+                                }
+                                if ui.small_button("Fetch all").clicked() {
+                                    actions.push(ResultsAction::FetchMore { rows: None });
+                                }
+                                if ui.small_button("Stop").clicked() {
+                                    actions.push(ResultsAction::Cancel);
+                                }
                             });
+                        });
+                    }
+                    if k + 1 < n {
+                        ui.add_space(6.0);
+                    }
+                };
+                egui::ScrollArea::vertical().id_salt(("results-stack", tab.id)).auto_shrink([false, false]).show(ui, |ui| {
+                    if columns == 1 {
+                        for (k, &set) in shown.iter().enumerate() {
+                            draw(ui, k, set, each, n);
                         }
-                        if k + 1 < n {
-                            ui.add_space(6.0);
+                    } else {
+                        // the canvas: `columns` sets across, each in its own cell
+                        let gap = 6.0;
+                        let w = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).max(120.0);
+                        for (r, chunk) in shown.chunks(columns).enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for &set in chunk {
+                                    ui.allocate_ui_with_layout(Vec2::new(w, each), egui::Layout::top_down(egui::Align::Min), |ui| {
+                                        ui.set_width(w);
+                                        // n = 2: every cell has its header and the gap below it
+                                        draw(ui, 0, set, each, 2);
+                                    });
+                                }
+                            });
+                            let _ = r;
                         }
                     }
                 });
