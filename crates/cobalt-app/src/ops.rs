@@ -2056,6 +2056,7 @@ pub fn run_sql(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
     }
     let mut opts = t.exec.clone().with_defaults(&cx.settings.execution.session);
     opts.row_cap = cx.settings.execution.row_cap;
+    opts.text_plans = !cx.settings.features.engine_plan_graphs;
     if opts.timeout_secs == 0 {
         opts.timeout_secs = cx.settings.execution.command_timeout_secs;
     }
@@ -2214,7 +2215,7 @@ pub fn handle_followups(state: &mut AppState, cx: &Ctx, followups: Vec<Followup>
                 let Some(p) = state.tab_mut(tab).and_then(|t| t.profile.clone()) else { continue };
                 // cache first
                 if let Ok(Some((cat, when))) = cx.store.get_catalog(p.id, &database) {
-                    let fresh = (chrono::Utc::now() - when).num_minutes() < 30 && cat.format >= cobalt_core::CATALOG_FORMAT;
+                    let fresh = (chrono::Utc::now() - when).num_minutes() < 30 && (cat.format >= cobalt_core::CATALOG_FORMAT || !cx.settings.features.catalog_foreign_keys);
                     if let Some(t) = state.tab_mut(tab) {
                         t.catalog = Some(Arc::new(cat));
                         t.catalog_database = Some(database.clone());
@@ -2223,11 +2224,11 @@ pub fn handle_followups(state: &mut AppState, cx: &Ctx, followups: Vec<Followup>
                         continue;
                     }
                 }
-                request_meta(state, cx, p.id, MetadataRequest::LoadCatalog { database: database.clone() }, MetaPurpose::Catalog { tab, database });
+                request_meta(state, cx, p.id, MetadataRequest::LoadCatalog { database: database.clone(), foreign_keys: cx.settings.features.catalog_foreign_keys }, MetaPurpose::Catalog { tab, database });
             }
             Followup::ReloadCatalog(tab, database) => {
                 let Some(p) = state.tab_mut(tab).and_then(|t| t.profile.clone()) else { continue };
-                request_meta(state, cx, p.id, MetadataRequest::LoadCatalog { database: database.clone() }, MetaPurpose::Catalog { tab, database });
+                request_meta(state, cx, p.id, MetadataRequest::LoadCatalog { database: database.clone(), foreign_keys: cx.settings.features.catalog_foreign_keys }, MetaPurpose::Catalog { tab, database });
             }
             Followup::FinishHistory { history_id, elapsed, rows, cancelled, failed, error } => {
                 if let Some(id) = history_id {

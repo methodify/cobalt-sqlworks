@@ -466,7 +466,7 @@ impl Connection for SqliteConnection {
         Ok(out)
     }
 
-    async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog> {
+    async fn load_catalog(&mut self, database: &str, load_fks: bool) -> Result<DatabaseCatalog> {
         let objects = self.list_objects(database).await?;
         let mut cat = DatabaseCatalog { database: database.to_string(), schemas: Vec::new(), objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()), foreign_keys: Vec::new(), format: 0 };
         for o in &objects {
@@ -475,7 +475,7 @@ impl Connection for SqliteConnection {
                     cat.columns.insert(id, cols);
                 }
             }
-            if o.kind == ObjectKind::Table {
+            if load_fks && o.kind == ObjectKind::Table {
                 if let Ok(keys) = self.list_keys(o).await {
                     cat.foreign_keys.extend(cobalt_core::CatalogForeignKey::from_keys(o, &keys));
                 }

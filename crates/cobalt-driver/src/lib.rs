@@ -146,7 +146,8 @@ pub trait Connection: Send {
         Ok(Vec::new())
     }
     /// Full catalog snapshot for completion (objects + columns for tables/views).
-    async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog>;
+    /// `foreign_keys`: also load every foreign key (`DatabaseCatalog::foreign_keys`).
+    async fn load_catalog(&mut self, database: &str, foreign_keys: bool) -> Result<DatabaseCatalog>;
     /// T-SQL for "Script as ...".
     async fn script(&mut self, obj: &ObjectRef, kind: ScriptKind) -> Result<String>;
     /// Up to `limit` distinct non-null values of a column, as text, sorted (the Explore filter

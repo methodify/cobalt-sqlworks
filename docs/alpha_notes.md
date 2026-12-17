@@ -1247,3 +1247,22 @@ those keys, click into the grid or the tree first, or use the command palette. `
 expects; a schema-enabled lakehouse keeps `Tables/<schema>/<table>`. If the lakehouse is empty
 and its detail has never been loaded in the Fabric panel, Cobalt cannot tell which it is and
 writes under the schema as before: expand the lakehouse in the Fabric panel once and it knows.
+
+## 0.17.0: the grid, plans that explain themselves, IntelliSense that knows the data
+
+The full list is in `CHANGELOG.md`. To try the highlights:
+
+1. **Edit Data on SQL Server.** Run a `SELECT` from one table with a primary key, then choose
+   **Edit Data** on the results. Edit cells, open **Edit Row** for one record, or right-click
+   **Transform cells**. The save runs in a transaction.
+2. **Plans.** Press **Ctrl+L** on a slow query. The sentence above the graph names the main
+   problem, and each finding below it carries a fix. **Compare** puts an earlier run's plan
+   beside this one. PostgreSQL and DuckDB plans now show as graphs too.
+3. **Joins.** Type `SELECT * FROM <a table with foreign keys> x JOIN ` and the whole join is
+   offered. After `WHERE col = `, the column's values are offered.
+4. **Parameters.** Write `WHERE id = @id` without a `DECLARE`. A strip under the toolbar asks
+   for `@id`, and the run declares it for you.
+
+If any of the automatic extras gets in your way, turn it off. The IntelliSense extras are in
+**Settings › Editor**. Plan findings, the plan minimap, PostgreSQL and DuckDB plan graphs, and the
+foreign-key query are under **Settings › Advanced › Features**.

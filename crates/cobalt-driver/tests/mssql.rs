@@ -515,7 +515,7 @@ async fn t10_catalog() {
     assert_eq!(params[0].sql_type, SqlType::Int);
     assert!(!params[0].is_output);
 
-    let cat = conn.load_catalog("cobalt_test").await.unwrap();
+    let cat = conn.load_catalog("cobalt_test", true).await.unwrap();
     assert_eq!(cat.database, "cobalt_test");
     assert!(cat.schemas.contains(&"reports".to_string()));
     assert!(cat.objects.len() >= 10);

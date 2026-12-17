@@ -344,7 +344,7 @@ async fn t10_catalog() {
     assert_eq!(params[0].name, "p_customer");
     assert_eq!(params[0].sql_type, SqlType::Int);
 
-    let cat = conn.load_catalog("cobalt_test").await.unwrap();
+    let cat = conn.load_catalog("cobalt_test", true).await.unwrap();
     let o = cat.find(Some("shop"), "customers").expect("in catalog");
     let cols = &cat.columns[&o.object_id.unwrap()];
     assert_eq!(cols[0].name, "id");

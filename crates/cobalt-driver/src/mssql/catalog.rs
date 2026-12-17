@@ -436,7 +436,7 @@ pub(crate) async fn list_keys(conn: &mut MssqlConnection, obj: &ObjectRef) -> Re
 }
 
 /// Objects + columns of every table / view / table function / table type in ≤ 3 queries.
-pub(crate) async fn load_catalog(conn: &mut MssqlConnection, database: &str) -> Result<DatabaseCatalog> {
+pub(crate) async fn load_catalog(conn: &mut MssqlConnection, database: &str, load_fks: bool) -> Result<DatabaseCatalog> {
     let db = if database.is_empty() { conn.database.clone() } else { database.to_string() };
     let schemas = list_schemas(conn, &db).await?;
     let objects = list_objects(conn, &db).await?;
@@ -459,7 +459,7 @@ pub(crate) async fn load_catalog(conn: &mut MssqlConnection, database: &str) -> 
         list.push(column_from_row(r, 1, ordinal));
     }
     // foreign keys, one row per column pair (a failure leaves them out, nothing else)
-    let fk_rows = query_in_db(conn, &db, |p| {
+    let fk_rows = if !load_fks { Vec::new() } else { query_in_db(conn, &db, |p| {
         format!(
             "SELECT fk.name, ps.name, pt.name, pc.name, rs.name, rt.name, rc.name \
              FROM {p}sys.foreign_keys fk JOIN {p}sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
@@ -471,7 +471,7 @@ pub(crate) async fn load_catalog(conn: &mut MssqlConnection, database: &str) -> 
         )
     })
     .await
-    .unwrap_or_default();
+    .unwrap_or_default() };
     let s = |r: &_, i| cell_string(r, i).unwrap_or_default();
     let foreign_keys = crate::postgres::fold_foreign_keys(fk_rows.iter().map(|r| (s(r, 0), s(r, 1), s(r, 2), s(r, 3), s(r, 4), s(r, 5), s(r, 6))));
     Ok(DatabaseCatalog { database: db, schemas, objects, columns, refreshed_at: Some(chrono::Utc::now()), foreign_keys, format: 0 })

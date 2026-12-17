@@ -12,6 +12,9 @@ use std::sync::Arc;
 const NODE_W: f32 = 168.0;
 const NODE_H: f32 = 66.0;
 
+/// The Features switch `plan_findings` (set each frame by the app).
+pub static PLAN_FINDINGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub fn ensure_parsed(pv: &mut PlanView) {
     if pv.parsed.is_none() && pv.error.is_none() {
         match cobalt_plan::parse(&pv.xml) {
@@ -30,7 +33,9 @@ pub fn ensure_parsed(pv: &mut PlanView) {
         }
     }
     let shown = pv.shown_statement;
-    if pv.insights.as_ref().is_none_or(|(i, _)| *i != shown) {
+    if !PLAN_FINDINGS.load(std::sync::atomic::Ordering::Relaxed) {
+        pv.insights = None;
+    } else if pv.insights.as_ref().is_none_or(|(i, _)| *i != shown) {
         if let Some(p) = &pv.parsed {
             let stmts = p.all_statements();
             if let Some(s) = stmts.get(shown.min(stmts.len().saturating_sub(1))) {
@@ -589,7 +594,7 @@ fn canvas(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: 
             }
         });
     }
-    if pv.minimap {
+    if pv.minimap && MINIMAP.load(std::sync::atomic::Ordering::Relaxed) {
         minimap(ui, rect, pv, stmt, layout, theme);
     }
     // zoom badge
@@ -729,6 +734,9 @@ fn compare_table(ui: &mut Ui, a: &Statement, b: &Statement, ins_a: Option<&cobal
 
 /// A small overview in the canvas corner when the plan does not fit: the operators, the visible
 /// area, and click or drag to move there.
+/// The Features switch `plan_minimap` (set each frame by the app).
+pub static MINIMAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 fn minimap(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: &cobalt_plan::Layout, theme: &Theme) {
     let (w, h) = layout.size;
     let z = pv.zoom;

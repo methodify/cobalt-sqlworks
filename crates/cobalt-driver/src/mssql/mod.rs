@@ -310,9 +310,9 @@ impl Connection for MssqlConnection {
         self.settle().await?;
         catalog::list_keys(self, obj).await
     }
-    async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog> {
+    async fn load_catalog(&mut self, database: &str, foreign_keys: bool) -> Result<DatabaseCatalog> {
         self.settle().await?;
-        catalog::load_catalog(self, database).await
+        catalog::load_catalog(self, database, foreign_keys).await
     }
     async fn list_referencing(&mut self, obj: &ObjectRef) -> Result<Vec<KeyInfo>> {
         self.settle().await?;

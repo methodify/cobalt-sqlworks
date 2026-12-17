@@ -83,7 +83,8 @@ pub enum MetadataRequest {
     ListParameters { obj: ObjectRef },
     ListIndexes { obj: ObjectRef },
     ListKeys { obj: ObjectRef },
-    LoadCatalog { database: String },
+    /// `foreign_keys`: the Features switch `catalog_foreign_keys`.
+    LoadCatalog { database: String, foreign_keys: bool },
     Script { obj: ObjectRef, kind: ScriptKind },
     TableStats { obj: ObjectRef },
     /// Distinct values of a column (the Explore filter picker).

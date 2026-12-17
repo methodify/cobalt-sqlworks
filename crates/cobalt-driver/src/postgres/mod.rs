@@ -503,6 +503,8 @@ struct RunState {
     usable: Arc<std::sync::atomic::AtomicBool>,
     statements: Vec<Stmt>,
     plan: PlanMode,
+    /// `EXPLAIN` text shown as before the plan viewer read PostgreSQL plans (`ExecOptions::text_plans`).
+    text_plans: bool,
     batch_rows: usize,
 }
 
@@ -561,7 +563,7 @@ impl RunState {
                         total = 0;
                         in_set = true;
                         // a plan goes to the plan viewer, not the grid
-                        let plan_set = plan != PlanMode::None && cols.len() == 1 && cols[0].name == "QUERY PLAN";
+                        let plan_set = plan != PlanMode::None && !self.text_plans && cols.len() == 1 && cols[0].name == "QUERY PLAN";
                         if !plan_set && send(StreamItem::ResultSetStart { columns: cols.clone() }).await.is_err() {
                             return;
                         }
@@ -582,7 +584,10 @@ impl RunState {
                     }
                     Some(Ok(SimpleQueryMessage::CommandComplete(n))) => {
                         if in_set {
-                            if plan != PlanMode::None && cols.len() == 1 && cols[0].name == "QUERY PLAN" {
+                            if plan != PlanMode::None && self.text_plans && cols.len() == 1 && cols[0].name == "QUERY PLAN" {
+                                let text = rows.iter().map(|r| cell(r, 0)).collect::<Vec<_>>().join("\n");
+                                let _ = send(StreamItem::Message(ServerMessage { procedure: Some("plan".into()), ..info(format!("QUERY PLAN\n{text}")) })).await;
+                            } else if plan != PlanMode::None && cols.len() == 1 && cols[0].name == "QUERY PLAN" {
                                 // `plan:postgres`: the statement on the first line, the JSON after it
                                 let json = rows.iter().map(|r| cell(r, 0)).collect::<Vec<_>>().join("\n");
                                 let stmt = strip_explain(&st.text).split_whitespace().collect::<Vec<_>>().join(" ");
@@ -684,10 +689,12 @@ impl Connection for PostgresConnection {
         self.cancel.reset();
         self.cancelled.store(false, std::sync::atomic::Ordering::SeqCst);
         // the script's statements (dollar-quoted bodies kept whole); the plan modes wrap each in EXPLAIN
-        let prefix = match plan {
-            PlanMode::None => "",
-            PlanMode::Estimated => "EXPLAIN (FORMAT JSON) ",
-            PlanMode::Actual => "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ",
+        let prefix = match (plan, opts.text_plans) {
+            (PlanMode::None, _) => "",
+            (PlanMode::Estimated, false) => "EXPLAIN (FORMAT JSON) ",
+            (PlanMode::Actual, false) => "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ",
+            (PlanMode::Estimated, true) => "EXPLAIN (FORMAT TEXT) ",
+            (PlanMode::Actual, true) => "EXPLAIN (ANALYZE, FORMAT TEXT) ",
         };
         let spans = cobalt_sql::statements::statements_dialect(sql, cobalt_sql::Dialect::Postgres);
         let mut statements: Vec<Stmt> = Vec::new();
@@ -704,7 +711,7 @@ impl Connection for PostgresConnection {
                 statements.push(Stmt { text: format!("{prefix}{text}"), line: s.line });
             }
         }
-        let run = RunState { client: Arc::clone(&self.client), notices: Arc::clone(&self.notices), cancelled: Arc::clone(&self.cancelled), usable: Arc::clone(&self.usable), statements, plan, batch_rows };
+        let run = RunState { client: Arc::clone(&self.client), notices: Arc::clone(&self.notices), cancelled: Arc::clone(&self.cancelled), usable: Arc::clone(&self.usable), statements, plan, text_plans: opts.text_plans, batch_rows };
         tokio::spawn(async move { run.drive(tx).await });
         Ok(Box::pin(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|i| (i, rx)) })))
     }
@@ -943,11 +950,11 @@ impl Connection for PostgresConnection {
             .collect())
     }
 
-    async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog> {
+    async fn load_catalog(&mut self, database: &str, load_fks: bool) -> Result<DatabaseCatalog> {
         let objects = self.list_objects(database).await?;
         let schemas = self.list_schemas(database).await.unwrap_or_default();
         let mut cat = DatabaseCatalog { database: database.to_string(), schemas, objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()), foreign_keys: Vec::new(), format: 0 };
-        let fk_rows = self
+        let fk_rows = if !load_fks { Vec::new() } else { self
             .rows(
                 "SELECT con.conname, n1.nspname, c1.relname, a1.attname, n2.nspname, c2.relname, a2.attname \
                  FROM pg_constraint con JOIN pg_class c1 ON c1.oid = con.conrelid JOIN pg_namespace n1 ON n1.oid = c1.relnamespace \
@@ -958,7 +965,7 @@ impl Connection for PostgresConnection {
                  WHERE con.contype = 'f' ORDER BY con.oid, k.ord",
             )
             .await
-            .unwrap_or_default();
+            .unwrap_or_default() };
         cat.foreign_keys = fold_foreign_keys(fk_rows.iter().map(|r| (cell(r, 0), cell(r, 1), cell(r, 2), cell(r, 3), cell(r, 4), cell(r, 5), cell(r, 6))));
         let rows = self
             .rows(

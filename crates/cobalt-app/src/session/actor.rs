@@ -570,7 +570,7 @@ async fn serve(conn: &mut dyn Connection, kind: MetadataRequest) -> Result<Metad
         MetadataRequest::ListParameters { obj } => MetadataResponse::Parameters(conn.list_parameters(&obj).await?),
         MetadataRequest::ListIndexes { obj } => MetadataResponse::Indexes(conn.list_indexes(&obj).await?),
         MetadataRequest::ListKeys { obj } => MetadataResponse::Keys(conn.list_keys(&obj).await?),
-        MetadataRequest::LoadCatalog { database } => MetadataResponse::Catalog(conn.load_catalog(&database).await?),
+        MetadataRequest::LoadCatalog { database, foreign_keys } => MetadataResponse::Catalog(conn.load_catalog(&database, foreign_keys).await?),
         MetadataRequest::Script { obj, kind } => MetadataResponse::Script(conn.script(&obj, kind).await?),
         MetadataRequest::TableStats { obj } => MetadataResponse::TableStats(conn.table_stats(&obj).await?),
         MetadataRequest::DistinctValues { obj, column, limit } => MetadataResponse::Values(conn.distinct_values(&obj, &column, limit).await?),

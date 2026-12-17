@@ -2910,7 +2910,7 @@ pub fn dispatch(f: &mut Frame<'_>, cmd: Command) {
                 if let (Some(p), Some(db)) = (t.profile.clone(), t.conn.database().map(str::to_string)) {
                     let tab = t.id;
                     let _ = cx.store.invalidate_catalog(p.id, Some(&db));
-                    ops::request_meta(state, cx, p.id, crate::session::MetadataRequest::LoadCatalog { database: db.clone() }, MetaPurpose::Catalog { tab, database: db });
+                    ops::request_meta(state, cx, p.id, crate::session::MetadataRequest::LoadCatalog { database: db.clone(), foreign_keys: cx.settings.features.catalog_foreign_keys }, MetaPurpose::Catalog { tab, database: db });
                     state.flash("Refreshing IntelliSense…");
                 }
             }

@@ -522,6 +522,8 @@ impl CobaltApp {
                 *crate::ui::editor::REPORT_DIR.write().unwrap() = Some(self.paths.data_dir.join("completion-reports"));
             }
             ops::completion_values(&mut self.state, &cx);
+            crate::ui::plan::PLAN_FINDINGS.store(self.settings.features.plan_findings, std::sync::atomic::Ordering::Relaxed);
+            crate::ui::plan::MINIMAP.store(self.settings.features.plan_minimap, std::sync::atomic::Ordering::Relaxed);
             if self.last_maintenance.elapsed() > Duration::from_secs(600) {
                 ops::maintenance(&mut self.state, &cx);
                 self.last_maintenance = Instant::now();

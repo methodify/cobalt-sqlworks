@@ -19,6 +19,10 @@
   suggestion list saves the text, cursor, and suggestions as JSON in Cobalt's data folder, ready to
   attach to an issue.
 - Joins, values, and the parameter strip can each be turned off in *Settings › Editor*.
+- **Switches for the automatic extras.** *Settings › Advanced › Features* turns off plan
+  findings, the plan minimap, PostgreSQL and DuckDB plan graphs (back to plain `EXPLAIN` text), and
+  the foreign-key query that runs when a catalog loads. If one of them gets in your way, you can
+  keep working without it.
 - **Plans explain themselves.** Above the plan graph, one sentence says what matters most, and
   below it the findings, ranked: a scan or seek that reads many rows to keep few, key lookups,
   spills to tempdb, implicit conversions, estimates off by 10× or more (reported where the error

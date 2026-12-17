@@ -367,6 +367,12 @@ pub fn show(ctx: &egui::Context, draft: &mut Settings, theme: &Theme, paths_info
             let _ = commands::info;
                             }
                             Tab::Advanced => {
+                            section(ui, theme, "Features");
+            ui.label(RichText::new("These work on their own and depend on things outside Cobalt (a plan format, a catalog query). If one gets in your way, turn it off.").size(11.0).color(theme.text_muted));
+            ui.checkbox(&mut draft.features.plan_findings, "Plan findings").on_hover_text("The verdict and the ranked findings above the plan graph. Off: the plan shows without them.");
+            ui.checkbox(&mut draft.features.plan_minimap, "Plan minimap").on_hover_text("The overview in the corner of a plan that doesn't fit.");
+            ui.checkbox(&mut draft.features.engine_plan_graphs, "PostgreSQL and DuckDB plans as graphs").on_hover_text("Est. plan and Actual plan run EXPLAIN (FORMAT JSON) and show a graph. Off: plain EXPLAIN text in the results and on the Messages tab.");
+            ui.checkbox(&mut draft.features.catalog_foreign_keys, "Load foreign keys with the catalog").on_hover_text("One more query when a database's catalog loads; join suggestions need it. Off: no join suggestions.");
                             section(ui, theme, "Updates");
             ui.checkbox(&mut draft.updates.check_on_startup, "Check for updates at start-up (one anonymous request to GitHub)");
             if let Some(v) = draft.updates.skipped_version.clone() {
@@ -447,6 +453,7 @@ pub fn show(ctx: &egui::Context, draft: &mut Settings, theme: &Theme, paths_info
                     Tab::Advanced => {
                         draft.updates = d.updates;
                         draft.advanced = d.advanced;
+                        draft.features = d.features;
                     }
                 }
             }

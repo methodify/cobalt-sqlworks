@@ -2432,7 +2432,11 @@ impl AppState {
             }
             MetaPurpose::Catalog { tab, database } => match result {
                 Ok(R::Catalog(mut c)) => {
-                    c.format = cobalt_core::CATALOG_FORMAT;
+                    // a load without foreign keys (Features switch off) keeps the old format, so
+                    // turning the switch on reloads it
+                    if matches!(&pending.kind, crate::session::MetadataRequest::LoadCatalog { foreign_keys: true, .. }) {
+                        c.format = cobalt_core::CATALOG_FORMAT;
+                    }
                     let cat = Arc::new(c);
                     if let Some(t) = self.tab_mut(tab) {
                         t.catalog = Some(cat.clone());

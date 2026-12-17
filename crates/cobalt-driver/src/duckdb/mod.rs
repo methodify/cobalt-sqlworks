@@ -175,7 +175,7 @@ fn cell(row: &[Option<String>], i: usize) -> String {
 }
 
 /// Run a script on the connection thread, streaming to the session.
-fn run_script(c: &mut cobalt_duckdb::Connection, sql: &str, plan: PlanMode, tx: &tokio::sync::mpsc::Sender<StreamItem>, cancel: &CancelHandle) {
+fn run_script(c: &mut cobalt_duckdb::Connection, sql: &str, plan: PlanMode, text_plans: bool, tx: &tokio::sync::mpsc::Sender<StreamItem>, cancel: &CancelHandle) {
     let send = |item: StreamItem| tx.blocking_send(item).is_ok();
     // EXPLAIN [ANALYZE] in JSON in front of every statement for the plan modes; the plans go to
     // the plan viewer as `plan:duckdb` messages (the statement on the first line, the JSON after)
@@ -183,7 +183,12 @@ fn run_script(c: &mut cobalt_duckdb::Connection, sql: &str, plan: PlanMode, tx: 
     let script = match plan {
         PlanMode::None => sql.to_string(),
         other => {
-            let prefix = if matches!(other, PlanMode::Actual) { "EXPLAIN (ANALYZE, FORMAT JSON) " } else { "EXPLAIN (FORMAT JSON) " };
+            let prefix = match (matches!(other, PlanMode::Actual), text_plans) {
+                (true, false) => "EXPLAIN (ANALYZE, FORMAT JSON) ",
+                (false, false) => "EXPLAIN (FORMAT JSON) ",
+                (true, true) => "EXPLAIN ANALYZE ",
+                (false, true) => "EXPLAIN ",
+            };
             let spans = cobalt_sql::statements::statements(sql);
             plan_stmts = if spans.is_empty() { vec![sql.trim().to_string()] } else { spans.iter().map(|s| sql[s.start..s.end].trim().trim_end_matches(';').to_string()).collect() };
             plan_stmts.iter().map(|s| format!("{prefix}{s};")).collect::<Vec<_>>().join("\n")
@@ -198,10 +203,18 @@ fn run_script(c: &mut cobalt_duckdb::Connection, sql: &str, plan: PlanMode, tx: 
         cobalt_duckdb::Item::Start { schema } => {
             cols = cobalt_duckdb::columns_for(&schema);
             is_plan_set = plan != PlanMode::None && cols.len() == 2 && cols[0].name == "explain_key";
-            is_plan_set || send(StreamItem::ResultSetStart { columns: cols.clone() })
+            (is_plan_set && !text_plans) || send(StreamItem::ResultSetStart { columns: cols.clone() })
         }
         cobalt_duckdb::Item::Batch(b) => {
-            if is_plan_set {
+            if is_plan_set && text_plans {
+                // the plan text as a message too, where the Messages pane shows it whole
+                for r in text_rows(std::slice::from_ref(&b)) {
+                    let text = format!("{}\n{}", cell(&r, 0), cell(&r, 1));
+                    if !send(StreamItem::Message(ServerMessage { procedure: Some("plan".into()), ..info(text) })) {
+                        return false;
+                    }
+                }
+            } else if is_plan_set {
                 let stmt = plan_stmts.get(plan_index).map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
                 for r in text_rows(std::slice::from_ref(&b)) {
                     let text = format!("{stmt}\n{}", cell(&r, 1));
@@ -264,9 +277,10 @@ impl Connection for DuckDbConnection {
         let (tx, rx) = tokio::sync::mpsc::channel::<StreamItem>(4);
         let sql = sql.to_string();
         let plan = opts.plan;
+        let text_plans = opts.text_plans;
         self.cancel.reset();
         let cancel = self.cancel.clone();
-        self.jobs.send(Box::new(move |c| run_script(c, &sql, plan, &tx, &cancel))).map_err(|_| DriverError::Disconnected("the DuckDB worker is gone".into()))?;
+        self.jobs.send(Box::new(move |c| run_script(c, &sql, plan, text_plans, &tx, &cancel))).map_err(|_| DriverError::Disconnected("the DuckDB worker is gone".into()))?;
         Ok(Box::pin(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|i| (i, rx)) })))
     }
 
@@ -426,11 +440,11 @@ impl Connection for DuckDbConnection {
         Ok(out)
     }
 
-    async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog> {
+    async fn load_catalog(&mut self, database: &str, load_fks: bool) -> Result<DatabaseCatalog> {
         let objects = self.list_objects(database).await?;
         let schemas = self.list_schemas(database).await.unwrap_or_default();
         let mut cat = DatabaseCatalog { database: database.to_string(), schemas: schemas.into_iter().filter(|s| s != "main").collect(), objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()), foreign_keys: Vec::new(), format: 0 };
-        for o in objects.iter().filter(|o| o.kind == ObjectKind::Table) {
+        for o in objects.iter().filter(|o| load_fks && o.kind == ObjectKind::Table) {
             if let Ok(keys) = self.list_keys(o).await {
                 cat.foreign_keys.extend(cobalt_core::CatalogForeignKey::from_keys(o, &keys));
             }

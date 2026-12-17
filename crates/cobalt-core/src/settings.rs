@@ -18,8 +18,30 @@ pub struct Settings {
     pub semantic: SemanticSettings,
     pub fonts: FontSettings,
     pub local: LocalSettings,
+    pub features: FeatureSettings,
     /// Keyboard shortcut overrides: command id → "Ctrl+Shift+P" (empty = unbound).
     pub keybindings: std::collections::BTreeMap<String, String>,
+}
+
+/// Switches for features that work on their own and depend on something outside Cobalt's
+/// control (a plan format, a catalog query): if one misbehaves, turn it off and keep working.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeatureSettings {
+    /// The plan viewer's verdict and findings (an analysis of every plan).
+    pub plan_findings: bool,
+    /// The plan viewer's minimap when the plan doesn't fit.
+    pub plan_minimap: bool,
+    /// PostgreSQL and DuckDB plans as graphs (`EXPLAIN (FORMAT JSON)`); off = plain `EXPLAIN` text.
+    pub engine_plan_graphs: bool,
+    /// Load every foreign key with the catalog (needed for join suggestions).
+    pub catalog_foreign_keys: bool,
+}
+
+impl Default for FeatureSettings {
+    fn default() -> Self {
+        Self { plan_findings: true, plan_minimap: true, engine_plan_graphs: true, catalog_foreign_keys: true }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
