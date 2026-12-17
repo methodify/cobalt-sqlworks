@@ -345,6 +345,8 @@ fn parse_runtime(rt: &Elem) -> Option<ActualStats> {
         sum_opt(&mut a.rewinds, t, "ActualRewinds");
     }
     a.execution_mode = threads[0].attr("ActualExecutionMode").map(str::to_string);
+    let workers: Vec<&&Elem> = if threads.len() > 1 { threads.iter().filter(|t| t.attr("Thread") != Some("0")).collect() } else { threads.iter().collect() };
+    a.thread_rows = workers.iter().map(|t| t.attr_u64("ActualRows").unwrap_or(0)).collect();
     Some(a)
 }
 

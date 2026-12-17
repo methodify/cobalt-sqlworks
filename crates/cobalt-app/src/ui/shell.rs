@@ -142,6 +142,7 @@ fn menu_bar(ui: &mut Ui, f: &mut Frame<'_>) {
                 ui.separator();
                 item(ui, &mut cmds, Command::EstimatedPlan);
                 item(ui, &mut cmds, Command::ToggleActualPlan);
+                item(ui, &mut cmds, Command::ToggleStatistics);
                 item(ui, &mut cmds, Command::ParseQuery);
                 ui.separator();
                 item(ui, &mut cmds, Command::ConnectTab);
@@ -2897,6 +2898,14 @@ pub fn dispatch(f: &mut Frame<'_>, cmd: Command) {
         Command::ToggleActualPlan => {
             if let Some(t) = state.active_mut() {
                 t.actual_plan = !t.actual_plan;
+            }
+        }
+        Command::ToggleStatistics => {
+            if let Some(t) = state.active_mut() {
+                let on = !(t.exec.statistics_io && t.exec.statistics_time);
+                t.exec.statistics_io = on;
+                t.exec.statistics_time = on;
+                state.flash(if on { "IO and time statistics on: the Messages tab shows them as a table" } else { "IO and time statistics off" });
             }
         }
         Command::ParseQuery => {

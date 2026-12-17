@@ -9,17 +9,21 @@
 
 pub mod error;
 pub mod icons;
+pub mod insights;
 pub mod layout;
 pub mod model;
 pub mod parse;
+pub mod stats;
 pub mod summary;
 
 pub use error::PlanError;
 pub use icons::{icon_for, IconCategory, OpIcon};
+pub use insights::{analyze, Confidence, Finding, FindingKind, Insights, Severity, ShareBasis};
 pub use layout::{layout, Edge, Layout, LayoutOptions, Rect};
 pub use model::{
     ActualStats, Metric, MissingIndex, Node, Plan, PlanObject, PlanParameter, Statement,
     StatementKind, WaitStat, Warning, WarningKind,
 };
 pub use parse::parse;
+pub use stats::{parse_statistics, parse_table_io, StatementStats, Statistics, TableIo};
 pub use summary::{fmt_cost, fmt_thousands, node_label, plan_to_json, statement_summary};

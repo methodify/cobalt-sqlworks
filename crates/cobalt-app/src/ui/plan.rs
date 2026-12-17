@@ -4,7 +4,7 @@ use crate::state::{EditorTab, PlanView};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::icon_button;
 use cobalt_core::Settings;
-use cobalt_plan::{IconCategory, LayoutOptions, OpIcon, Statement};
+use cobalt_plan::{IconCategory, LayoutOptions, OpIcon, Severity, Statement};
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icons;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 const NODE_W: f32 = 168.0;
 const NODE_H: f32 = 66.0;
 
-fn ensure_parsed(pv: &mut PlanView) {
+pub fn ensure_parsed(pv: &mut PlanView) {
     if pv.parsed.is_none() && pv.error.is_none() {
         match cobalt_plan::parse(&pv.xml) {
             Ok(p) => pv.parsed = Some(Arc::new(p)),
@@ -29,6 +29,94 @@ fn ensure_parsed(pv: &mut PlanView) {
             }
         }
     }
+    let shown = pv.shown_statement;
+    if pv.insights.as_ref().is_none_or(|(i, _)| *i != shown) {
+        if let Some(p) = &pv.parsed {
+            let stmts = p.all_statements();
+            if let Some(s) = stmts.get(shown.min(stmts.len().saturating_sub(1))) {
+                pv.insights = Some((shown, Arc::new(cobalt_plan::analyze(s))));
+            }
+        }
+    }
+}
+
+fn severity_color(theme: &Theme, s: Severity) -> Color32 {
+    match s {
+        Severity::High => theme.error,
+        Severity::Medium => theme.warning,
+        Severity::Low => theme.text_muted,
+    }
+}
+
+/// The verdict and the ranked findings above the graph. Clicking a finding selects and centres
+/// its operator.
+fn insights_strip(ui: &mut Ui, pv: &mut PlanView, editor: &mut crate::state::EditorState, theme: &Theme) {
+    let Some((_, ins)) = pv.insights.clone() else { return };
+    let top = ins.findings.first().map(|f| f.severity);
+    let (glyph, color) = match top {
+        Some(s) => (if s == Severity::Low { icons::INFO } else { icons::WARNING_CIRCLE }, severity_color(theme, s)),
+        None => (icons::CHECK_CIRCLE, theme.success),
+    };
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(glyph).color(color).size(15.0));
+            let r = ui.add(egui::Label::new(RichText::new(&ins.verdict).color(theme.text).size(12.5)).wrap().sense(Sense::click()));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "plan verdict"));
+            if !ins.findings.is_empty() {
+                if r.clicked() {
+                    pv.show_insights = !pv.show_insights;
+                }
+            }
+        });
+        if !pv.show_insights || ins.findings.is_empty() {
+            return;
+        }
+        let max_h = (ins.findings.len() as f32 * 24.0).min(150.0);
+        egui::ScrollArea::vertical().id_salt("plan-findings").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+            for (fi, f) in ins.findings.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let sev = severity_color(theme, f.severity);
+                    let (chip, _) = ui.allocate_exact_size(Vec2::new(52.0, 16.0), Sense::hover());
+                    ui.painter().rect_filled(chip, 3.0, sev);
+                    ui.painter().text(chip.center(), Align2::CENTER_CENTER, f.severity.label(), FontId::proportional(10.5), Color32::WHITE);
+                    let share = f.share.filter(|s| *s >= 0.005).map(|s| format!("  {:.0}%", s * 100.0)).unwrap_or_default();
+                    let text = RichText::new(format!("{}{share}", f.title)).size(12.0).color(theme.text);
+                    let r = ui.add(egui::Label::new(text).sense(Sense::click()).truncate());
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("finding {}", fi + 1)));
+                    if r.clicked() {
+                        if let Some(n) = f.node {
+                            pv.selected_node = Some(n);
+                            pv.focus_node = Some(n);
+                            pv.show_properties = true;
+                        }
+                    }
+                    r.on_hover_ui(|ui| {
+                        ui.set_max_width(460.0);
+                        ui.label(RichText::new(format!("{} · {} · {}", f.kind.label(), f.confidence.label(), f.share.map(|s| format!("{:.0}% {}", s * 100.0, f.basis.label())).unwrap_or_default())).size(11.0).color(theme.text_muted));
+                        ui.label(&f.detail);
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(format!("Fix: {}", f.fix)).color(theme.accent));
+                        if let Some(sql) = &f.sql {
+                            ui.label(RichText::new(sql).family(egui::FontFamily::Monospace).size(11.0));
+                        }
+                    });
+                    ui.label(RichText::new(f.confidence.label()).size(10.5).color(theme.text_faint)).on_hover_text(match f.confidence {
+                        cobalt_plan::Confidence::Observed => "From run-time counters or a warning the server raised",
+                        cobalt_plan::Confidence::Estimated => "From the optimizer's estimates only; run with the actual plan to confirm",
+                    });
+                    if let Some(sql) = &f.sql {
+                        if ui.small_button(icons::COPY).on_hover_text(format!("Copy: {sql}")).clicked() {
+                            ui.ctx().copy_text(sql.clone());
+                        }
+                        if ui.small_button(icons::ARROW_LINE_DOWN).on_hover_text("Insert the statement into the editor at the cursor").clicked() {
+                            let c = editor.cursor;
+                            editor.pending_edit = Some(crate::state::PendingEdit::Replace { start: c, end: c, text: format!("\n{sql}\n"), cursor_after: None });
+                        }
+                    }
+                });
+            }
+        });
+    });
 }
 
 fn icon_glyph(icon: OpIcon) -> &'static str {
@@ -147,6 +235,7 @@ pub fn show(ui: &mut Ui, tab: &mut EditorTab, theme: &Theme, settings: &Settings
                     }
                 });
                 ui.toggle_value(&mut pv.text_view, format!("{} Tree", icons::TEXT_INDENT)).on_hover_text("The operator tree as indented text");
+                ui.toggle_value(&mut pv.heaviest_path, format!("{} Heaviest path", icons::PATH)).on_hover_text("Highlight the path from the result to the leaf with the most work below each step");
                 ui.separator();
                 if icon_button(ui, icons::FLOPPY_DISK, "Save plan as .sqlplan", true).clicked() {
                     save_xml = Some(pv.xml.clone());
@@ -194,22 +283,12 @@ pub fn show(ui: &mut Ui, tab: &mut EditorTab, theme: &Theme, settings: &Settings
                 let text: String = stmt.text.chars().take(160).collect();
                 ui.label(RichText::new(text.replace('\n', " ")).family(egui::FontFamily::Monospace).size(11.5).color(theme.text)).on_hover_text(&stmt.text);
             });
-            for mi in &stmt.missing_indexes {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{} Missing index (impact {:.1}%): {}.{} ({}){}", icons::LIGHTBULB, mi.impact, mi.schema, mi.table, mi.equality_columns.iter().chain(mi.inequality_columns.iter()).cloned().collect::<Vec<_>>().join(", "), if mi.included_columns.is_empty() { String::new() } else { format!(" INCLUDE ({})", mi.included_columns.join(", ")) })).color(theme.warning).size(12.0));
-                    if ui.small_button("Copy CREATE INDEX").clicked() {
-                        ui.ctx().copy_text(mi.create_index_sql());
-                    }
-                    if ui.small_button("Insert into editor").on_hover_text("Append the CREATE INDEX statement at the cursor").clicked() {
-                        let c = tab.editor.cursor;
-                        tab.editor.pending_edit = Some(crate::state::PendingEdit::Replace { start: c, end: c, text: format!("\n{}\n", mi.create_index_sql()), cursor_after: None });
-                    }
-                });
-            }
-            for w in &stmt.warnings {
+            // warnings the findings do not cover
+            for w in stmt.warnings.iter().filter(|w| matches!(w.kind, cobalt_plan::WarningKind::Other(_) | cobalt_plan::WarningKind::UnmatchedIndexes)) {
                 ui.label(RichText::new(format!("{} {}", icons::WARNING, w.detail)).color(theme.warning).size(12.0));
             }
         });
+        insights_strip(ui, pv, &mut tab.editor, theme);
 
         let avail = ui.available_rect_before_wrap();
         let props_w = if pv.show_properties { 320.0f32.min(avail.width() * 0.4) } else { 0.0 };
@@ -273,12 +352,19 @@ fn canvas(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: 
         }
     }
     let z = pv.zoom;
-    let origin = rect.min + pv.pan;
-    let to_screen = |x: f32, y: f32| Pos2::new(origin.x + x * z, origin.y + y * z);
     let find = pv.find.trim().to_lowercase();
     let matches: Vec<usize> = if find.is_empty() { vec![] } else { stmt.find_nodes(&find) };
     let metric = pv.metric;
-    let max_metric = (0..stmt.nodes.len()).map(|i| node_metric(stmt, i, metric)).fold(0.0f64, f64::max).max(1e-9);
+    let max_metric = if metric == 5 { 3.0 } else { (0..stmt.nodes.len()).map(|i| node_metric(stmt, i, metric)).fold(0.0f64, f64::max).max(1e-9) };
+    let heavy: Vec<usize> = if pv.heaviest_path { stmt.heaviest_path() } else { Vec::new() };
+    // centre on a node a finding pointed at
+    if let Some(f) = pv.focus_node.take() {
+        if let Some(r) = layout.rect_of(f) {
+            pv.pan = rect.size() / 2.0 - Vec2::new((r.x + r.w / 2.0) * pv.zoom, (r.y + r.h / 2.0) * pv.zoom);
+        }
+    }
+    let origin = rect.min + pv.pan;
+    let to_screen = |x: f32, y: f32| Pos2::new(origin.x + x * z, origin.y + y * z);
 
     // edges
     for e in &layout.edges {
@@ -290,7 +376,9 @@ fn canvas(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: 
         let thickness = ((1.0 + (rows + 1.0).log10() * 1.6).clamp(1.0, 10.0) as f32) * z.clamp(0.5, 1.5);
         let mid = (a.x + b.x) / 2.0;
         let pts = [a, Pos2::new(mid, a.y), Pos2::new(mid, b.y), b];
-        painter.add(egui::Shape::line(pts.to_vec(), Stroke::new(thickness, theme.plan.edge)));
+        let on_path = heavy.contains(&e.from) && heavy.contains(&e.to);
+        let edge_color = if on_path { theme.accent } else { theme.plan.edge };
+        painter.add(egui::Shape::line(pts.to_vec(), Stroke::new(if on_path { thickness + 2.0 } else { thickness }, edge_color)));
         // arrow head pointing left into the parent
         let ah = 6.0 * z.clamp(0.5, 1.5);
         painter.add(egui::Shape::convex_polygon(vec![a, Pos2::new(a.x + ah * 1.6, a.y - ah), Pos2::new(a.x + ah * 1.6, a.y + ah)], theme.plan.edge, Stroke::NONE));
@@ -315,7 +403,15 @@ fn canvas(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: 
         let selected = pv.selected_node == Some(*ni);
         let is_match = matches.contains(ni);
         painter.rect_filled(nrect, 6.0 * z, bg);
-        let border = if selected { Stroke::new(2.0, theme.plan.node_selected) } else if is_match { Stroke::new(2.0, theme.warning) } else { Stroke::new(1.0, theme.plan.node_border) };
+        let border = if selected {
+            Stroke::new(2.0, theme.plan.node_selected)
+        } else if is_match {
+            Stroke::new(2.0, theme.warning)
+        } else if heavy.contains(ni) {
+            Stroke::new(2.0, theme.accent)
+        } else {
+            Stroke::new(1.0, theme.plan.node_border)
+        };
         painter.rect_stroke(nrect, 6.0 * z, border, egui::StrokeKind::Outside);
         let icon = cobalt_plan::icon_for(&node.physical_op, &node.logical_op, node.object.as_ref());
         let cat = category_color(theme, icon.category());
@@ -404,6 +500,9 @@ fn canvas(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: 
             }
         });
     }
+    if pv.minimap {
+        minimap(ui, rect, pv, stmt, layout, theme);
+    }
     // zoom badge
     painter.text(rect.right_top() + Vec2::new(-8.0, 8.0), Align2::RIGHT_TOP, format!("{:.0}%", z * 100.0), FontId::proportional(11.0), theme.text_faint);
     if ui.ctx().memory(|m| m.data.get_temp::<bool>(egui::Id::unique("plan-xml-copied")).unwrap_or(false)) {
@@ -411,6 +510,47 @@ fn canvas(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: 
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(3));
         if ui.input(|i| i.time) as i64 % 7 == 0 {
             ui.ctx().memory_mut(|m| m.data.remove::<bool>(egui::Id::unique("plan-xml-copied")));
+        }
+    }
+}
+
+/// A small overview in the canvas corner when the plan does not fit: the operators, the visible
+/// area, and click or drag to move there.
+fn minimap(ui: &mut Ui, rect: Rect, pv: &mut PlanView, stmt: &Statement, layout: &cobalt_plan::Layout, theme: &Theme) {
+    let (w, h) = layout.size;
+    let z = pv.zoom;
+    let view = Rect::from_min_size(Pos2::new(-pv.pan.x / z, -pv.pan.y / z), rect.size() / z);
+    let content = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
+    if view.contains_rect(content) || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    // at most a third of the canvas, and none on a canvas too short to hold one
+    let (max_w, max_h) = (180.0f32.min(rect.width() * 0.3), 110.0f32.min(rect.height() * 0.4));
+    if max_h < 36.0 || max_w < 60.0 {
+        return;
+    }
+    let scale = (max_w / w).min(max_h / h);
+    let size = Vec2::new(w * scale, h * scale) + Vec2::splat(8.0);
+    let mm = Rect::from_min_size(rect.right_bottom() - size - Vec2::splat(10.0), size);
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(mm, 4.0, theme.bg_panel.gamma_multiply(0.92));
+    painter.rect_stroke(mm, 4.0, Stroke::new(1.0, theme.plan.node_border), egui::StrokeKind::Inside);
+    let inner = mm.min + Vec2::splat(4.0);
+    let map = |x: f32, y: f32| Pos2::new(inner.x + x * scale, inner.y + y * scale);
+    for (ni, r) in &layout.rects {
+        let n = &stmt.nodes[*ni];
+        let nr = Rect::from_min_max(map(r.x, r.y), map(r.x + r.w, r.y + r.h));
+        painter.rect_filled(nr, 1.0, theme.cost_color(((n.cost_pct / 100.0) as f32).powf(0.6)));
+    }
+    let vr = Rect::from_min_max(map(view.min.x.max(0.0), view.min.y.max(0.0)), map(view.max.x.min(w), view.max.y.min(h)));
+    painter.rect_stroke(vr, 2.0, Stroke::new(1.5, theme.accent), egui::StrokeKind::Outside);
+    let resp = ui.interact(mm, egui::Id::unique(("plan-minimap", stmt.id)), Sense::click_and_drag());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "plan minimap"));
+    if resp.clicked() || resp.dragged() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            let cx = (p.x - inner.x) / scale;
+            let cy = (p.y - inner.y) / scale;
+            pv.pan = rect.size() / 2.0 - Vec2::new(cx * z, cy * z);
         }
     }
 }
@@ -501,7 +641,7 @@ fn properties(ui: &mut Ui, pv: &mut PlanView, stmt: &Statement, theme: &Theme) {
     });
 }
 
-const TOP_COLS: &[&str] = &["Operation", "Object", "Est. rows", "Actual rows", "Cost %", "Subtree cost", "Elapsed ms", "Reads"];
+const TOP_COLS: &[&str] = &["Operation", "Object", "Est. rows", "Actual rows", "Est. error", "Cost %", "Subtree cost", "Elapsed ms", "Reads"];
 
 fn top_operations(ui: &mut Ui, pv: &mut PlanView, stmt: &Statement, theme: &Theme) {
     egui::Frame::new().fill(theme.bg_panel).inner_margin(4.0).show(ui, |ui| {
@@ -513,10 +653,11 @@ fn top_operations(ui: &mut Ui, pv: &mut PlanView, stmt: &Statement, theme: &Them
             match sort_col {
                 2 => n.est_rows,
                 3 => n.actual.as_ref().map(|a| a.rows as f64).unwrap_or(-1.0),
-                4 => n.cost_pct,
-                5 => n.est_subtree_cost,
-                6 => n.actual.as_ref().map(|a| a.elapsed_ms as f64).unwrap_or(-1.0),
-                7 => n.actual.as_ref().and_then(|a| a.logical_reads).map(|r| r as f64).unwrap_or(-1.0),
+                4 => stmt.estimate_error(i).unwrap_or(-1.0),
+                5 => n.cost_pct,
+                6 => n.est_subtree_cost,
+                7 => n.actual.as_ref().map(|a| a.elapsed_ms as f64).unwrap_or(-1.0),
+                8 => n.actual.as_ref().and_then(|a| a.logical_reads).map(|r| r as f64).unwrap_or(-1.0),
                 _ => 0.0,
             }
         };
@@ -554,6 +695,7 @@ fn top_operations(ui: &mut Ui, pv: &mut PlanView, stmt: &Statement, theme: &Them
                         n.object.as_ref().map(|o| o.display()).unwrap_or_default(),
                         cobalt_plan::fmt_thousands(n.est_rows),
                         n.actual.as_ref().map(|a| cobalt_plan::fmt_thousands(a.rows as f64)).unwrap_or_default(),
+                        stmt.estimate_error(ni).filter(|r| *r >= 1.5).map(|r| format!("{r:.0}×")).unwrap_or_default(),
                         format!("{:.1}", n.cost_pct),
                         format!("{:.4}", n.est_subtree_cost),
                         n.actual.as_ref().map(|a| a.elapsed_ms.to_string()).unwrap_or_default(),
@@ -578,7 +720,7 @@ fn top_operations(ui: &mut Ui, pv: &mut PlanView, stmt: &Statement, theme: &Them
 }
 
 /// Node colouring choices ("Highlight by").
-const METRICS: &[&str] = &["Cost %", "Est. rows", "Actual rows", "Elapsed ms", "Logical reads"];
+const METRICS: &[&str] = &["Cost %", "Est. rows", "Actual rows", "Elapsed ms", "Logical reads", "Estimate error"];
 
 fn node_metric(stmt: &Statement, i: usize, metric: usize) -> f64 {
     let n = &stmt.nodes[i];
@@ -587,6 +729,8 @@ fn node_metric(stmt: &Statement, i: usize, metric: usize) -> f64 {
         1 => n.est_rows,
         2 => n.actual.as_ref().map(|a| a.rows as f64).unwrap_or(0.0),
         3 => n.actual.as_ref().map(|a| a.elapsed_ms as f64).unwrap_or(0.0),
+        // orders of magnitude off (10× = 1, 100× = 2), capped so 1,000× is full colour
+        5 => stmt.estimate_error(i).map(|r| r.log10().min(3.0)).unwrap_or(0.0),
         _ => n.actual.as_ref().and_then(|a| a.logical_reads).unwrap_or(0) as f64,
     }
 }

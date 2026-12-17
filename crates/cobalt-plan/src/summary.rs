@@ -212,6 +212,9 @@ fn statement_json(stmt: &Statement) -> Value {
             ),
         );
     }
+    if stmt.has_plan() {
+        o.insert("insights".into(), serde_json::to_value(crate::insights::analyze(stmt)).unwrap_or(Value::Null));
+    }
     if !stmt.children.is_empty() {
         o.insert("children".into(), Value::Array(stmt.children.iter().map(statement_json).collect()));
     }

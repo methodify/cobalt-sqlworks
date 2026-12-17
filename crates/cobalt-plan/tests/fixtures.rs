@@ -610,3 +610,64 @@ fn model_is_serde_round_trippable() {
     assert_eq!(back.nodes[3].physical_op, "Key Lookup");
     assert_eq!(back.nodes[3].actual, plan.statements[0].nodes[3].actual);
 }
+
+// ───────────────────────────── insights ─────────────────────────────
+
+fn insights_of(name: &str) -> Vec<(String, Insights)> {
+    let plan = load(name);
+    plan.all_statements().into_iter().filter(|s| s.has_plan()).map(|s| (s.text.clone(), analyze(s))).collect()
+}
+
+#[test]
+fn insights_print_corpus() {
+    for name in all_fixture_names() {
+        for (text, ins) in insights_of(&name) {
+            println!("== {name}: {}", text.chars().take(60).collect::<String>());
+            println!("   {}", ins.verdict);
+            for f in &ins.findings {
+                println!("   [{:?} {:?} {:?}] {} | share {:?} | node {:?} | sql {:?}", f.severity, f.kind, f.confidence, f.title, f.share.map(|s| (s * 1000.0).round() / 10.0), f.node, f.sql);
+            }
+        }
+    }
+}
+
+fn first_findings(name: &str) -> Vec<FindingKind> {
+    insights_of(name).into_iter().next().map(|(_, i)| i.findings.iter().map(|f| f.kind).collect()).unwrap_or_default()
+}
+
+#[test]
+fn insights_find_the_known_problems() {
+    assert_eq!(first_findings("sort_spill_actual")[0], FindingKind::Spill);
+    assert_eq!(first_findings("key_lookup_actual")[0], FindingKind::KeyLookup);
+    let mi = first_findings("missing_index");
+    assert_eq!(mi, vec![FindingKind::WideRead], "the missing index rides on the wide read");
+    let ic = first_findings("implicit_convert");
+    assert!(ic.contains(&FindingKind::ImplicitConversion), "{ic:?}");
+    assert_eq!(ic.iter().filter(|k| **k == FindingKind::ImplicitConversion).count(), 1, "one finding per column");
+    let (_, ins) = insights_of("missing_index").remove(0);
+    assert!(ins.findings[0].sql.as_deref().unwrap().starts_with("CREATE NONCLUSTERED INDEX"));
+    assert!(ins.verdict.starts_with("Main problem: Scan of dbo.big"), "{}", ins.verdict);
+    assert_eq!(ins.basis, ShareBasis::Cost);
+    let (_, ins) = insights_of("sort_spill_actual").remove(0);
+    assert_eq!(ins.basis, ShareBasis::Time);
+    assert_eq!(ins.findings[0].confidence, Confidence::Observed);
+}
+
+#[test]
+fn insights_stay_quiet_on_healthy_plans() {
+    for name in ["simple_seek", "nested_loops_seek", "parallel", "batch_three", "cursor", "stmt_cond", "exec_p_multi"] {
+        for (text, ins) in insights_of(name) {
+            assert!(ins.findings.is_empty(), "{name} / {text}: {:?}", ins.findings.iter().map(|f| &f.title).collect::<Vec<_>>());
+            assert!(ins.verdict.starts_with("No problems found"), "{}", ins.verdict);
+        }
+    }
+}
+
+#[test]
+fn insights_parallel_counts_are_whole() {
+    let (_, ins) = insights_of("actual_sort").remove(0);
+    assert!(!ins.findings.iter().any(|f| f.kind == FindingKind::EstimateError && f.title.starts_with("Sort")), "{:?}", ins.findings);
+    let plan = load("actual_sort");
+    let s = &plan.statements[0];
+    assert!(s.nodes.iter().any(|n| n.actual.as_ref().is_some_and(|a| a.thread_rows.len() == 16)));
+}

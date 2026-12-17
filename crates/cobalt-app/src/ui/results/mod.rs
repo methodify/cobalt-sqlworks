@@ -645,6 +645,35 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
             }
         }
         ResultsTab::Messages => {
+            // SET STATISTICS IO/TIME output, parsed again only when messages arrive
+            let n_msgs = run.messages.len();
+            if run.stats.as_ref().is_none_or(|(n, _)| *n != n_msgs) {
+                let st = cobalt_plan::parse_statistics(run.messages.iter().filter(|m| !m.is_error).map(|m| m.text.as_str()));
+                run.stats = Some((n_msgs, std::sync::Arc::new(st)));
+            }
+            let stats = run.stats.as_ref().map(|(_, s)| s.clone()).filter(|s| !s.is_empty());
+            if stats.is_some() {
+                egui::Frame::new().fill(theme.bg_sidebar).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.selectable_label(!run.show_stats, "Messages").clicked() {
+                            run.show_stats = false;
+                        }
+                        let r = ui.selectable_label(run.show_stats, format!("{} Statistics", icons::TABLE));
+                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "statistics table"));
+                        if r.clicked() {
+                            run.show_stats = true;
+                        }
+                    });
+                });
+            }
+            if let (Some(st), true) = (&stats, run.show_stats) {
+                egui::Frame::new().fill(theme.bg_editor).inner_margin(8.0).show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    egui::ScrollArea::both().id_salt(("stats", tab.id)).auto_shrink([false, false]).show(ui, |ui| {
+                        stats_table(ui, st, theme);
+                    });
+                });
+            } else {
             let frame = egui::Frame::new().fill(theme.bg_editor).inner_margin(8.0).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 egui::ScrollArea::vertical().id_salt(("messages", tab.id)).auto_shrink([false, false]).stick_to_bottom(run.is_live()).show(ui, |ui| {
@@ -689,6 +718,7 @@ pub fn show(ui: &mut Ui, args: ResultsArgs<'_>) -> Vec<ResultsAction> {
                     ui.close();
                 }
             });
+            }
         }
         ResultsTab::Plan => {
             // drawn by the plan module via the shell (needs the parsed plan cache)
@@ -1100,4 +1130,50 @@ fn edit_strip(ui: &mut Ui, view: &mut crate::state::ResultSetView, theme: &Theme
             });
         }
     });
+}
+
+/// `SET STATISTICS IO/TIME` as tables: per statement, then totals per table.
+fn stats_table(ui: &mut Ui, st: &cobalt_plan::Statistics, theme: &Theme) {
+    let num = |v: u64| crate::state::fmt_count(v);
+    let ms = |v: Option<u64>| v.map(|v| format!("{} ms", num(v))).unwrap_or_else(|| "–".into());
+    let head = |ui: &mut Ui, cols: &[&str]| {
+        for c in cols {
+            ui.label(RichText::new(*c).strong().size(11.5).color(theme.text_muted));
+        }
+        ui.end_row();
+    };
+    const COLS: &[&str] = &["Table", "Scans", "Logical reads", "Physical reads", "Read-ahead", "LOB logical", "LOB physical"];
+    let rows = |ui: &mut Ui, tables: &[cobalt_plan::TableIo]| {
+        for t in tables {
+            ui.label(RichText::new(&t.table).family(egui::FontFamily::Monospace));
+            for v in [t.scan_count, t.logical_reads, t.physical_reads, t.read_ahead_reads, t.lob_logical_reads, t.lob_physical_reads] {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(num(v)).family(egui::FontFamily::Monospace)));
+            }
+            ui.end_row();
+        }
+    };
+    ui.label(RichText::new(format!("{} statement{} · CPU {} · elapsed {}", st.statements.len(), if st.statements.len() == 1 { "" } else { "s" }, ms(Some(st.total_cpu_ms())), ms(Some(st.total_elapsed_ms())))).strong());
+    ui.add_space(6.0);
+    if st.statements.len() > 1 {
+        let all = st.by_table();
+        if !all.is_empty() {
+            ui.label(RichText::new("All statements, by table").color(theme.text_muted));
+            egui::Grid::new("stats-all").striped(true).spacing([18.0, 3.0]).show(ui, |ui| {
+                head(ui, COLS);
+                rows(ui, &all);
+            });
+            ui.add_space(10.0);
+        }
+    }
+    for (i, s) in st.statements.iter().enumerate() {
+        let compile = s.compile_elapsed_ms.filter(|v| *v > 0).map(|v| format!(" · compile {}", ms(Some(v)))).unwrap_or_default();
+        ui.label(RichText::new(format!("Statement {} · CPU {} · elapsed {}{compile} · {} logical reads", i + 1, ms(s.cpu_ms), ms(s.elapsed_ms), num(s.logical_reads()))).color(theme.text));
+        if !s.tables.is_empty() {
+            egui::Grid::new(("stats-stmt", i)).striped(true).spacing([18.0, 3.0]).show(ui, |ui| {
+                head(ui, COLS);
+                rows(ui, &s.tables);
+            });
+        }
+        ui.add_space(8.0);
+    }
 }

@@ -918,6 +918,10 @@ pub struct RunView {
     pub capped: bool,
     /// The script this run executed (Edit Data reads the table from it).
     pub script: String,
+    /// `SET STATISTICS IO/TIME` output parsed from the messages: (message count parsed, stats).
+    pub stats: Option<(usize, Arc<cobalt_plan::Statistics>)>,
+    /// Messages tab shows the statistics table instead of the raw messages.
+    pub show_stats: bool,
 }
 
 impl RunView {
@@ -942,6 +946,8 @@ impl RunView {
             batch_times: Vec::new(),
             script_hash: 0,
             text_plan: None,
+            stats: None,
+            show_stats: true,
             capped: false,
             script: String::new(),
         }
@@ -1060,6 +1066,14 @@ pub struct PlanView {
     pub metric: usize,
     /// Operator tree as indented text instead of the graph.
     pub text_view: bool,
+    /// The findings for the shown statement: (statement index, findings).
+    pub insights: Option<(usize, Arc<cobalt_plan::Insights>)>,
+    pub show_insights: bool,
+    /// Centre the canvas on this operator on the next frame.
+    pub focus_node: Option<usize>,
+    /// Draw the heaviest root-to-leaf path.
+    pub heaviest_path: bool,
+    pub minimap: bool,
 }
 
 impl PlanView {
@@ -1080,6 +1094,11 @@ impl PlanView {
             find: String::new(),
             metric: 0,
             text_view: false,
+            insights: None,
+            show_insights: true,
+            focus_node: None,
+            heaviest_path: false,
+            minimap: true,
         }
     }
 }

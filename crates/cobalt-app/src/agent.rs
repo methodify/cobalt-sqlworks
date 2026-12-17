@@ -22,7 +22,7 @@
 //! - `library {action: export|import, path}` → connection library as JSON (no secrets)
 //! - `import {path, table, schema?, existing?, delimiter?, header?, types?, exclude?, destination?: "file"}` → Import Data on the active tab; `import_start`, `import_state`
 //! - `results_to_table {table, schema?, existing?, set?, target?: tab index, selection_only?}` → Save results as table through the target tab's connection
-//! - `grid {action: totals|profile|find|find_state|chart|chart_state|format|cell, kind?, set?, text?, regex?, case?, word?, x?, y?, agg?, top_n?, bins?, stacked?, horizontal?, off?, column?, format?: auto|number[n]|currency[n]|percent[n]|compact, row?, col?}`; `files_root {path}`; `plan_view {text?, metric?}`
+//! - `grid {action: totals|profile|find|find_state|chart|chart_state|format|cell, kind?, set?, text?, regex?, case?, word?, x?, y?, agg?, top_n?, bins?, stacked?, horizontal?, off?, column?, format?: auto|number[n]|currency[n]|percent[n]|compact, row?, col?}`; `files_root {path}`; `plan_view {text?, metric?: 0..5, heaviest_path?, minimap?, insights?, top_ops?, zoom?, finding?}` → the plan view state with its findings; `statistics {show?}` → SET STATISTICS IO/TIME parsed; `run {statistics: bool}` turns them on
 //! - `import_to {format, path | lakehouse, name, schema?, delta_mode?}` → with the Import dialog open in file mode, write the file to that export target (any format, local or OneLake)
 //! - `pointer {action: click|rclick|dblclick|tripleclick|drag|dbldrag|tripledrag|move, x, y, x2?, y2?, shift?, ctrl?, alt?}` → real mouse input in screenshot pixels
 //! - `paste {text}` → a paste event (bypasses the OS clipboard); `state` tabs carry `cursors: [[anchor, head]…]`
@@ -908,6 +908,10 @@ impl AgentApp for CobaltApp {
                 if let Some(on) = args.and_then(|a| a.get("actual_plan")).and_then(|v| v.as_bool()) {
                     self.state.tabs[i].actual_plan = on;
                 }
+                if let Some(on) = arg_bool(args, "statistics") {
+                    self.state.tabs[i].exec.statistics_io = on;
+                    self.state.tabs[i].exec.statistics_time = on;
+                }
                 self.with_ctx(egui, |s, cx| ops::run(s, cx, i, mode));
                 ActionResult::ok()
             }
@@ -949,6 +953,19 @@ impl AgentApp for CobaltApp {
                     "visible_rows": rs.visible_count(),
                     "state": rs.state(),
                 }))
+            }
+            "statistics" => {
+                // the SET STATISTICS IO/TIME table of the active tab's run; {show: bool} switches the Messages tab to it
+                let Some(t) = self.state.active_mut() else { return ActionResult::BadArgs("no active tab".into()) };
+                let Some(r) = t.run.as_mut() else { return ActionResult::BadArgs("no run".into()) };
+                if let Some(b) = arg_bool(args, "show") {
+                    r.show_stats = b;
+                    t.results_tab = crate::state::ResultsTab::Messages;
+                }
+                let r = t.run.as_ref().expect("run");
+                let st = cobalt_plan::parse_statistics(r.messages.iter().filter(|m| !m.is_error).map(|m| m.text.as_str()));
+                egui.request_repaint();
+                ActionResult::with(&json!({"statistics": st, "by_table": st.by_table(), "show": r.show_stats}))
             }
             "messages" => {
                 let Some(t) = self.state.active() else { return ActionResult::BadArgs("no active tab".into()) };
@@ -1708,10 +1725,32 @@ impl AgentApp for CobaltApp {
                 // {text?: bool, metric?: 0..4} on the active tab's shown plan
                 let Some(t) = self.state.active_mut() else { return ActionResult::BadArgs("no active tab".into()) };
                 let Some(pv) = t.run.as_mut().and_then(|r| r.plans.first_mut()) else { return ActionResult::BadArgs("no plan".into()) };
+                crate::ui::plan::ensure_parsed(pv);
                 if let Some(b) = args.and_then(|a| a.get("text")).and_then(|v| v.as_bool()) { pv.text_view = b; }
                 if let Some(m) = arg_usize(args, "metric") { pv.metric = m; }
+                if let Some(b) = arg_bool(args, "heaviest_path") { pv.heaviest_path = b; }
+                if let Some(b) = arg_bool(args, "minimap") { pv.minimap = b; }
+                if let Some(b) = arg_bool(args, "top_ops") { pv.show_top_ops = b; }
+                if let Some(b) = arg_bool(args, "insights") { pv.show_insights = b; }
+                if let Some(z) = args.and_then(|a| a.get("zoom")).and_then(|v| v.as_f64()) { pv.zoom = z as f32; }
+                // {finding: n}: what clicking the nth finding does
+                if let Some(f) = arg_usize(args, "finding") {
+                    let node = pv.insights.as_ref().and_then(|(_, i)| i.findings.get(f)).and_then(|f| f.node);
+                    if let Some(n) = node {
+                        pv.selected_node = Some(n);
+                        pv.focus_node = Some(n);
+                    }
+                }
                 egui.request_repaint();
-                ActionResult::ok()
+                ActionResult::with(&json!({
+                    "selected_node": pv.selected_node,
+                    "metric": pv.metric,
+                    "heaviest_path": pv.heaviest_path,
+                    "zoom": pv.zoom,
+                    "pan": [pv.pan.x, pv.pan.y],
+                    "insights": pv.insights.as_ref().map(|(_, i)| serde_json::to_value(&**i).unwrap_or_default()),
+                    "heaviest": pv.parsed.as_ref().and_then(|p| p.all_statements().get(pv.shown_statement).map(|s| s.heaviest_path())),
+                }))
             }
             "results_to_table" => {
                 // {table, schema?, existing?: bool, set?, target?: tab index | "scratch", selection_only?: bool, start?: bool (default true)}: Save results as table

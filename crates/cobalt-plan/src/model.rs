@@ -242,6 +242,42 @@ impl Statement {
         out
     }
 
+    /// The heaviest root-to-leaf path: at each operator, the child with the most work below it
+    /// (actual elapsed time when the plan has it, else estimated subtree cost). Root first.
+    pub fn heaviest_path(&self) -> Vec<usize> {
+        let weight = |i: usize| -> f64 {
+            let n = &self.nodes[i];
+            match &n.actual {
+                Some(a) if a.elapsed_ms > 0 => a.elapsed_ms as f64 * 1e6 + n.est_subtree_cost,
+                _ => n.est_subtree_cost,
+            }
+        };
+        let mut path = Vec::new();
+        let mut cur = self.root;
+        while let Some(i) = cur {
+            if path.len() > self.nodes.len() {
+                break;
+            }
+            path.push(i);
+            cur = self.nodes[i].children.iter().copied().max_by(|&a, &b| weight(a).partial_cmp(&weight(b)).unwrap_or(std::cmp::Ordering::Equal).then(b.cmp(&a)));
+        }
+        path
+    }
+
+    /// Actual over estimated rows per execution (≥ 1 either way, 1 when within 1,000 rows),
+    /// for actual plans.
+    pub fn estimate_error(&self, node: usize) -> Option<f64> {
+        let n = &self.nodes[node];
+        let a = n.actual.as_ref()?;
+        let execs = if n.parallel { (a.executions as f64 / a.threads.max(1) as f64).max(1.0) } else { a.executions.max(1) as f64 };
+        let (e, act) = (n.est_rows, a.rows as f64 / execs);
+        let (lo, hi) = if e < act { (e, act) } else { (act, e) };
+        if hi - lo < 1_000.0 {
+            return Some(1.0);
+        }
+        Some(hi / lo.max(1.0))
+    }
+
     /// Nodes in pre-order (parent before children, children in plan order).
     pub fn preorder(&self) -> Vec<usize> {
         let mut out = Vec::with_capacity(self.nodes.len());
@@ -401,6 +437,9 @@ pub struct ActualStats {
     pub threads: u32,
     /// `@ActualExecutionMode` of the first thread (`Row` / `Batch`).
     pub execution_mode: Option<String>,
+    /// Rows per worker thread (thread 0, the coordinator, left out when there are workers).
+    #[serde(default)]
+    pub thread_rows: Vec<u64>,
 }
 
 /// Known warning categories. Unknown ones keep their element name in `Other`.
