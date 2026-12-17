@@ -429,7 +429,12 @@ impl Connection for DuckDbConnection {
     async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog> {
         let objects = self.list_objects(database).await?;
         let schemas = self.list_schemas(database).await.unwrap_or_default();
-        let mut cat = DatabaseCatalog { database: database.to_string(), schemas: schemas.into_iter().filter(|s| s != "main").collect(), objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()) };
+        let mut cat = DatabaseCatalog { database: database.to_string(), schemas: schemas.into_iter().filter(|s| s != "main").collect(), objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()), foreign_keys: Vec::new(), format: 0 };
+        for o in objects.iter().filter(|o| o.kind == ObjectKind::Table) {
+            if let Ok(keys) = self.list_keys(o).await {
+                cat.foreign_keys.extend(cobalt_core::CatalogForeignKey::from_keys(o, &keys));
+            }
+        }
         // one pass over duckdb_columns for every object
         let rows = self.rows(format!("SELECT schema_name, table_name, column_name, data_type, is_nullable FROM duckdb_columns() WHERE database_name = {} AND NOT internal ORDER BY schema_name, table_name, column_index", lit(database))).await.unwrap_or_default();
         for r in rows {
@@ -480,6 +485,11 @@ impl Connection for DuckDbConnection {
 
     async fn distinct_values(&mut self, obj: &ObjectRef, column: &str, limit: usize) -> Result<Vec<String>> {
         let rows = self.rows(format!("SELECT DISTINCT CAST({c} AS VARCHAR) FROM {t} WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}", limit.max(1), c = q(column), t = qualified(obj))).await?;
+        Ok(rows.into_iter().map(|r| cell(&r, 0)).collect())
+    }
+
+    async fn sample_values(&mut self, obj: &ObjectRef, column: &str, limit: usize, scan: usize) -> Result<Vec<String>> {
+        let rows = self.rows(format!("SELECT DISTINCT CAST({c} AS VARCHAR) FROM (SELECT {c} FROM {t} LIMIT {}) s WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}", scan.max(1), limit.max(1), c = q(column), t = qualified(obj))).await?;
         Ok(rows.into_iter().map(|r| cell(&r, 0)).collect())
     }
 }

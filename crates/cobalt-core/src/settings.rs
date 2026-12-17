@@ -78,6 +78,14 @@ pub struct EditorSettings {
     pub highlight_current_statement: bool,
     pub completion_enabled: bool,
     pub completion_on_type: bool,
+    /// Suggest whole joins after JOIN and conditions after ON from foreign keys.
+    pub completion_joins: bool,
+    /// Suggest a column's values after `col =` / `col IN (` (reads a sample of the table).
+    pub completion_values: bool,
+    /// How suggested joins alias tables: `initials`, `first_letter` or `none`.
+    pub alias_style: String,
+    /// A table picked from the suggestions after FROM / JOIN gets an alias too.
+    pub alias_on_table_insert: bool,
     pub uppercase_keywords_on_complete: bool,
     pub auto_save: bool,
     /// Format document: keyword case, indent width, blank lines between statements.
@@ -96,6 +104,10 @@ impl Default for EditorSettings {
             highlight_current_statement: true,
             completion_enabled: true,
             completion_on_type: true,
+            completion_joins: true,
+            completion_values: true,
+            alias_style: "initials".into(),
+            alias_on_table_insert: false,
             uppercase_keywords_on_complete: true,
             format_uppercase_keywords: true,
             format_indent: 4,

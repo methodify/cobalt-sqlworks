@@ -946,7 +946,20 @@ impl Connection for PostgresConnection {
     async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog> {
         let objects = self.list_objects(database).await?;
         let schemas = self.list_schemas(database).await.unwrap_or_default();
-        let mut cat = DatabaseCatalog { database: database.to_string(), schemas, objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()) };
+        let mut cat = DatabaseCatalog { database: database.to_string(), schemas, objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()), foreign_keys: Vec::new(), format: 0 };
+        let fk_rows = self
+            .rows(
+                "SELECT con.conname, n1.nspname, c1.relname, a1.attname, n2.nspname, c2.relname, a2.attname \
+                 FROM pg_constraint con JOIN pg_class c1 ON c1.oid = con.conrelid JOIN pg_namespace n1 ON n1.oid = c1.relnamespace \
+                 JOIN pg_class c2 ON c2.oid = con.confrelid JOIN pg_namespace n2 ON n2.oid = c2.relnamespace \
+                 CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(a, b, ord) \
+                 JOIN pg_attribute a1 ON a1.attrelid = con.conrelid AND a1.attnum = k.a \
+                 JOIN pg_attribute a2 ON a2.attrelid = con.confrelid AND a2.attnum = k.b \
+                 WHERE con.contype = 'f' ORDER BY con.oid, k.ord",
+            )
+            .await
+            .unwrap_or_default();
+        cat.foreign_keys = fold_foreign_keys(fk_rows.iter().map(|r| (cell(r, 0), cell(r, 1), cell(r, 2), cell(r, 3), cell(r, 4), cell(r, 5), cell(r, 6))));
         let rows = self
             .rows(
                 "SELECT c.oid, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'p' AND a.attnum = ANY (k.conkey)) \
@@ -1034,6 +1047,11 @@ impl Connection for PostgresConnection {
         let rows = self.rows(&format!("SELECT DISTINCT {c}::text FROM {t} WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}", limit.max(1), c = q(column), t = qualified(obj))).await?;
         Ok(rows.into_iter().map(|r| cell(&r, 0)).collect())
     }
+
+    async fn sample_values(&mut self, obj: &ObjectRef, column: &str, limit: usize, scan: usize) -> Result<Vec<String>> {
+        let rows = self.rows(&format!("SELECT DISTINCT {c}::text FROM (SELECT {c} FROM {t} LIMIT {}) s WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}", scan.max(1), limit.max(1), c = q(column), t = qualified(obj))).await?;
+        Ok(rows.into_iter().map(|r| cell(&r, 0)).collect())
+    }
 }
 
 /// The PostgreSQL type a column of this SQL type is declared with (Save as table, Import).
@@ -1074,6 +1092,22 @@ fn strip_explain(text: &str) -> &str {
         Some(rest) => rest.split_once(") ").map(|(_, s)| s).unwrap_or(text),
         None => text,
     }
+}
+
+/// Rows of (name, schema, table, column, ref schema, ref table, ref column), one per column pair
+/// in order, folded into one foreign key per name and table.
+pub(crate) fn fold_foreign_keys(rows: impl Iterator<Item = (String, String, String, String, String, String, String)>) -> Vec<cobalt_core::CatalogForeignKey> {
+    let mut out: Vec<cobalt_core::CatalogForeignKey> = Vec::new();
+    for (name, schema, table, col, rs, rt, rc) in rows {
+        match out.last_mut() {
+            Some(f) if f.name == name && f.schema == schema && f.table == table => {
+                f.columns.push(col);
+                f.ref_columns.push(rc);
+            }
+            _ => out.push(cobalt_core::CatalogForeignKey { name, schema, table, columns: vec![col], ref_schema: rs, ref_table: rt, ref_columns: vec![rc] }),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

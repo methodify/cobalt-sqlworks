@@ -517,6 +517,8 @@ impl CobaltApp {
             if self.state.last_hot_exit_save.elapsed() > Duration::from_secs(5) {
                 ops::snapshot_tabs(&mut self.state, &cx, false);
             }
+            *crate::ui::editor::COMPLETION_OPTIONS.write().unwrap() = crate::ui::editor::completion_options(&self.settings.editor);
+            ops::completion_values(&mut self.state, &cx);
             if self.last_maintenance.elapsed() > Duration::from_secs(600) {
                 ops::maintenance(&mut self.state, &cx);
                 self.last_maintenance = Instant::now();

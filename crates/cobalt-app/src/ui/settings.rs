@@ -117,6 +117,18 @@ pub fn show(ctx: &egui::Context, draft: &mut Settings, theme: &Theme, paths_info
             ui.checkbox(&mut draft.editor.completion_enabled, "IntelliSense");
             ui.checkbox(&mut draft.editor.completion_on_type, "Suggest while typing");
             ui.checkbox(&mut draft.editor.uppercase_keywords_on_complete, "Uppercase keywords on completion");
+            ui.checkbox(&mut draft.editor.completion_joins, "Suggest joins from foreign keys").on_hover_text("After JOIN, offer whole joins (Customers c ON c.Id = o.CustomerId) to tables a foreign key links to the ones already in the query; after ON, offer the condition.");
+            ui.checkbox(&mut draft.editor.completion_values, "Suggest a column's values").on_hover_text("After col =, col IN ( or inside a quote, offer the column's values. Reads up to 100 distinct values from the first 10,000 rows of the table over the metadata connection, once per column.");
+            ui.horizontal(|ui| {
+                ui.label("Aliases in suggested joins");
+                let label = match draft.editor.alias_style.as_str() { "first_letter" => "First letter (o)", "none" => "None (qualify by table name)", _ => "Initials (ol)" };
+                egui::ComboBox::from_id_salt("alias-style").selected_text(label).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut draft.editor.alias_style, "initials".to_string(), "Initials (ol)");
+                    ui.selectable_value(&mut draft.editor.alias_style, "first_letter".to_string(), "First letter (o)");
+                    ui.selectable_value(&mut draft.editor.alias_style, "none".to_string(), "None (qualify by table name)");
+                });
+                ui.checkbox(&mut draft.editor.alias_on_table_insert, "Alias tables picked after FROM / JOIN too");
+            });
             ui.horizontal(|ui| {
                 ui.label("Format document:");
                 ui.checkbox(&mut draft.editor.format_uppercase_keywords, "Uppercase keywords");

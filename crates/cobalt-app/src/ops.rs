@@ -1003,6 +1003,46 @@ pub fn request_meta(state: &mut AppState, cx: &Ctx, profile: ProfileId, kind: Me
     Some(req)
 }
 
+/// Values completion reads per column: at most this many distinct values …
+pub const COMPLETION_VALUES: usize = 100;
+/// … from the first this-many rows, so the cost stays bounded on a large table.
+pub const COMPLETION_VALUES_SCAN: usize = 10_000;
+
+/// Load the column values editor tabs asked for (`EditorState::values_request`) over the
+/// profile's metadata connection; the answer lands in `MetaPurpose::CompletionValues`.
+pub fn completion_values(state: &mut AppState, cx: &Ctx) {
+    if !cx.settings.editor.completion_values {
+        for t in state.tabs.iter_mut() {
+            t.editor.values_request = None;
+        }
+        return;
+    }
+    let wanted: Vec<(TabId, ProfileId, cobalt_sql::ValueColumn)> = state
+        .tabs
+        .iter_mut()
+        .filter_map(|t| {
+            let vc = t.editor.values_request.take()?;
+            let p = t.profile.as_ref()?.id;
+            Some((t.id, p, vc))
+        })
+        .collect();
+    for (tab, profile, vc) in wanted {
+        let Some(t) = state.tab_mut(tab) else { continue };
+        if t.editor.values_loading.contains(&vc.key) || t.editor.column_values.contains_key(&vc.key) {
+            continue;
+        }
+        t.editor.values_loading.insert(vc.key.clone());
+        let key = vc.key.clone();
+        let req = MetadataRequest::SampleValues { obj: vc.object, column: vc.column, limit: COMPLETION_VALUES, scan: COMPLETION_VALUES_SCAN };
+        if request_meta(state, cx, profile, req, MetaPurpose::CompletionValues { tab, key: key.clone() }).is_none() {
+            // not connected for metadata yet: forget the ask; the next keystroke asks again
+            if let Some(t) = state.tab_mut(tab) {
+                t.editor.values_loading.remove(&key);
+            }
+        }
+    }
+}
+
 /// The Local sidebar's actions.
 pub fn local_action(state: &mut AppState, cx: &Ctx, a: crate::ui::local::LocalAction) {
     use crate::ui::local::LocalAction as A;
@@ -2165,7 +2205,7 @@ pub fn handle_followups(state: &mut AppState, cx: &Ctx, followups: Vec<Followup>
                 let Some(p) = state.tab_mut(tab).and_then(|t| t.profile.clone()) else { continue };
                 // cache first
                 if let Ok(Some((cat, when))) = cx.store.get_catalog(p.id, &database) {
-                    let fresh = (chrono::Utc::now() - when).num_minutes() < 30;
+                    let fresh = (chrono::Utc::now() - when).num_minutes() < 30 && cat.format >= cobalt_core::CATALOG_FORMAT;
                     if let Some(t) = state.tab_mut(tab) {
                         t.catalog = Some(Arc::new(cat));
                         t.catalog_database = Some(database.clone());

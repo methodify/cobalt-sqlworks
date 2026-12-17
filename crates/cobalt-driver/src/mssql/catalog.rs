@@ -188,21 +188,22 @@ pub(crate) async fn table_stats(conn: &mut MssqlConnection, obj: &ObjectRef) -> 
     Ok(TableStats { rows: cell_i64(r, 0).unwrap_or(0).max(0) as u64, reserved_bytes: cell_i64(r, 1).unwrap_or(0).max(0) as u64 })
 }
 
-pub(crate) async fn distinct_values(conn: &mut MssqlConnection, obj: &ObjectRef, column: &str, limit: usize) -> Result<Vec<String>> {
+pub(crate) async fn distinct_values(conn: &mut MssqlConnection, obj: &ObjectRef, column: &str, limit: usize, scan: Option<usize>) -> Result<Vec<String>> {
     let col = br(column);
-    let sql = format!(
-        "SELECT DISTINCT TOP ({}) CAST({col} AS NVARCHAR(4000)) AS v FROM {}.{}.{} WHERE {col} IS NOT NULL ORDER BY v",
-        limit.max(1),
-        br(&obj.database),
-        br(&obj.schema),
-        br(&obj.name)
-    );
+    let build = |table: String| {
+        // a sample reads only the first `scan` rows
+        let from = match scan {
+            Some(n) => format!("(SELECT TOP ({}) {col} FROM {table}) s", n.max(1)),
+            None => table,
+        };
+        format!("SELECT DISTINCT TOP ({}) CAST({col} AS NVARCHAR(4000)) AS v FROM {from} WHERE {col} IS NOT NULL ORDER BY v", limit.max(1))
+    };
+    let sql = build(format!("{}.{}.{}", br(&obj.database), br(&obj.schema), br(&obj.name)));
     let rows = match conn.query_rows(&sql).await {
         Ok(rows) => rows,
         Err(DriverError::Server(_)) if !conn.engine.capabilities.multiple_databases => {
             // no three-part names here (Azure SQL): the connection's database is the one
-            let sql = format!("SELECT DISTINCT TOP ({}) CAST({col} AS NVARCHAR(4000)) AS v FROM {}.{} WHERE {col} IS NOT NULL ORDER BY v", limit.max(1), br(&obj.schema), br(&obj.name));
-            conn.query_rows(&sql).await?
+            conn.query_rows(&build(format!("{}.{}", br(&obj.schema), br(&obj.name)))).await?
         }
         Err(e) => return Err(e),
     };
@@ -457,7 +458,23 @@ pub(crate) async fn load_catalog(conn: &mut MssqlConnection, database: &str) -> 
         let ordinal = list.len();
         list.push(column_from_row(r, 1, ordinal));
     }
-    Ok(DatabaseCatalog { database: db, schemas, objects, columns, refreshed_at: Some(chrono::Utc::now()) })
+    // foreign keys, one row per column pair (a failure leaves them out, nothing else)
+    let fk_rows = query_in_db(conn, &db, |p| {
+        format!(
+            "SELECT fk.name, ps.name, pt.name, pc.name, rs.name, rt.name, rc.name \
+             FROM {p}sys.foreign_keys fk JOIN {p}sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+             JOIN {p}sys.objects pt ON pt.object_id = fk.parent_object_id JOIN {p}sys.schemas ps ON ps.schema_id = pt.schema_id \
+             JOIN {p}sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id \
+             JOIN {p}sys.objects rt ON rt.object_id = fk.referenced_object_id JOIN {p}sys.schemas rs ON rs.schema_id = rt.schema_id \
+             JOIN {p}sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id \
+             ORDER BY fk.object_id, fkc.constraint_column_id"
+        )
+    })
+    .await
+    .unwrap_or_default();
+    let s = |r: &_, i| cell_string(r, i).unwrap_or_default();
+    let foreign_keys = crate::postgres::fold_foreign_keys(fk_rows.iter().map(|r| (s(r, 0), s(r, 1), s(r, 2), s(r, 3), s(r, 4), s(r, 5), s(r, 6))));
+    Ok(DatabaseCatalog { database: db, schemas, objects, columns, refreshed_at: Some(chrono::Utc::now()), foreign_keys, format: 0 })
 }
 
 /// `sys.sql_modules.definition` for a module object.

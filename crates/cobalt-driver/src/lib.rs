@@ -155,6 +155,13 @@ pub trait Connection: Send {
         let _ = (obj, column, limit);
         Err(DriverError::Unsupported("distinct_values"))
     }
+
+    /// Like [`Connection::distinct_values`], but reading only the first `scan` rows of the table,
+    /// so the cost is bounded on a large table (completion asks for these on its own).
+    async fn sample_values(&mut self, obj: &ObjectRef, column: &str, limit: usize, scan: usize) -> Result<Vec<String>> {
+        let _ = scan;
+        self.distinct_values(obj, column, limit).await
+    }
     /// Row count and reserved size of a table. May be unsupported on an engine.
     async fn table_stats(&mut self, obj: &ObjectRef) -> Result<TableStats> {
         let _ = obj;

@@ -12,6 +12,13 @@ use std::sync::RwLock;
 /// The user's snippets (`snippets.toml` in the config folder), loaded by the app and reloaded
 /// when the file changes. Global because completion runs deep inside the editor widget.
 pub static USER_SNIPPETS: RwLock<Vec<UserSnippet>> = RwLock::new(Vec::new());
+/// The completion switches from Settings (set each frame by the app).
+pub static COMPLETION_OPTIONS: RwLock<cobalt_sql::CompletionOptions> = RwLock::new(cobalt_sql::CompletionOptions { joins: true, values: true, alias_style: cobalt_sql::AliasStyle::Initials, alias_on_table: false });
+
+/// Completion switches from the editor settings.
+pub fn completion_options(e: &cobalt_core::EditorSettings) -> cobalt_sql::CompletionOptions {
+    cobalt_sql::CompletionOptions { joins: e.completion_joins, values: e.completion_values, alias_style: cobalt_sql::AliasStyle::parse(&e.alias_style), alias_on_table: e.alias_on_table_insert }
+}
 use super::theme::{Theme, TokenColors};
 use crate::state::{CompletionEntry, CompletionPopup, EditorState, EditorTab, Loadable, PendingEdit};
 use cobalt_core::DatabaseInfo;
@@ -578,7 +585,22 @@ pub fn show_host(ui: &mut Ui, h: &mut EditorHost<'_>, timings: Vec<(u32, String,
                         if matches!(before, Some(c) if c.is_alphanumeric() || c == '_' || c == '.' || c == '@' || c == '#') {
                             let anchor = gpos + widget::caret_rect(galley, h.editor.cursor, row_h).left_bottom().to_vec2();
                             open_completion(h, out.cursor_byte, anchor, before == Some('.'));
+                        } else if matches!(before, Some(' ' | '(' | '\'' | ',')) {
+                            // the data-aware suggestions (joins, values) open on their own here
+                            let anchor = gpos + widget::caret_rect(galley, h.editor.cursor, row_h).left_bottom().to_vec2();
+                            open_completion_data(h, out.cursor_byte, anchor);
                         }
+                    }
+                }
+                // values arrived for the suggestions we were waiting on: show them
+                if let Some((key, at, anchor)) = h.editor.values_wait.clone() {
+                    if h.editor.column_values.contains_key(&key) {
+                        h.editor.values_wait = None;
+                        if at == out.cursor_byte && out.focused && h.editor.completion.is_none() {
+                            open_completion_data(h, at, anchor);
+                        }
+                    } else if at != out.cursor_byte {
+                        h.editor.values_wait = None;
                     }
                 } else if h.editor.completion.is_some() && !out.focused && !focus_pending {
                     h.editor.completion = None;
@@ -596,17 +618,38 @@ pub fn show_host(ui: &mut Ui, h: &mut EditorHost<'_>, timings: Vec<(u32, String,
 
 /// Ctrl+Space or typing: compute completions at the cursor.
 pub fn open_completion(h: &mut EditorHost<'_>, cursor_byte: usize, anchor: Pos2, force: bool) {
+    complete_at(h, cursor_byte, anchor, force, false)
+}
+
+/// After a space, `(`, `'` or `,`: open only when a join or a value leads the list.
+pub fn open_completion_data(h: &mut EditorHost<'_>, cursor_byte: usize, anchor: Pos2) {
+    if h.syntax == Syntax::Dax {
+        return;
+    }
+    complete_at(h, cursor_byte, anchor, false, true)
+}
+
+fn complete_at(h: &mut EditorHost<'_>, cursor_byte: usize, anchor: Pos2, force: bool, data_only: bool) {
     let dbs: Vec<String> = h.databases.get().map(|d| d.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
     let user = USER_SNIPPETS.read().map(|v| v.clone()).unwrap_or_default();
     let c = if h.syntax == Syntax::Dax {
         let req = cobalt_sql::dax::DaxCompletionRequest { text: h.text, cursor: cursor_byte, model: h.model, functions: h.dax_functions, max_items: 60 };
         cobalt_sql::dax::complete_dax(&req)
     } else {
-        let req = cobalt_sql::completion::CompletionRequest { text: h.text, cursor: cursor_byte, catalog: h.catalog, databases: &dbs, max_items: 60, user_snippets: &user, dialect: h.syntax.dialect(), extra_functions: h.local_functions };
+        let options = COMPLETION_OPTIONS.read().map(|o| *o).unwrap_or_default();
+        let req = cobalt_sql::completion::CompletionRequest { text: h.text, cursor: cursor_byte, catalog: h.catalog, databases: &dbs, max_items: 60, user_snippets: &user, dialect: h.syntax.dialect(), extra_functions: h.local_functions, options, column_values: Some(&h.editor.column_values) };
         cobalt_sql::completion::complete(&req)
     };
+    if let Some(vc) = &c.value_column {
+        // ask the app for this column's values; the list reopens when they come
+        if !h.editor.values_loading.contains(&vc.key) {
+            h.editor.values_request = Some(vc.clone());
+        }
+        h.editor.values_wait = Some((vc.key.clone(), cursor_byte, anchor));
+    }
     let prefix_len = c.replace_end.saturating_sub(c.replace_start);
-    if c.items.is_empty() || (!force && prefix_len == 0) {
+    let data = c.items.first().is_some_and(|i| matches!(i.kind, cobalt_sql::CompletionKind::Join | cobalt_sql::CompletionKind::Value));
+    if c.items.is_empty() || (!force && prefix_len == 0 && !data) || (data_only && !data) {
         h.editor.completion = None;
         return;
     }
@@ -635,6 +678,8 @@ fn completion_icon(kind: cobalt_sql::completion::CompletionKind) -> &'static str
         K::Variable => i::AT,
         K::Snippet => i::SCISSORS,
         K::Database => i::DATABASE,
+        K::Join => i::LINK,
+        K::Value => i::QUOTES,
     }
 }
 

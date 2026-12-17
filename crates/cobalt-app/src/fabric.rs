@@ -821,7 +821,7 @@ pub fn load_spark_catalog(state: &mut AppState, cx: &Ctx, workspace_id: &str, la
             let api = cobalt_fabric::TableApiClient::new(tok.clone());
             let dfs = cobalt_fabric::OneLakeClient::new(tok);
             let via_api = src == "table API";
-            let mut cat = cobalt_core::DatabaseCatalog { database: name.clone(), schemas: Vec::new(), objects: Vec::new(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()) };
+            let mut cat = cobalt_core::DatabaseCatalog { database: name.clone(), schemas: Vec::new(), objects: Vec::new(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()), foreign_keys: Vec::new(), format: 0 };
             for (i, t) in tables.iter().enumerate().take(400) {
                 let schema = t.schema.clone().unwrap_or_default();
                 if !schema.is_empty() && !cat.schemas.iter().any(|s| s == &schema) {

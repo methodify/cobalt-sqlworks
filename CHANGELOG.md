@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Joins from foreign keys.** After `JOIN `, IntelliSense offers whole joins to the tables a
+  foreign key links to the ones already in the query, in both directions
+  (`Customers c ON c.CustomerId = o.CustomerId`); after `ON `, the condition alone. They open on
+  their own after the space. *Settings › Editor* picks the alias style (initials, first letter, or
+  none) and can alias plain table picks too. Works on SQL Server, PostgreSQL, SQLite, and DuckDB.
+- **A column's values as you type.** After `col =`, `col IN (`, or inside a quote, IntelliSense
+  offers the column's values as literals (`N'…'` for Unicode columns, numbers bare). They come from
+  up to 100 distinct values in the first 10,000 rows, loaded once per column over the metadata
+  connection, so a large table is never scanned.
+- Each of these can be turned off in *Settings › Editor*.
 - **Plans explain themselves.** Above the plan graph, one sentence says what matters most, and
   below it the findings, ranked: a scan or seek that reads many rows to keep few, key lookups,
   spills to tempdb, implicit conversions, estimates off by 10× or more (reported where the error

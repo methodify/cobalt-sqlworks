@@ -192,6 +192,8 @@ pub enum MetaPurpose {
     ExploreDistinct { tab: TabId, table: String, column: String },
     /// Foreign keys both ways of the table a result set reads (its referenced and related rows).
     GridLinks { tab: TabId, run: RunId, set: usize },
+    /// A column's values for completion in an editor tab.
+    CompletionValues { tab: TabId, key: String },
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -840,6 +842,14 @@ pub struct EditorState {
     pub col: usize,
     pub line: usize,
     pub statement_range: Option<(usize, usize)>,
+    /// Column values loaded for completion (`col = |`), by `cobalt_sql::value_key`.
+    pub column_values: cobalt_sql::ColumnValues,
+    /// Keys being loaded, so a key is asked for once.
+    pub values_loading: std::collections::HashSet<String>,
+    /// A column whose values completion wants; the app takes it and loads them.
+    pub values_request: Option<cobalt_sql::ValueColumn>,
+    /// Reopen the suggestions when these values arrive, if the cursor is still at this byte.
+    pub values_wait: Option<(String, usize, egui::Pos2)>,
 }
 
 pub struct CompletionPopup {
@@ -2404,11 +2414,15 @@ impl AppState {
                 }
             }
             MetaPurpose::Catalog { tab, database } => match result {
-                Ok(R::Catalog(c)) => {
+                Ok(R::Catalog(mut c)) => {
+                    c.format = cobalt_core::CATALOG_FORMAT;
                     let cat = Arc::new(c);
                     if let Some(t) = self.tab_mut(tab) {
                         t.catalog = Some(cat.clone());
                         t.catalog_database = Some(database.clone());
+                        // values belong to the catalog they came with
+                        t.editor.column_values.clear();
+                        t.editor.values_loading.clear();
                     }
                     self.library.server(profile).db_nodes.entry(database.clone()).or_default().catalog = Loadable::Loaded((*cat).clone());
                     out.push(Followup::CacheCatalog { profile, database, catalog: cat });
@@ -2457,6 +2471,21 @@ impl AppState {
                         (Err(e), _) => Loadable::Failed(e),
                         _ => Loadable::Failed("unexpected response".into()),
                     });
+                }
+            }
+            MetaPurpose::CompletionValues { tab, key } => {
+                if let Some(t) = self.tab_mut(tab) {
+                    t.editor.values_loading.remove(&key);
+                    // a failure caches nothing-to-offer, so the column isn't asked for again
+                    let v = match result {
+                        Ok(R::Values(v)) => v,
+                        Err(e) => {
+                            tracing::debug!(error = %e, key, "completion values failed");
+                            Vec::new()
+                        }
+                        _ => Vec::new(),
+                    };
+                    t.editor.column_values.insert(key, v);
                 }
             }
             MetaPurpose::ExploreDistinct { tab, table, column } => {

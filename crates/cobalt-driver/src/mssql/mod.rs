@@ -325,7 +325,12 @@ impl Connection for MssqlConnection {
 
     async fn distinct_values(&mut self, obj: &ObjectRef, column: &str, limit: usize) -> Result<Vec<String>> {
         self.settle().await?;
-        catalog::distinct_values(self, obj, column, limit).await
+        catalog::distinct_values(self, obj, column, limit, None).await
+    }
+
+    async fn sample_values(&mut self, obj: &ObjectRef, column: &str, limit: usize, scan: usize) -> Result<Vec<String>> {
+        self.settle().await?;
+        catalog::distinct_values(self, obj, column, limit, Some(scan)).await
     }
 
     async fn script(&mut self, obj: &ObjectRef, kind: ScriptKind) -> Result<String> {

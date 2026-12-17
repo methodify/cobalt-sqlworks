@@ -1276,15 +1276,31 @@ impl AgentApp for CobaltApp {
             }
             "complete" => {
                 let Some(t) = self.state.active_mut() else { return ActionResult::BadArgs("no active tab".into()) };
+                if let Some(text) = arg_str(args, "set") {
+                    t.text = text;
+                }
                 if let Some(text) = arg_str(args, "append") {
                     t.text.push_str(&text);
                 }
-                let cursor = t.text.len();
-                t.editor.cursor = t.text.chars().count();
+                // `cursor`: a byte offset (default: the end)
+                let cursor = args.and_then(|a| a.get("cursor")).and_then(Value::as_u64).map(|c| c as usize).unwrap_or(t.text.len()).min(t.text.len());
+                t.editor.cursor = t.text[..cursor].chars().count();
                 t.editor.pending_edit = Some(crate::state::PendingEdit::SetCursor(t.editor.cursor));
-                crate::ui::editor::open_completion(&mut t.host(), cursor, egui::pos2(460.0, 120.0), true);
+                // `data: true` opens the way a space or quote does (only for joins / values)
+                if args.and_then(|a| a.get("data")).and_then(Value::as_bool).unwrap_or(false) {
+                    t.editor.completion = None;
+                    crate::ui::editor::open_completion_data(&mut t.host(), cursor, egui::pos2(460.0, 120.0));
+                } else {
+                    crate::ui::editor::open_completion(&mut t.host(), cursor, egui::pos2(460.0, 120.0), true);
+                }
                 let items: Vec<String> = t.editor.completion.as_ref().map(|c| c.items.iter().map(|i| i.label.clone()).collect()).unwrap_or_default();
-                ActionResult::with(&json!({"items": items}))
+                let entries: Vec<Value> = t.editor.completion.as_ref().map(|c| c.items.iter().take(20).map(|i| json!({"label": i.label, "insert": i.insert, "detail": i.detail})).collect()).unwrap_or_default();
+                let range = t.editor.completion.as_ref().map(|c| json!([c.replace_start, c.replace_end]));
+                let waiting = t.editor.values_wait.as_ref().map(|w| w.0.clone());
+                let mut loaded: Vec<String> = t.editor.column_values.keys().cloned().collect();
+                loaded.sort();
+                egui.request_repaint();
+                ActionResult::with(&json!({"items": items, "entries": entries, "range": range, "waiting_values": waiting, "values_loaded": loaded}))
             }
             "press" => {
                 let Some(name) = arg_str(args, "key") else { return ActionResult::BadArgs("key is required".into()) };

@@ -15,7 +15,7 @@ use crate::batches::split_batches;
 use crate::lexer::{tokenize_dialect, Dialect, Token, TokenKind, FUNCTIONS, KEYWORDS, SPARK_FUNCTIONS, SPARK_KEYWORDS, SYSTEM_VARIABLES, TYPES};
 use crate::snippets::SNIPPETS;
 use crate::statements::statement_at;
-use cobalt_core::{quote_ident, ColumnInfo, DatabaseCatalog, ObjectKind, ObjectRef};
+use cobalt_core::{quote_ident, CatalogForeignKey, ColumnInfo, DatabaseCatalog, ObjectKind, ObjectRef};
 
 /// What a completion item represents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,6 +50,11 @@ pub enum CompletionKind {
     Database,
     /// A semantic model's measure (DAX): `insert` is `[Measure]`.
     Measure,
+    /// A whole join from a foreign key: `Customers c ON c.Id = o.CustomerId` after `JOIN`, or
+    /// the condition alone after `ON`.
+    Join,
+    /// A value of the column being compared (`col = |`, `col IN (|`), as a literal.
+    Value,
 }
 
 impl CompletionKind {
@@ -71,11 +76,15 @@ impl CompletionKind {
             CompletionKind::Snippet => "Snippet",
             CompletionKind::Database => "Database",
             CompletionKind::Measure => "Measure",
+            CompletionKind::Join => "Join",
+            CompletionKind::Value => "Value",
         }
     }
 
     fn base_score(&self) -> i32 {
         match self {
+            CompletionKind::Value => 104,
+            CompletionKind::Join => 102,
             CompletionKind::Column => 100,
             CompletionKind::Alias => 95,
             CompletionKind::Variable => 92,
@@ -127,6 +136,107 @@ pub struct CompletionRequest<'a> {
     pub dialect: Dialect,
     /// The local engine's function names (`Dialect::Local`), offered as functions.
     pub extra_functions: &'a [String],
+    /// Switches for the data-aware suggestions.
+    pub options: CompletionOptions,
+    /// Distinct values loaded so far, by [`value_key`].
+    pub column_values: Option<&'a ColumnValues>,
+}
+
+/// How a suggested join names the table it adds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AliasStyle {
+    /// The initials of the name's words: `OrderLines` → `ol`.
+    #[default]
+    Initials,
+    /// The first letter: `OrderLines` → `o`.
+    FirstLetter,
+    /// No alias; columns are qualified by the table name.
+    None,
+}
+
+impl AliasStyle {
+    /// `initials`, `first_letter` or `none` (anything else is initials).
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "first_letter" => AliasStyle::FirstLetter,
+            "none" => AliasStyle::None,
+            _ => AliasStyle::Initials,
+        }
+    }
+}
+
+/// Switches for the suggestions that go beyond names (each can be turned off in Settings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompletionOptions {
+    /// Offer whole joins and ON conditions from foreign keys.
+    pub joins: bool,
+    /// Offer a column's values after `col =` / `col IN (`.
+    pub values: bool,
+    /// How suggested joins alias the table they add.
+    pub alias_style: AliasStyle,
+    /// A table picked after FROM / JOIN gets an alias too.
+    pub alias_on_table: bool,
+}
+
+impl Default for CompletionOptions {
+    fn default() -> Self {
+        Self { joins: true, values: true, alias_style: AliasStyle::Initials, alias_on_table: false }
+    }
+}
+
+/// Distinct values of columns, by [`value_key`].
+pub type ColumnValues = std::collections::HashMap<String, Vec<String>>;
+
+/// The key of a column in [`ColumnValues`]: `schema.table.column`, lower case.
+pub fn value_key(schema: &str, table: &str, column: &str) -> String {
+    format!("{schema}.{table}.{column}").to_lowercase()
+}
+
+/// The column whose values the cursor wants and that aren't loaded yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValueColumn {
+    /// [`value_key`] of the column.
+    pub key: String,
+    /// The table or view.
+    pub object: ObjectRef,
+    /// The column name.
+    pub column: String,
+}
+
+/// The alias a suggested join gives `name` in `style`, avoiding `taken` (lower case) and keywords;
+/// `None` for [`AliasStyle::None`].
+pub fn make_alias(name: &str, style: AliasStyle, taken: &[String]) -> Option<String> {
+    let base: String = match style {
+        AliasStyle::None => return None,
+        AliasStyle::FirstLetter => name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_lowercase().collect()).unwrap_or_else(|| "t".into()),
+        AliasStyle::Initials => {
+            let mut out = String::new();
+            let mut prev: Option<char> = None;
+            let chars: Vec<char> = name.chars().collect();
+            for (i, &c) in chars.iter().enumerate() {
+                let starts = match prev {
+                    None => c.is_alphanumeric(),
+                    Some(p) => {
+                        c.is_alphanumeric()
+                            && (!p.is_alphanumeric()
+                                || (c.is_uppercase() && p.is_lowercase())
+                                || (c.is_uppercase() && p.is_uppercase() && chars.get(i + 1).is_some_and(|n| n.is_lowercase()))
+                                || (c.is_ascii_digit() && !p.is_ascii_digit()))
+                    }
+                };
+                if starts {
+                    out.extend(c.to_lowercase());
+                }
+                prev = Some(c);
+            }
+            if out.is_empty() { "t".into() } else { out }
+        }
+    };
+    let ok = |a: &str| !taken.iter().any(|t| t.eq_ignore_ascii_case(a)) && !crate::lexer::is_keyword(a);
+    if ok(&base) {
+        return Some(base);
+    }
+    (2..100).map(|n| format!("{base}{n}")).find(|a| ok(a))
 }
 
 /// Result of [`complete`]: the items plus the byte range of `text` they replace.
@@ -138,6 +248,9 @@ pub struct Completions {
     pub replace_start: usize,
     /// End of the word being completed (may extend past the cursor).
     pub replace_end: usize,
+    /// Set when the cursor is at a value of a column whose values aren't in
+    /// [`CompletionRequest::column_values`]: load them and ask again.
+    pub value_column: Option<ValueColumn>,
 }
 
 /// Compute completions for the cursor position in `req`.
@@ -176,8 +289,46 @@ pub fn complete(req: &CompletionRequest) -> Completions {
     let prefix_lower = prefix.to_lowercase();
     prefix = prefix_lower;
 
-    let ctx = Ctx::new(text, start, req);
+    // inside a string literal the "word" runs from the quote to the cursor
+    let in_string = tokenize_dialect(text, req.dialect).into_iter().find(|t| t.kind == TokenKind::String && t.start < cursor && (cursor < t.end || !string_closed(t.text(text))));
+    let ctx = Ctx::new(text, in_string.as_ref().map(|t| t.start).unwrap_or(start), req);
+
+    // --- a value of a column: `col = |`, `col IN ('a', |`, inside `'…|'` ------------------
+    let mut value_column = None;
+    let target = if req.options.values { ctx.value_target() } else { None };
+    if in_string.is_some() && target.is_none() {
+        // nothing to offer inside a string that isn't a value
+        return Completions { items: Vec::new(), replace_start: cursor, replace_end: cursor, value_column: None };
+    }
+    let mut values: Vec<CompletionItem> = Vec::new();
+    if let Some((obj, col)) = &target {
+        let key = value_key(&obj.schema, &obj.name, &col.name);
+        match req.column_values.and_then(|m| m.get(&key)) {
+            Some(vals) => {
+                values = vals.iter().map(|v| {
+                    let mut it = item(v.clone(), literal(v, &col.sql_type, req.dialect), CompletionKind::Value, Some(format!("{} value", col.name)));
+                    it.score = 0;
+                    it
+                }).collect();
+            }
+            None => value_column = Some(ValueColumn { key, object: obj.clone(), column: col.name.clone() }),
+        }
+        if let Some(t) = &in_string {
+            // typed text after the quote filters; the whole literal is replaced
+            let open = t.text(text).find('\'').map(|q| t.start + q + 1).unwrap_or(t.start);
+            let typed = text[open.min(cursor)..cursor].to_lowercase();
+            values.retain(|it| it.label.to_lowercase().starts_with(&typed));
+            for it in &mut values {
+                it.score += it.kind.base_score();
+            }
+            let end = if string_closed(t.text(text)) { t.end } else { cursor.max(end) };
+            values.truncate(if req.max_items > 0 { req.max_items } else { usize::MAX });
+            return Completions { items: values, replace_start: t.start, replace_end: end, value_column };
+        }
+    }
+
     let mut items = ctx.gather(&prefix);
+    items.extend(values);
 
     // --- filter, score, rank ------------------------------------------------------
     items.retain(|it| matches_prefix(&it.label, &prefix));
@@ -212,7 +363,35 @@ pub fn complete(req: &CompletionRequest) -> Completions {
             }
         }
     }
-    Completions { items, replace_start: start, replace_end: end }
+    Completions { items, replace_start: start, replace_end: end, value_column }
+}
+
+/// True when a string token has its closing quote.
+fn string_closed(tok: &str) -> bool {
+    let body = tok.trim_start_matches(['N', 'n', 'E', 'e']);
+    if body.len() < 2 || !body.starts_with('\'') || !body.ends_with('\'') {
+        return false;
+    }
+    // an even number of quotes after the opener: `'it''s'` is closed, `'it''` isn't
+    body[1..].matches('\'').count() % 2 == 1
+}
+
+/// `value` written as a literal for a column of `ty`: numbers and booleans bare, text quoted
+/// (`N'…'` for Unicode columns in T-SQL).
+pub fn literal(value: &str, ty: &cobalt_core::SqlType, dialect: Dialect) -> String {
+    use cobalt_core::SqlType as T;
+    let bare_number = (ty.is_numeric() || matches!(ty, T::Bit)) && value.parse::<f64>().is_ok();
+    let bare_bool = matches!(ty, T::Bit) && matches!(value.to_ascii_lowercase().as_str(), "true" | "false") && dialect != Dialect::TSql;
+    if bare_number || bare_bool {
+        return value.to_string();
+    }
+    let quoted = format!("'{}'", value.replace('\'', "''"));
+    let unicode = matches!(ty, T::NChar { .. } | T::NVarChar { .. } | T::NText);
+    if dialect == Dialect::TSql && unicode {
+        format!("N{quoted}")
+    } else {
+        quoted
+    }
 }
 
 fn is_word_byte(b: u8) -> bool {
@@ -326,6 +505,7 @@ struct Ctx<'a> {
     batch: (usize, usize),
     cursor_paren_depth: usize,
     extra_functions: &'a [String],
+    options: CompletionOptions,
 }
 
 impl<'a> Ctx<'a> {
@@ -362,7 +542,7 @@ impl<'a> Ctx<'a> {
             }
         }
         Ctx { text,
-            dialect: req.dialect, extra_functions: req.extra_functions, tokens, before, catalog: req.catalog, databases: req.databases, user_snippets: req.user_snippets, stmt, batch, cursor_paren_depth: depth }
+            dialect: req.dialect, extra_functions: req.extra_functions, options: req.options, tokens, before, catalog: req.catalog, databases: req.databases, user_snippets: req.user_snippets, stmt, batch, cursor_paren_depth: depth }
     }
 
     fn tok(&self, i: usize) -> &Token {
@@ -424,7 +604,22 @@ impl<'a> Ctx<'a> {
         let t0 = self.up(p0);
         match self.tok(p0).kind {
             TokenKind::Keyword => match t0.as_str() {
-                "FROM" | "JOIN" | "APPLY" | "USING" | "MERGE" => self.objects(ObjectFilter::TableSources),
+                "FROM" | "JOIN" => {
+                    let mut v = self.objects(ObjectFilter::TableSources);
+                    if self.options.alias_on_table {
+                        self.add_aliases(&mut v);
+                    }
+                    if t0 == "JOIN" {
+                        v.extend(self.join_items());
+                    }
+                    v
+                }
+                "APPLY" | "USING" | "MERGE" => self.objects(ObjectFilter::TableSources),
+                "ON" => {
+                    let mut v = self.on_items();
+                    v.extend(self.column_context());
+                    v
+                }
                 "INTO" | "UPDATE" | "DELETE" => self.objects(ObjectFilter::TablesViews),
                 "TABLE" if self.prev_is(1, "TRUNCATE") || self.prev_is(1, "ALTER") || self.prev_is(1, "DROP") => {
                     self.objects(ObjectFilter::Tables)
@@ -442,7 +637,7 @@ impl<'a> Ctx<'a> {
                     self.keywords(false)
                 }
                 "GO" => self.statement_start(),
-                "SELECT" | "WHERE" | "ON" | "AND" | "OR" | "BY" | "HAVING" | "WHEN" | "THEN" | "ELSE" | "CASE"
+                "SELECT" | "WHERE" | "AND" | "OR" | "BY" | "HAVING" | "WHEN" | "THEN" | "ELSE" | "CASE"
                 | "DISTINCT" | "TOP" | "NOT" | "IN" | "LIKE" | "BETWEEN" | "RETURN" | "PRINT" | "VALUES" | "IS"
                 | "ALL" | "ANY" | "SOME" | "EXISTS" | "OVER" | "PARTITION" | "ORDER" | "GROUP" | "OUTPUT"
                 | "MATCHED" | "COALESCE" | "IIF" => {
@@ -567,6 +762,186 @@ impl<'a> Ctx<'a> {
     }
 
     // ---------------------------------------------------------------- sources
+
+    // ------------------------------------------------------------ values
+
+    /// The column whose value goes at the cursor: `col = |` (any comparison), `col LIKE |`,
+    /// `col [NOT] IN (… |`. Only catalog tables, and only types whose values read as text.
+    fn value_target(&self) -> Option<(ObjectRef, ColumnInfo)> {
+        let cat = self.catalog?;
+        let p0 = self.prev(0)?;
+        let t0 = self.txt(p0);
+        let mut n = match (self.tok(p0).kind, t0) {
+            (TokenKind::Operator, "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=") => 1,
+            (TokenKind::Keyword, _) if self.up(p0) == "LIKE" => 1,
+            (TokenKind::Punct, "(") => 1,
+            (TokenKind::Punct, ",") => {
+                // back over the literals already in the list to its `(`
+                let mut m = 1;
+                loop {
+                    let i = self.prev(m)?;
+                    match (self.tok(i).kind, self.txt(i)) {
+                        (TokenKind::String | TokenKind::Number, _) | (TokenKind::Punct, ",") => m += 1,
+                        (TokenKind::Keyword, _) if self.up(i) == "NULL" => m += 1,
+                        (TokenKind::Punct, "(") => break m + 1,
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        };
+        if t0 == "(" || t0 == "," {
+            // the list must follow IN
+            if !self.prev_is(n, "IN") {
+                return None;
+            }
+            n += 1;
+        }
+        if self.prev_is(n, "NOT") {
+            n += 1;
+        }
+        let ci = self.prev(n)?;
+        if !(self.tok(ci).kind.is_name() || self.tok(ci).kind == TokenKind::Keyword) {
+            return None;
+        }
+        let col = unquote(self.txt(ci));
+        let qual = if self.prev(n + 1).is_some_and(|d| self.txt(d) == ".") { self.prev(n + 2).map(|q| unquote(self.txt(q))) } else { None };
+        let refs = self.table_refs();
+        let find_col = |r: &TableRef| -> Option<(ObjectRef, ColumnInfo)> {
+            let o = &cat.objects[r.object?];
+            let c = cat.columns.get(&o.object_id?)?.iter().find(|c| c.name.eq_ignore_ascii_case(&col))?;
+            Some((o.clone(), c.clone()))
+        };
+        let found = match &qual {
+            Some(q) => refs.iter().filter(|r| r.matches_name(q) || r.parts.last().is_some_and(|p| p.eq_ignore_ascii_case(q))).find_map(find_col),
+            None => refs.iter().find_map(find_col),
+        }?;
+        let t = &found.1.sql_type;
+        if t.is_binary() || matches!(t, cobalt_core::SqlType::Xml | cobalt_core::SqlType::Geography | cobalt_core::SqlType::Geometry | cobalt_core::SqlType::HierarchyId | cobalt_core::SqlType::Vector { .. } | cobalt_core::SqlType::SqlVariant | cobalt_core::SqlType::Image) {
+            return None;
+        }
+        Some(found)
+    }
+
+    // ------------------------------------------------------------ joins
+
+    /// The significant tokens of the current statement.
+    fn stmt_sig(&self) -> Vec<usize> {
+        (0..self.tokens.len())
+            .filter(|&i| {
+                let t = self.tok(i);
+                !t.kind.is_trivia() && t.start >= self.stmt.0 && t.end <= self.stmt.1
+            })
+            .collect()
+    }
+
+    /// How columns of `r` are written: its alias, else its name.
+    fn qualifier(&self, r: &TableRef) -> String {
+        match &r.alias {
+            Some(a) => self.q(a),
+            None => self.q(r.parts.last().map(String::as_str).unwrap_or("")),
+        }
+    }
+
+    /// Aliases and bare names already used in the statement (a new alias avoids them).
+    fn taken_names(&self, refs: &[TableRef]) -> Vec<String> {
+        refs.iter().flat_map(|r| r.alias.iter().chain(r.parts.last())).cloned().collect()
+    }
+
+    /// Table and view items picked after FROM / JOIN get an alias (`alias_on_table`).
+    fn add_aliases(&self, items: &mut [CompletionItem]) {
+        let refs = self.table_refs();
+        let taken = self.taken_names(&refs);
+        for it in items.iter_mut().filter(|it| matches!(it.kind, CompletionKind::Table | CompletionKind::View) && !it.label.starts_with('#')) {
+            if let Some(a) = make_alias(&it.label, self.options.alias_style, &taken) {
+                it.insert = format!("{} {}", it.insert, self.q(&a));
+            }
+        }
+    }
+
+    /// After `JOIN`: every table a foreign key links to a table already in the statement, as a
+    /// whole join (`Customers c ON c.CustomerId = o.CustomerId`), both directions.
+    fn join_items(&self) -> Vec<CompletionItem> {
+        let Some(cat) = self.catalog else { return Vec::new() };
+        if !self.options.joins || cat.foreign_keys.is_empty() {
+            return Vec::new();
+        }
+        let refs = self.table_refs();
+        let taken = self.taken_names(&refs);
+        let mut v = Vec::new();
+        for r in &refs {
+            let Some(idx) = r.object else { continue };
+            let here = &cat.objects[idx];
+            let old_q = self.qualifier(r);
+            for fk in &cat.foreign_keys {
+                for (t_schema, t_name, here_cols, t_cols) in fk_ends(fk, here) {
+                    let Some(t) = cat.objects.iter().find(|o| matches!(o.kind, ObjectKind::Table | ObjectKind::View | ObjectKind::Synonym) && same_table(o, t_schema, t_name)) else { continue };
+                    let alias = make_alias(&t.name, self.options.alias_style, &taken);
+                    let new_q = alias.as_deref().map(|a| self.q(a)).unwrap_or_else(|| self.q(&t.name));
+                    let cond = self.condition(&new_q, t_cols, &old_q, here_cols);
+                    let head = match &alias {
+                        Some(a) => format!("{} {}", qualified_insert(t, self.dialect), self.q(a)),
+                        None => qualified_insert(t, self.dialect),
+                    };
+                    let label = match &alias {
+                        Some(a) => format!("{} {} ON {cond}", t.name, self.q(a)),
+                        None => format!("{} ON {cond}", t.name),
+                    };
+                    v.push(item(label, format!("{head} ON {cond}"), CompletionKind::Join, Some(format!("Join · {}", fk.name))));
+                }
+            }
+        }
+        v
+    }
+
+    /// After `JOIN t a ON`: the conditions of the foreign keys between `t` and the tables
+    /// already in the statement.
+    fn on_items(&self) -> Vec<CompletionItem> {
+        let Some(cat) = self.catalog else { return Vec::new() };
+        if !self.options.joins || cat.foreign_keys.is_empty() {
+            return Vec::new();
+        }
+        // the JOIN this ON belongs to: a few tokens back, before any other clause
+        let mut join_at = None;
+        for n in 1..12 {
+            let Some(i) = self.prev(n) else { break };
+            match self.up(i).as_str() {
+                "JOIN" => {
+                    join_at = Some(i);
+                    break;
+                }
+                "ON" | "WHERE" | "FROM" | "SELECT" | "SET" | "USING" => break,
+                _ => {}
+            }
+        }
+        let Some(j) = join_at else { return Vec::new() };
+        let sig = self.stmt_sig();
+        let Some(pos) = sig.iter().position(|&x| x == j) else { return Vec::new() };
+        let mut k = pos + 1;
+        let Some(new) = self.parse_source(&sig, &mut k, &[]) else { return Vec::new() };
+        let Some(nidx) = new.object else { return Vec::new() };
+        let here = &cat.objects[nidx];
+        let new_q = self.qualifier(&new);
+        let mut v = Vec::new();
+        for r in self.table_refs().iter().filter(|r| r.object.is_some() && !(r.alias == new.alias && r.parts == new.parts)) {
+            let other = &cat.objects[r.object.unwrap_or_default()];
+            let old_q = self.qualifier(r);
+            for fk in &cat.foreign_keys {
+                for (t_schema, t_name, here_cols, t_cols) in fk_ends(fk, here) {
+                    if same_table(other, t_schema, t_name) {
+                        let cond = self.condition(&new_q, here_cols, &old_q, t_cols);
+                        v.push(item(cond.clone(), cond, CompletionKind::Join, Some(format!("Foreign key {}", fk.name))));
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    /// `a.x = b.y AND a.z = b.w`.
+    fn condition(&self, a: &str, a_cols: &[String], b: &str, b_cols: &[String]) -> String {
+        a_cols.iter().zip(b_cols).map(|(x, y)| format!("{a}.{} = {b}.{}", self.q(x), self.q(y))).collect::<Vec<_>>().join(" AND ")
+    }
 
     fn statement_start(&self) -> Vec<CompletionItem> {
         self.keywords(true)
@@ -1071,6 +1446,24 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// True when `o` is `schema.name` (an empty schema on either side matches any).
+fn same_table(o: &ObjectRef, schema: &str, name: &str) -> bool {
+    o.name.eq_ignore_ascii_case(name) && (schema.is_empty() || o.schema.is_empty() || o.schema.eq_ignore_ascii_case(schema))
+}
+
+/// The ends of `fk` seen from table `o`: (other schema, other name, `o`'s columns, the other's
+/// columns). Two entries for a key from a table to itself.
+fn fk_ends<'f>(fk: &'f CatalogForeignKey, o: &ObjectRef) -> Vec<(&'f str, &'f str, &'f [String], &'f [String])> {
+    let mut v = Vec::new();
+    if same_table(o, &fk.schema, &fk.table) {
+        v.push((fk.ref_schema.as_str(), fk.ref_table.as_str(), fk.columns.as_slice(), fk.ref_columns.as_slice()));
+    }
+    if same_table(o, &fk.ref_schema, &fk.ref_table) {
+        v.push((fk.schema.as_str(), fk.table.as_str(), fk.ref_columns.as_slice(), fk.columns.as_slice()));
+    }
+    v
+}
+
 fn object_detail(o: &ObjectRef) -> String {
     if o.schema.eq_ignore_ascii_case("dbo") {
         o.kind.label().to_string()
@@ -1148,13 +1541,146 @@ mod tests {
         add("sales", "fn_OrdersFor", ObjectKind::TableFunction, 6, &[("OrderId", SqlType::Int)]);
         add("dbo", "fn_Tax", ObjectKind::ScalarFunction, 7, &[]);
         add("dbo", "OrderLineType", ObjectKind::TableType, 8, &[]);
+        let fk = |name: &str, s: &str, t: &str, c: &[&str], rs: &str, rt: &str, rc: &[&str]| CatalogForeignKey {
+            name: name.into(), schema: s.into(), table: t.into(), columns: c.iter().map(|x| x.to_string()).collect(),
+            ref_schema: rs.into(), ref_table: rt.into(), ref_columns: rc.iter().map(|x| x.to_string()).collect(),
+        };
+        cat.foreign_keys.push(fk("FK_Orders_Customers", "sales", "Orders", &["CustomerId"], "dbo", "Customers", &["CustomerId"]));
+        cat.foreign_keys.push(fk("FK_Lines_Orders", "sales", "Order Lines", &["OrderId"], "sales", "Orders", &["OrderId"]));
         cat
+    }
+
+    fn with_options(text_with_marker: &str, options: CompletionOptions) -> Completions {
+        let cursor = text_with_marker.find('|').expect("marker");
+        let text = text_with_marker.replacen('|', "", 1);
+        let cat = catalog();
+        complete(&CompletionRequest { text: &text, cursor, catalog: Some(&cat), databases: &[], max_items: 0, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[], options, column_values: None })
+    }
+
+    #[test]
+    fn aliases_by_style() {
+        assert_eq!(make_alias("OrderLines", AliasStyle::Initials, &[]).as_deref(), Some("ol"));
+        assert_eq!(make_alias("Order Lines", AliasStyle::Initials, &[]).as_deref(), Some("ol"));
+        assert_eq!(make_alias("order_lines", AliasStyle::Initials, &[]).as_deref(), Some("ol"));
+        assert_eq!(make_alias("HTTPLog", AliasStyle::Initials, &[]).as_deref(), Some("hl"));
+        assert_eq!(make_alias("Customers", AliasStyle::Initials, &["c".into()]).as_deref(), Some("c2"));
+        assert_eq!(make_alias("OrderLines", AliasStyle::FirstLetter, &[]).as_deref(), Some("o"));
+        assert_eq!(make_alias("OrderNotes", AliasStyle::Initials, &[]).as_deref(), Some("on2"), "a keyword alias gets a number");
+        assert_eq!(make_alias("Customers", AliasStyle::None, &[]), None);
+    }
+
+    #[test]
+    fn join_offers_whole_joins_both_directions() {
+        let c = at("SELECT * FROM sales.Orders o JOIN |");
+        let joins: Vec<_> = c.items.iter().filter(|i| i.kind == CompletionKind::Join).collect();
+        let ins: Vec<&str> = joins.iter().map(|i| i.insert.as_str()).collect();
+        assert!(ins.contains(&"Customers c ON c.CustomerId = o.CustomerId"), "{ins:?}");
+        assert!(ins.contains(&"sales.[Order Lines] ol ON ol.OrderId = o.OrderId"), "{ins:?}");
+        // joins rank above plain tables
+        assert_eq!(c.items[0].kind, CompletionKind::Join, "{:?}", labels(&c));
+        // the label starts with the table name, so typing filters it
+        let c = at("SELECT * FROM sales.Orders o JOIN cu|");
+        assert_eq!(c.items[0].insert, "Customers c ON c.CustomerId = o.CustomerId");
+    }
+
+    #[test]
+    fn join_without_alias_qualifies_by_name_and_avoids_taken_aliases() {
+        let c = with_options("SELECT * FROM dbo.Customers JOIN |", CompletionOptions { alias_style: AliasStyle::None, ..Default::default() });
+        let j: Vec<&str> = c.items.iter().filter(|i| i.kind == CompletionKind::Join).map(|i| i.insert.as_str()).collect();
+        assert_eq!(j, vec!["sales.Orders ON Orders.CustomerId = Customers.CustomerId"]);
+        let c = at("SELECT * FROM sales.Orders c JOIN |");
+        assert!(c.items.iter().any(|i| i.insert == "Customers c2 ON c2.CustomerId = c.CustomerId"), "{:?}", labels(&c));
+    }
+
+    #[test]
+    fn on_offers_the_condition() {
+        let c = at("SELECT * FROM sales.Orders o JOIN dbo.Customers cu ON |");
+        assert_eq!(c.items[0].kind, CompletionKind::Join);
+        assert_eq!(c.items[0].insert, "cu.CustomerId = o.CustomerId");
+        // other columns still follow
+        assert!(!of_kind(&c, CompletionKind::Column).is_empty());
+    }
+
+    fn with_values(text_with_marker: &str, vals: &ColumnValues) -> Completions {
+        let cursor = text_with_marker.find('|').expect("marker");
+        let text = text_with_marker.replacen('|', "", 1);
+        let cat = catalog();
+        complete(&CompletionRequest { text: &text, cursor, catalog: Some(&cat), databases: &[], max_items: 0, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[], options: CompletionOptions::default(), column_values: Some(vals) })
+    }
+
+    #[test]
+    fn value_contexts_ask_for_the_column() {
+        let empty = ColumnValues::new();
+        for t in ["SELECT * FROM Customers WHERE Name = |", "SELECT * FROM Customers c WHERE c.Name <> |", "SELECT * FROM Customers WHERE Name IN (|", "SELECT * FROM Customers WHERE Name NOT IN ('a', |", "SELECT * FROM Customers WHERE Name LIKE |", "SELECT * FROM Customers WHERE Name = '|'", "UPDATE Customers SET Name = |"] {
+            let c = with_values(t, &empty);
+            let vc = c.value_column.unwrap_or_else(|| panic!("no value column for {t}"));
+            assert_eq!(vc.key, "dbo.customers.name", "{t}");
+            assert_eq!(vc.column, "Name");
+        }
+        for t in ["SELECT * FROM Customers WHERE Name = x AND |", "SELECT * FROM Customers WHERE |", "SELECT COUNT(|", "SELECT * FROM Customers WHERE Nope = |"] {
+            assert!(with_values(t, &empty).value_column.is_none(), "{t}");
+        }
+        // switched off
+        let cat = catalog();
+        let c = complete(&CompletionRequest { text: "SELECT * FROM Customers WHERE Name = ", cursor: 37, catalog: Some(&cat), databases: &[], max_items: 0, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[], options: CompletionOptions { values: false, ..Default::default() }, column_values: None });
+        assert!(c.value_column.is_none());
+    }
+
+    #[test]
+    fn loaded_values_rank_first_as_literals() {
+        let mut vals = ColumnValues::new();
+        vals.insert("dbo.customers.name".into(), vec!["Ann".into(), "O'Brien".into()]);
+        vals.insert("sales.orders.customerid".into(), vec!["1".into(), "2".into()]);
+        let c = with_values("SELECT * FROM Customers WHERE Name = |", &vals);
+        assert!(c.value_column.is_none());
+        assert_eq!(c.items[0].kind, CompletionKind::Value);
+        let ins: Vec<&str> = c.items.iter().filter(|i| i.kind == CompletionKind::Value).map(|i| i.insert.as_str()).collect();
+        assert_eq!(ins, vec!["N'Ann'", "N'O''Brien'"]);
+        let c = with_values("SELECT * FROM sales.Orders o WHERE o.CustomerId IN (1, |", &vals);
+        assert_eq!(c.items[0].insert, "1");
+        // inside a quote: only values, filtered by what's typed, replacing the whole literal
+        // an open quote at the end of the text
+        let c = with_values("SELECT * FROM Customers WHERE Name = 'An|", &vals);
+        assert_eq!(labels(&c), vec!["Ann"]);
+        let text = "SELECT * FROM Customers WHERE Name = 'o|'";
+        let c = with_values(text, &vals);
+        assert_eq!(labels(&c), vec!["O'Brien"]);
+        let t = text.replacen('|', "", 1);
+        assert_eq!(&t[c.replace_start..c.replace_end], "'o'");
+        // inside an unrelated string: nothing
+        assert!(with_values("SELECT 'abc|'", &vals).items.is_empty());
+    }
+
+    #[test]
+    fn literals_by_type() {
+        use cobalt_core::SqlType as T;
+        assert_eq!(literal("42", &T::Int, Dialect::TSql), "42");
+        assert_eq!(literal("x", &T::VarChar { len: None }, Dialect::TSql), "'x'");
+        assert_eq!(literal("x", &T::NVarChar { len: None }, Dialect::Postgres), "'x'");
+        assert_eq!(literal("true", &T::Bit, Dialect::Postgres), "true");
+        assert_eq!(literal("2024-01-02", &T::Date, Dialect::TSql), "'2024-01-02'");
+        assert!(string_closed("'a''b'") && !string_closed("'a''") && !string_closed("'") && string_closed("N'x'"));
+    }
+
+    #[test]
+    fn joins_switch_off() {
+        let off = CompletionOptions { joins: false, ..Default::default() };
+        assert!(with_options("SELECT * FROM sales.Orders o JOIN |", off).items.iter().all(|i| i.kind != CompletionKind::Join));
+        assert!(with_options("SELECT * FROM sales.Orders o JOIN Customers c ON |", off).items.iter().all(|i| i.kind != CompletionKind::Join));
+    }
+
+    #[test]
+    fn alias_on_table_insert() {
+        let c = with_options("SELECT * FROM |", CompletionOptions { alias_on_table: true, ..Default::default() });
+        assert!(c.items.iter().any(|i| i.label == "Customers" && i.insert == "Customers c"), "{:?}", c.items.iter().map(|i| &i.insert).collect::<Vec<_>>());
+        let c = at("SELECT * FROM |");
+        assert!(c.items.iter().any(|i| i.label == "Customers" && i.insert == "Customers"));
     }
 
     fn run(text: &str, cursor: usize) -> Completions {
         let cat = catalog();
         let dbs = vec!["master".to_string(), "Shop".to_string()];
-        complete(&CompletionRequest { text, cursor, catalog: Some(&cat), databases: &dbs, max_items: 0, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[] })
+        complete(&CompletionRequest { text, cursor, catalog: Some(&cat), databases: &dbs, max_items: 0, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[], options: CompletionOptions::default(), column_values: None })
     }
 
     /// Complete at the `|` marker.
@@ -1178,7 +1704,7 @@ mod tests {
         cat.objects.push(ObjectRef { database: "local".into(), schema: "scratch".into(), name: "orders_snapshot".into(), kind: ObjectKind::Table, object_id: Some(2) });
         cat.objects.push(ObjectRef { database: "local".into(), schema: "scratch".into(), name: "Mixed Case".into(), kind: ObjectKind::Table, object_id: Some(3) });
         cat.columns.insert(2, vec![ColumnInfo::new("countryOrRegion", SqlType::NVarChar { len: None }, true, 0)]);
-        let req = |text: &str, cursor: usize| complete(&CompletionRequest { text, cursor, catalog: Some(&cat), databases: &[], max_items: 0, user_snippets: &[], dialect: Dialect::Local, extra_functions: &[] });
+        let req = |text: &str, cursor: usize| complete(&CompletionRequest { text, cursor, catalog: Some(&cat), databases: &[], max_items: 0, user_snippets: &[], dialect: Dialect::Local, extra_functions: &[], options: CompletionOptions::default(), column_values: None });
         let c = req("SELECT * FROM scratch.ord", 25);
         // after a typed `scratch.` only the name is inserted (never the whole dotted name, quoted)
         let item = c.items.iter().find(|i| i.label == "orders_snapshot").expect("the scratch table is offered");
@@ -1390,11 +1916,11 @@ mod tests {
         let text = "SELECT o.| FROM sales.Orders o";
         let cursor = text.find('|').unwrap();
         let text = text.replacen('|', "", 1);
-        let c = complete(&CompletionRequest { text: &text, cursor, catalog: None, databases: &[], max_items: 5, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[] });
+        let c = complete(&CompletionRequest { text: &text, cursor, catalog: None, databases: &[], max_items: 5, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[], options: CompletionOptions::default(), column_values: None });
         assert!(c.items.is_empty());
-        let c = complete(&CompletionRequest { text: "((( 'x ;; [[ /* @", cursor: 17, catalog: None, databases: &[], max_items: 5, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[] });
+        let c = complete(&CompletionRequest { text: "((( 'x ;; [[ /* @", cursor: 17, catalog: None, databases: &[], max_items: 5, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[], options: CompletionOptions::default(), column_values: None });
         assert!(c.items.len() <= 5);
-        let c = complete(&CompletionRequest { text: "sel", cursor: 99, catalog: None, databases: &[], max_items: 3, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[] });
+        let c = complete(&CompletionRequest { text: "sel", cursor: 99, catalog: None, databases: &[], max_items: 3, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[], options: CompletionOptions::default(), column_values: None });
         assert_eq!(c.items.len(), 3);
         assert_eq!((c.replace_start, c.replace_end), (0, 3));
     }
@@ -1424,7 +1950,7 @@ mod tests {
         let b = at("SELECT | FROM dbo.Customers");
         assert_eq!(a, b);
         let cat = catalog();
-        let c = complete(&CompletionRequest { text: "SELECT ", cursor: 7, catalog: Some(&cat), databases: &[], max_items: 4, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[] });
+        let c = complete(&CompletionRequest { text: "SELECT ", cursor: 7, catalog: Some(&cat), databases: &[], max_items: 4, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[], options: CompletionOptions::default(), column_values: None });
         assert_eq!(c.items.len(), 4);
     }
 

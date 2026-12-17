@@ -468,11 +468,16 @@ impl Connection for SqliteConnection {
 
     async fn load_catalog(&mut self, database: &str) -> Result<DatabaseCatalog> {
         let objects = self.list_objects(database).await?;
-        let mut cat = DatabaseCatalog { database: database.to_string(), schemas: Vec::new(), objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()) };
+        let mut cat = DatabaseCatalog { database: database.to_string(), schemas: Vec::new(), objects: objects.clone(), columns: Default::default(), refreshed_at: Some(chrono::Utc::now()), foreign_keys: Vec::new(), format: 0 };
         for o in &objects {
             if let Some(id) = o.object_id {
                 if let Ok(cols) = self.list_columns(o).await {
                     cat.columns.insert(id, cols);
+                }
+            }
+            if o.kind == ObjectKind::Table {
+                if let Ok(keys) = self.list_keys(o).await {
+                    cat.foreign_keys.extend(cobalt_core::CatalogForeignKey::from_keys(o, &keys));
                 }
             }
         }
@@ -506,6 +511,11 @@ impl Connection for SqliteConnection {
     async fn distinct_values(&mut self, obj: &ObjectRef, column: &str, limit: usize) -> Result<Vec<String>> {
         let (t, c) = (obj.name.clone(), column.to_string());
         self.query_rows(format!("SELECT DISTINCT CAST({c} AS TEXT) FROM {t} WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}", limit.max(1), c = q(&c), t = q(&t)), |r| r.get::<_, String>(0)).await
+    }
+
+    async fn sample_values(&mut self, obj: &ObjectRef, column: &str, limit: usize, scan: usize) -> Result<Vec<String>> {
+        let (t, c) = (obj.name.clone(), column.to_string());
+        self.query_rows(format!("SELECT DISTINCT CAST({c} AS TEXT) FROM (SELECT {c} FROM {t} LIMIT {}) WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}", scan.max(1), limit.max(1), c = q(&c), t = q(&t)), |r| r.get::<_, String>(0)).await
     }
 }
 

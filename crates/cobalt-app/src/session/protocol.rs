@@ -88,6 +88,8 @@ pub enum MetadataRequest {
     TableStats { obj: ObjectRef },
     /// Distinct values of a column (the Explore filter picker).
     DistinctValues { obj: ObjectRef, column: String, limit: usize },
+    /// Distinct values among the first `scan` rows (completion's values; bounded cost).
+    SampleValues { obj: ObjectRef, column: String, limit: usize, scan: usize },
     /// A table's foreign keys both ways (the grid's referenced and related rows).
     TableLinks { obj: ObjectRef },
 }

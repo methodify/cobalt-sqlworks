@@ -210,6 +210,42 @@ pub struct DatabaseCatalog {
     #[serde(default)]
     pub columns: std::collections::HashMap<i32, Vec<ColumnInfo>>,
     pub refreshed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Every foreign key in the database (completion writes JOIN conditions from them).
+    #[serde(default)]
+    pub foreign_keys: Vec<CatalogForeignKey>,
+    /// [`CATALOG_FORMAT`] when the app received it; a cached catalog of an older format is
+    /// reloaded rather than used as fresh (it lacks what newer loads carry).
+    #[serde(default)]
+    pub format: u32,
+}
+
+/// The current catalog format: 1 added `foreign_keys`.
+pub const CATALOG_FORMAT: u32 = 1;
+
+/// A foreign key: `schema.table (columns)` references `ref_schema.ref_table (ref_columns)`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogForeignKey {
+    pub name: String,
+    pub schema: String,
+    pub table: String,
+    pub columns: Vec<String>,
+    pub ref_schema: String,
+    pub ref_table: String,
+    pub ref_columns: Vec<String>,
+}
+
+impl CatalogForeignKey {
+    /// Foreign keys from a table's `list_keys` (engines that list them per table).
+    pub fn from_keys(table: &ObjectRef, keys: &[KeyInfo]) -> Vec<Self> {
+        keys.iter()
+            .filter(|k| k.kind == KeyKind::ForeignKey)
+            .filter_map(|k| {
+                let (r, cols) = k.references.as_ref()?;
+                Some(Self { name: k.name.clone(), schema: table.schema.clone(), table: table.name.clone(), columns: k.columns.clone(), ref_schema: r.schema.clone(), ref_table: r.name.clone(), ref_columns: cols.clone() })
+            })
+            .filter(|f| !f.columns.is_empty() && f.columns.len() == f.ref_columns.len())
+            .collect()
+    }
 }
 
 impl DatabaseCatalog {

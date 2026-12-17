@@ -208,7 +208,7 @@ fn finish(mut cands: Vec<Candidate>, prefix: &str, start: usize, end: usize, max
     if max_items > 0 && items.len() > max_items {
         items.truncate(max_items);
     }
-    Completions { items, replace_start: start, replace_end: end }
+    Completions { items, replace_start: start, replace_end: end, value_column: None }
 }
 
 fn table_detail(t: &cobalt_core::tabular::Table) -> String {
@@ -244,7 +244,7 @@ pub fn complete_dax(req: &DaxCompletionRequest) -> Completions {
         cursor -= 1;
     }
     match context(text, cursor) {
-        Context::Nothing => Completions { items: Vec::new(), replace_start: cursor, replace_end: cursor },
+        Context::Nothing => Completions { items: Vec::new(), replace_start: cursor, replace_end: cursor, value_column: None },
         Context::Table { prefix, start, end } => {
             let mut cands = Vec::new();
             if let Some(model) = req.model {
