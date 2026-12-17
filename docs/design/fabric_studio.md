@@ -1,0 +1,109 @@
+# Fabric Studio for Cobalt (Slate 5)
+
+Status: designed 2026-12-17; building.
+
+The Fabric panel today finds SQL items, notebooks, and semantic models and opens them. Fabric
+Studio answers the questions people ask about a workspace as a whole: what is in it, what feeds
+what, whether a lakehouse's SQL endpoint matches its tables, and which queries cost the most. Every
+answer is a result set in a tab, so the grid, filters, exports, **Copy as Markdown**, charts, and
+pivot work on it without new UI.
+
+Everything in this slate reads. Nothing creates, changes, or deletes a Fabric item, and the
+verification runs against a real work tenant on that basis.
+
+## 1. Workspace inventory (slice A)
+
+**Where:** a workspace's menu in the Fabric panel, **Inventory**; the panel's menu, **Inventory of
+every workspace**.
+
+**What:** one row per item (`GET /workspaces/{id}/items`, every type, paged):
+
+| Column | From |
+|---|---|
+| Workspace | the workspace's name |
+| Folder | the folder path (`/Finance/Daily`), from the folders listing |
+| Item | display name |
+| Type | Fabric's item type (`Lakehouse`, `DataPipeline`, `Report`…) |
+| In Cobalt | what Cobalt does with the type: Query (SQL items), Spark SQL (lakehouses), Notebook, DAX and Explore (semantic models), or nothing |
+| Description | the item's description |
+| Id | the item id |
+
+The tab's title is `Inventory · <workspace>`. A failed workspace (no access, throttled) becomes a
+row with the error in **Description**, so a tenant-wide inventory never stops halfway.
+
+## 2. Lineage (slice B)
+
+**Where:** the workspace menu, **Lineage**.
+
+**How:** Fabric has no public lineage API for every item type, but most items' definitions name
+what they use. For each item whose type has a definition (Notebook, DataPipeline, Report,
+SemanticModel, SparkJobDefinition, Dataflow, CopyJob, and others), Cobalt calls `getDefinition`.
+This is a read, even though the API uses POST. Four calls run at a time. Cobalt decodes each part
+and looks for:
+
+- **Item ids.** Any GUID in the text that is the id of an item in a loaded workspace. A SQL
+  analytics endpoint's id counts as its lakehouse. This covers a notebook's default and known
+  lakehouses, a pipeline's activities (`notebookId`, `artifactId`, `pipelineId`), a report's
+  `pbiModelDatabaseName`, and a Direct Lake model's OneLake path.
+- **Paths by name.** A report's `datasetReference.byPath` (`../Sales.SemanticModel`) names a model
+  in the same workspace.
+
+The result has one row per edge: **From**, **From type**, **To**, **To type**, **To workspace**,
+and **Found in** (the definition part). Items whose definition can't be read (no permission, a
+protected label, an unsupported type) are listed once with the reason. A graph view is left for
+later; the table answers "what uses this lakehouse" with a filter.
+
+## 3. SQL endpoint drift (slice C)
+
+**Where:** a lakehouse's menu, **Check SQL endpoint drift**.
+
+**How:** two catalogs of the same lakehouse:
+
+- The Delta side: the tables and columns from Fabric's table API, or from each table's Delta log
+  on OneLake. This is the reader the Spark SQL completion catalog already uses.
+- The SQL side: the SQL analytics endpoint's catalog, loaded over the item's metadata connection
+  (the inline object explorer's connection).
+
+The result has one row per difference: **Schema**, **Table**, **Column**, **Delta type**, **SQL
+type**, and **Finding**:
+
+- `table missing in SQL endpoint` (not synced yet, or a type the endpoint can't show)
+- `table only in SQL endpoint` (dropped from the lakehouse; the endpoint hasn't caught up)
+- `column missing in SQL endpoint` or `column only in SQL endpoint`
+- `type differs`, only when the SQL type isn't the documented mapping of the Delta type
+  (`string` → `varchar(8000)`, `long` → `bigint`, `timestamp` → `datetime2(6)`, and so on)
+
+A clean lakehouse shows one row, "No drift in N tables." Cobalt doesn't trigger the endpoint's
+metadata sync, because that API writes.
+
+## 4. Query Insights (slice D)
+
+**Where:** a warehouse's, lakehouse's, or SQL database's menu, **Recent queries**, **Long-running
+queries**, and **Frequent queries**.
+
+**How:** a query tab on the item with SQL over `queryinsights.exec_requests_history`,
+`long_running_queries`, or `frequently_run_queries`, run at once. The query is ordinary SQL you can
+change. The recent queries show the last 24 hours, slowest first: start time, duration, status,
+rows, the login, the label, and the command text. A cell's command text opens in a new query tab on
+the same item through the grid's context menu (**Open as query**).
+
+## 5. Capacity
+
+A workspace row already shows its capacity's SKU when `Capacity.Read.All` is granted. Studio adds
+the capacity's state (Active, Paused) to the inventory's header text when it is known. Capacity
+usage in CU (the Capacity Metrics app's model) is left for later.
+
+## 6. Switch
+
+*Settings › Advanced › Features › Fabric Studio* (default on) hides the Studio entries from the
+menus. Each report is on demand, so the switch is for when a Fabric API change breaks one.
+
+## 7. Agent
+
+`fabric_studio {action: inventory|lineage|drift|insights, workspace?, item?, kind?}` starts a report;
+the tab's result sets come back through `state` and `views`.
+
+## 8. Slices
+
+A inventory, B lineage, C drift, D Query Insights and the switch. Each slice is checked against the
+founder's work tenant, read-only, after he has signed in.
