@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 — 2026-12-16
 
 - **Joins from foreign keys.** After `JOIN `, IntelliSense offers whole joins to the tables a
   foreign key links to the ones already in the query, in both directions
