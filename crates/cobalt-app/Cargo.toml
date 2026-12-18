@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
 default-run = "cobalt"
 
 [[bin]]
@@ -15,7 +17,7 @@ path = "src/main.rs"
 default = []
 # Dev only: compile the egui_agent control channel in (`--features agent`; inert unless
 # COBALT_AGENT=1). Release builds never include it.
-agent = ["dep:egui_agent", "dep:egui_agent_macros", "cobalt-workbench/agent"]
+agent = ["dep:egui_agent", "cobalt-workbench/agent"]
 
 [dependencies]
 sha2.workspace = true
@@ -50,7 +52,6 @@ egui_plot.workspace = true
 egui-notify.workspace = true
 egui-phosphor.workspace = true
 egui_agent = { workspace = true, optional = true }
-egui_agent_macros = { workspace = true, optional = true }
 
 arrow.workspace = true
 parquet.workspace = true
@@ -73,7 +74,6 @@ tracing-subscriber.workspace = true
 # turns the eframe / egui-wgpu profiling scopes into tracing spans (COBALT_SPANS=1 prints their durations)
 profiling = { version = "1", features = ["profile-with-tracing"] }
 pollster = "0.4"
-tracing-appender.workspace = true
 directories.workspace = true
 rfd.workspace = true
 open.workspace = true

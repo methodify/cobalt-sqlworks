@@ -6,6 +6,8 @@ edition.workspace = true
 # gpui 0.3 needs Rust 1.100 (str::trim_prefix); the egui app keeps the workspace minimum
 rust-version = "1.100"
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
 publish = false
 
 [[bin]]
