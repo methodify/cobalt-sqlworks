@@ -223,6 +223,9 @@ pub fn build(mut menu: PopupMenu, items: &Rc<Vec<Item>>, view: &WeakEntity<Cobal
                     let act = act.clone();
                     let _ = view.update(cx, |v, cx| run(v, act, window, cx));
                 });
+                if let Some(g) = crate::kit::menu_glyph(label) {
+                    entry = entry.icon(crate::kit::menu_icon(g));
+                }
                 if let Some(c) = checked {
                     entry = entry.checked(*c);
                 }

@@ -25,6 +25,7 @@ cobalt-local.workspace = true
 cobalt-fabric.workspace = true
 cobalt-driver.workspace = true
 chrono.workspace = true
+ttf-parser = "=0.25.1"
 gpui-kit = { version = "=1.0.0", features = ["tree-sitter-sql"] }
 # the LSP types gpui-kit's CompletionProvider speaks (same version gpui-base uses)
 lsp-types = { version = "=0.97.0", features = ["proposed"] }

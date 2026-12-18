@@ -220,7 +220,8 @@ fn table_row(c: &TableCtx<'_>, schema: Option<&str>, name: &str, depth: usize, l
         icon: Some(ph::TABLE),
         dot,
         detail,
-        tip: Some(format!("{spelling}{}\nDouble-click for a cell that reads it.", if state_label.is_empty() { " — not touched in this session" } else { "" })),
+        tip: Some(format!("{spelling}{}\nDrag into a cell; double-click for a cell that reads it.", if state_label.is_empty() { " — not touched in this session" } else { "" })),
+        drag: Some(spelling.clone()),
         dbl: Some(insert),
         menu,
         ..Row::tree(depth, "lakehouse table", name.to_string())
@@ -312,7 +313,8 @@ fn files_children(c: &FilesCtx<'_>, dir: &str, depth: usize, lines: &mut Vec<Lin
                         icon: Some(icon),
                         icon_color: Some(if is_local { c.theme.primary } else { c.theme.muted_foreground }),
                         detail: Some(detail),
-                        tip: Some(format!("Files/{rel}\nDouble-click for a cell that reads it.")),
+                        tip: Some(format!("Files/{rel}\nDrag into a cell; double-click for a cell that reads it.")),
+                        drag: Some(format!("Files/{rel}")),
                         dbl: Some(insert),
                         menu,
                         ..Row::tree(depth, "file", e.name.clone())

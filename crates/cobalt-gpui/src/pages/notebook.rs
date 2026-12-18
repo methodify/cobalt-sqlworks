@@ -935,7 +935,25 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
     if editing {
         if let Some(e) = editor.clone() {
             let lines = source.split('\n').count().max(if is_md { 3 } else { 2 });
-            body = body.child(div().h(px(lines as f32 * 20. + 12.)).border_1().border_color(theme.border).rounded_sm().child(Editor::new(&e).h_full().aria_label(format!("cell {n1} editor"))));
+            let (hl, drop_e) = (theme.drop_target, e.clone());
+            body = body.child(
+                div()
+                    .id(("cell-drop", n1))
+                    .h(px(lines as f32 * 20. + 12.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded_sm()
+                    .child(Editor::new(&e).h_full().aria_label(format!("cell {n1} editor")))
+                    // a lakehouse table or Files/ path (or an object from Servers) lands at the caret
+                    .drag_over::<crate::kit::DragText>(move |s, _, _, _| s.bg(hl))
+                    .on_drop(move |d: &crate::kit::DragText, window, cx| {
+                        let text = d.0.clone();
+                        drop_e.update(cx, |e, cx| {
+                            e.insert(text, window, cx);
+                            e.focus(window, cx);
+                        });
+                    }),
+            );
         }
         if is_md {
             body = body.child(div().text_xs().text_color(theme.muted_foreground).child("Shift+Enter or Esc renders the Markdown"));

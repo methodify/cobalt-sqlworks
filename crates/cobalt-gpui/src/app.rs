@@ -757,6 +757,17 @@ impl CobaltView {
                     .flex()
                     .flex_col()
                     .child(body)
+                    // a file from the Files pane opens in this group
+                    .drag_over::<crate::kit::DragFile>({
+                        let hl = theme.drop_target;
+                        move |s, _, _, _| s.bg(hl)
+                    })
+                    .on_drop(cx.listener(move |v, d: &crate::kit::DragFile, _, cx| {
+                        v.wb.state.layout.set_active_group(gid);
+                        v.wb.state.active_tab = v.wb.state.layout.active_tab().and_then(|id| v.wb.state.tab_index(id));
+                        v.dropped.push(d.0.clone());
+                        cx.notify();
+                    }))
                     .when(dragging, |d| d.child(drop_zones(gid, &theme, cx))),
             )
             .into_any_element()
@@ -1034,7 +1045,25 @@ impl CobaltView {
         let editor = self.tabs.get(&id).map(|u| u.editor.clone());
         let chips = if t.spark.is_some() { crate::tabbody::spark_chips(self, i, window, cx) } else { Vec::new() };
         let toolbar = self.render_toolbar(i, chips, cx);
-        let editor_el = div().size_full().children(editor.map(|e| Editor::new(&e).h_full().aria_label("editor"))).into_any_element();
+        let hl = theme.drop_target;
+        let editor_el = div()
+            .id("editor-drop")
+            .size_full()
+            .children(editor.map(|e| Editor::new(&e).h_full().aria_label("editor")))
+            // an object's name dragged from a tree lands at the caret
+            .drag_over::<crate::kit::DragText>(move |s, _, _, _| s.bg(hl))
+            .on_drop(cx.listener(move |v, d: &crate::kit::DragText, window, cx| {
+                if let Some(e) = v.tabs.get(&id).map(|u| u.editor.clone()) {
+                    let text = d.0.clone();
+                    e.update(cx, |e, cx| {
+                        e.insert(text, window, cx);
+                        e.focus(window, cx);
+                    });
+                    v.pull_editors(cx);
+                    cx.notify();
+                }
+            }))
+            .into_any_element();
         // a fresh, empty tab gets the getting-started pane on its right (until something is typed)
         if crate::tabbody::pristine(self, i) {
             let pane = crate::tabbody::welcome_pane(self, i, window, cx);

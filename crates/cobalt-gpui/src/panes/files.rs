@@ -155,6 +155,7 @@ fn dir_children(fs: &mut FilesState, theme: &Theme, dir: &Path, depth: usize, fi
             click: Some(open(true)),
             dbl: Some(open(false)),
             menu,
+            drag_file: (!is_dir).then(|| p.clone()),
             ..Row::tree(depth, if is_dir { "folder" } else { "file" }, name)
         }));
     }

@@ -352,6 +352,11 @@ fn row_element(v: &mut CobaltView, row: &Row, pal: &Palette, window: &mut Window
                     }
                 }));
         }
+        // a table, view or other object drags its name into an editor
+        RowKind::Object { obj, .. } => {
+            let name = SharedString::from(obj.bracketed());
+            el = el.on_drag(crate::kit::DragText(name), |d, _, _, cx| cx.new(|_| d.clone()));
+        }
         _ => {}
     }
 

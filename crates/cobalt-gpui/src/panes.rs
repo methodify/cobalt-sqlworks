@@ -132,6 +132,9 @@ fn build_menu(mut menu: PopupMenu, items: &[Menu], weak: &WeakEntity<CobaltView>
                 if let Some(a) = a11y {
                     item = item.accessibility_label(a.clone());
                 }
+                if let Some(g) = kit::menu_glyph(label) {
+                    item = item.icon(kit::menu_icon(g));
+                }
                 if *danger {
                     item = item.danger();
                 }
@@ -187,6 +190,10 @@ pub(crate) struct Row {
     /// A chevron that is its own target (`(accessible name, what it does)`), as Fabric items have.
     pub chevron_click: Option<(String, Eff)>,
     pub menu: Vec<Menu>,
+    /// Text the row drags into an editor or a notebook cell (a table's name, a Files/ path).
+    pub drag: Option<String>,
+    /// A file the row drags onto an editor group (opens it there).
+    pub drag_file: Option<std::path::PathBuf>,
 }
 
 impl Row {
@@ -283,7 +290,7 @@ pub(crate) fn list(id: &'static str, lines: Vec<Line>, cx: &mut Context<CobaltVi
 }
 
 fn row_el(r: Row, i: usize, theme: &Theme, weak: &WeakEntity<CobaltView>, cx: &mut Context<CobaltView>) -> AnyElement {
-    let Row { depth, chevron, icon, icon_color, label, label_color, mono, detail, a11y, tip, dot, trailing, spinner, selected, click, dbl, chevron_click, menu } = r;
+    let Row { depth, chevron, icon, icon_color, label, label_color, mono, detail, a11y, tip, dot, trailing, spinner, selected, click, dbl, chevron_click, menu, drag, drag_file } = r;
     // the scripts tree rows use, for the font suggestion (as the egui tree rows note them)
     cobalt_workbench::font_packs::note_system(&label);
     if let Some(d) = &detail {
@@ -355,6 +362,12 @@ fn row_el(r: Row, i: usize, theme: &Theme, weak: &WeakEntity<CobaltView>, cx: &m
     }
     if let Some(t) = tip {
         el = el.tooltip(move |w, cx| Tooltip::new(t.clone()).build(w, cx));
+    }
+    if let Some(text) = drag {
+        el = el.on_drag(kit::DragText(text.into()), |d, _, _, cx| cx.new(|_| d.clone()));
+    }
+    if let Some(path) = drag_file {
+        el = el.on_drag(kit::DragFile(path), |d, _, _, cx| cx.new(|_| d.clone()));
     }
     if menu.is_empty() {
         el.into_any_element()

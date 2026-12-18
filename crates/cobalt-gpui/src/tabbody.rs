@@ -474,7 +474,7 @@ pub fn spark_chips(v: &mut CobaltView, i: usize, _window: &mut Window, cx: &mut 
                 m = m.min_w(px(240.)).label(format!("Session · {state_label}"));
                 if !k_running {
                     let w = w.clone();
-                    m = m.item(PopupMenuItem::new("Start session").on_click(move |_, _, cx| {
+                    m = m.item(PopupMenuItem::new("Start session").icon(crate::kit::menu_icon(ph::PLAY)).on_click(move |_, _, cx| {
                         // through the tab's binding (lakehouse, OneLake token), not a plain session
                         let _ = w.update(cx, |v, cx| {
                             if let Some(idx) = index_of(v, tab_id) {
@@ -483,11 +483,11 @@ pub fn spark_chips(v: &mut CobaltView, i: usize, _window: &mut Window, cx: &mut 
                         });
                     }));
                 } else {
-                    m = m.item(PopupMenuItem::new("Restart session").disabled(k_starting).on_click(menu_command(&w, Command::KernelRestart)));
+                    m = m.item(PopupMenuItem::new("Restart session").icon(crate::kit::menu_icon(ph::ARROWS_CLOCKWISE)).disabled(k_starting).on_click(menu_command(&w, Command::KernelRestart)));
                 }
-                m = m.item(PopupMenuItem::new("Stop session").disabled(!k_running).on_click(menu_command(&w, Command::KernelStop)));
+                m = m.item(PopupMenuItem::new("Stop session").icon(crate::kit::menu_icon(ph::STOP)).disabled(!k_running).on_click(menu_command(&w, Command::KernelStop)));
                 if busy_any {
-                    m = m.item(PopupMenuItem::new("Interrupt the running statement").on_click(menu_command(&w, Command::CancelQuery)));
+                    m = m.item(PopupMenuItem::new("Interrupt the running statement").icon(crate::kit::menu_icon(ph::HAND_PALM)).on_click(menu_command(&w, Command::CancelQuery)));
                 }
                 m = m.separator();
                 let w2 = w.clone();
