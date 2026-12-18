@@ -1789,7 +1789,7 @@ impl CobaltView {
     /// Connect with the password already in the dialog's state.
     pub(crate) fn submit_password_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.password_for = None;
-        self.op(|s, c| ops::submit_password(s, c), cx);
+        self.op(ops::submit_password, cx);
         self.sync_tabs(window, cx);
     }
 

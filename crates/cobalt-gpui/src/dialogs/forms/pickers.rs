@@ -45,7 +45,7 @@ pub fn spark_lakehouse(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> 
     let workspaces: Vec<(String, String)> = v.wb.state.fabric.workspaces.get().map(|l| l.iter().map(|w| (w.id.clone(), w.display_name.clone())).collect()).unwrap_or_default();
     // load what the lists need (as the egui dialog does each frame)
     if signed_in && workspaces.is_empty() && v.wb.state.fabric.workspaces.get().is_none() && !v.wb.state.fabric.workspaces.is_loading() {
-        quiet(v, |s, c| fabric::load_workspaces(s, c));
+        quiet(v, fabric::load_workspaces);
     }
     if let Some(ws) = workspace.clone() {
         if v.wb.state.fabric.lakehouses(&ws).is_none() && !v.wb.state.fabric.items.get(&ws).map(|l| l.is_loading()).unwrap_or(false) {
@@ -164,7 +164,7 @@ pub fn choose_model(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
     };
     // load what the lists need (as the egui dialog does each frame)
     if signed_in && workspaces.is_empty() && st.fabric.workspaces.get().is_none() && !st.fabric.workspaces.is_loading() {
-        quiet(v, |s, c| fabric::load_workspaces(s, c));
+        quiet(v, fabric::load_workspaces);
     }
     match &source {
         Some(ModelSource::Workspace(ws)) if signed_in && v.wb.state.fabric.semantic_models.get(ws).map(|l| l.needs_load()).unwrap_or(true) => {
