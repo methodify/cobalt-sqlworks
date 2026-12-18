@@ -200,3 +200,8 @@ mod tests {
         assert!(super::menu_glyph("Start session").is_some());
     }
 }
+
+/// A click handler for a button that opens a dropdown menu. The menu opens on the mouse press,
+/// and GPUI offers assistive tech (UI Automation's Invoke) a click only on elements that handle
+/// one; with this, an Invoke sends the same press a mouse does.
+pub(crate) fn invoke_opens(_: &ClickEvent, _: &mut Window, _: &mut App) {}

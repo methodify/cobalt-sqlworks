@@ -113,7 +113,6 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
                 .id(("palette-item", i))
                 .role(Role::Button)
                 .aria_label(text.clone())
-                .aria_selected(is_sel)
                 .test_support()
                 .h(px(28.))
                 .px_2()

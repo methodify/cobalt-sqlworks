@@ -279,6 +279,18 @@ fn row_element(v: &mut CobaltView, row: &Row, pal: &Palette, window: &mut Window
 
     let kind = row.kind.clone();
     el = el.on_click(cx.listener(move |v, e: &ClickEvent, window, cx| on_click(v, &kind, e.click_count(), window, cx)));
+    // assistive tech expands and collapses a row the way a click on its caret does
+    if let Some(open) = row.expanded {
+        let toggle = |want_open: bool| {
+            let (weak, kind) = (cx.entity().downgrade(), row.kind.clone());
+            move |_: Option<&gpui::accesskit::ActionData>, window: &mut Window, cx: &mut App| {
+                if open != want_open {
+                    let _ = weak.update(cx, |v, cx| on_click(v, &kind, 1, window, cx));
+                }
+            }
+        };
+        el = el.on_a11y_action(AccessibleAction::Expand, toggle(true)).on_a11y_action(AccessibleAction::Collapse, toggle(false));
+    }
 
     // hover: the Describe card for tables and views (columns fetched on first hover), else text
     match &row.kind {

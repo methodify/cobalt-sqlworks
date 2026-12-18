@@ -267,7 +267,7 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
     let y_label = if spec.y.is_empty() { "count of rows".to_string() } else { spec.y.join(", ") };
     let numeric: Vec<String> = columns.iter().filter(|(_, n)| *n).map(|(n, _)| n.clone()).collect();
     let picked = spec.y.clone();
-    row = row.child(div().text_color(theme.muted_foreground).child("Y")).child(Button::new(("chart-y", set)).xsmall().outline().label(y_label).accessibility_label("chart y").dropdown_menu(move |mut menu, _, _| {
+    row = row.child(div().text_color(theme.muted_foreground).child("Y")).child(Button::new(("chart-y", set)).xsmall().outline().label(y_label).accessibility_label("chart y").on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
         menu = menu.label("Numeric columns (one series each)");
         if numeric.is_empty() {
             menu = menu.label("No numeric columns: the chart counts rows per X");

@@ -469,7 +469,7 @@ pub fn spark_chips(v: &mut CobaltView, i: usize, _window: &mut Window, cx: &mut 
             .accessibility_label("spark session")
             .tooltip("The local Spark session this tab runs on (shared with Spark notebooks; one context per tab).")
             .child(h_flex().gap_1().text_color(color).child(icon(ph::FIRE)).child(label))
-            .dropdown_menu(move |mut m, _, _| {
+            .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut m, _, _| {
                 let w = w1.clone();
                 m = m.min_w(px(240.)).label(format!("Session · {state_label}"));
                 if !k_running {
@@ -524,7 +524,7 @@ pub fn spark_chips(v: &mut CobaltView, i: usize, _window: &mut Window, cx: &mut 
             .accessibility_label("spark lakehouse")
             .tooltip("Which workspace's lakehouses the session sees, the default lakehouse for unqualified names, and the write mode. Takes effect at the next run.")
             .child(h_flex().gap_1().text_color(chip_color).child(icon(ph::DROP)).child(chip))
-            .dropdown_menu(move |mut m, _, _| {
+            .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut m, _, _| {
                 let w = w1.clone();
                 m = m.min_w(px(320.)).max_h(px(560.)).scrollable(true);
                 if !signed_in {

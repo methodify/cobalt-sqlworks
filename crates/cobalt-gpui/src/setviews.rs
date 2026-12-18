@@ -97,7 +97,7 @@ fn pivot(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
         let picked: Vec<String> = list.to_vec();
         let columns = columns.clone();
         let host = host.clone();
-        h_flex().gap_1().child(div().text_color(theme.muted_foreground).child(label.to_string())).child(Button::new(SharedString::from(format!("pivot-{}-{set}", w.key()))).xsmall().outline().label(text).accessibility_label(format!("pivot {}", w.key())).dropdown_menu(move |mut menu, _, _| {
+        h_flex().gap_1().child(div().text_color(theme.muted_foreground).child(label.to_string())).child(Button::new(SharedString::from(format!("pivot-{}-{set}", w.key()))).xsmall().outline().label(text).accessibility_label(format!("pivot {}", w.key())).on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
             for (name, numeric) in &columns {
                 if numeric_only && !numeric {
                     continue;

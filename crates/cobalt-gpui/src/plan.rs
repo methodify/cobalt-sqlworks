@@ -132,7 +132,7 @@ pub fn render(pv: &PlanView, at: PlanAt, cx: &mut Context<CobaltView>) -> AnyEle
         canvas = canvas.child(
             v_flex()
                 .id(("plan-node", n))
-                .role(Role::Button)
+                .role(Role::TreeItem)
                 .aria_label(format!("plan node {}", node_label(stmt, n)))
                 .aria_selected(selected)
                 .test_support()

@@ -257,7 +257,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let mut swatches = h_flex().gap_1().child(
         div()
             .id("conn-color-none")
-            .role(Role::Button)
+            .role(Role::ListBoxOption)
             .aria_label("Use the group's color")
             .aria_selected(d.color_index.is_none())
             .test_support()
@@ -281,7 +281,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         swatches = swatches.child(
             div()
                 .id(("conn-color", i))
-                .role(Role::Button)
+                .role(Role::ListBoxOption)
                 .aria_label(format!("color {}", c.hex()))
                 .aria_selected(on)
                 .test_support()

@@ -1,11 +1,14 @@
 # cobalt-uia smoke with UI Automation patterns only (invoke, set value): no keyboard or mouse, so
 # it also runs while the Windows session is locked. Front-end neutral like smoke.txt.
+# The GPUI password box hides its value from UI Automation and refuses a value set, so against
+# the GPUI app answer the prompts on the agent pipe (`egui-agent-cli --pipe cobalt.test invoke
+# password --args '{"password":"..."}'`); the `try set` lines then skip.
 invoke "name=server: local"
 try wait "name^=Password for local;role=edit" 3000
 try set "name^=Password for local;role=edit" Cobalt!Dev2026pw
 try invoke "role=button;name=Connect"
 wait "name=database: cobalt_test" 15000
-set "role=edit;name=editor" SELECT TOP (5) name, object_id FROM sys.objects ORDER BY object_id
+set "role=edit;name=editor" "SELECT TOP (5) name, object_id FROM sys.objects ORDER BY object_id"
 value "role=edit;name=editor"
 invoke "role=button;name=Run"
 try invoke "role=button;name~=local   cobalt_test"

@@ -593,7 +593,7 @@ fn toolbar(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyE
                 .accessibility_label("notebook lakehouse")
                 .tooltip("Which workspace's lakehouses the Spark session sees, the default lakehouse for unqualified names, and the write mode. Changing it takes effect at the next session start.")
                 .child(h_flex().gap_1().text_color(color).child(icon(ph::DROP)).child(label))
-                .dropdown_menu(move |m, _, _| lakehouse_menu(m, &w2, idx, &nbf, &workspaces, &ws_lakehouses, fabric_signed_in, sail_engine, &lh_policy)),
+                .on_click(crate::kit::invoke_opens).dropdown_menu(move |m, _, _| lakehouse_menu(m, &w2, idx, &nbf, &workspaces, &ws_lakehouses, fabric_signed_in, sail_engine, &lh_policy)),
         );
     }
     // the kernel picker: the tab's connection, or the local Spark session
@@ -633,11 +633,11 @@ fn toolbar(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyE
                 .accessibility_label("notebook kernel")
                 .tooltip("Where code cells run. Click to choose: the tab's connection (SQL cells), or the local Spark session (PySpark and Spark SQL cells).")
                 .child(h_flex().gap_1().text_color(kcolor).child(icon(kglyph)).child(klabel))
-                .dropdown_menu(move |m, _, _| km.menu(m)),
+                .on_click(crate::kit::invoke_opens).dropdown_menu(move |m, _, _| km.menu(m)),
         )
         .child({
             let w = w.clone();
-            Button::new("nb-export").xsmall().ghost().accessibility_label("Export").child(h_flex().gap_1().child(icon(ph::EXPORT)).child("Export")).dropdown_menu(move |m, _, _| {
+            Button::new("nb-export").xsmall().ghost().accessibility_label("Export").child(h_flex().gap_1().child(icon(ph::EXPORT)).child("Export")).on_click(crate::kit::invoke_opens).dropdown_menu(move |m, _, _| {
                 m.item(item(&w, "HTML page…", |v, window, cx| command(v, Command::ExportNotebookHtml, window, cx))).item(item(&w, "Markdown…", |v, window, cx| command(v, Command::ExportNotebookMarkdown, window, cx)))
             })
         })
@@ -848,7 +848,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
             }
         }));
         let w2 = w.clone();
-        let more = Button::new("cell-run-menu").xsmall().ghost().accessibility_label(format!("run options cell {n1}")).child(icon(ph::CARET_DOWN)).dropdown_menu(move |mut m, _, _| {
+        let more = Button::new("cell-run-menu").xsmall().ghost().accessibility_label(format!("run options cell {n1}")).child(icon(ph::CARET_DOWN)).on_click(crate::kit::invoke_opens).dropdown_menu(move |mut m, _, _| {
             let w = &w2;
             m = m
                 .item(item(w, "Run cell", move |v, _, cx| op(v, cx, |s, c| nbops::run_cells(s, c, idx, vec![i]))).disabled(is_live))
@@ -888,7 +888,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
     // ---- header: type, position controls ----
     let kind_label = if is_md { "Markdown".to_string() } else if is_code { lang_label.clone() } else { "Raw".to_string() };
     let w2 = w.clone();
-    let kind_btn = Button::new("cell-kind").xsmall().outline().label(kind_label.clone()).accessibility_label(format!("cell {n1} type {kind_label}")).dropdown_menu(move |m, _, _| {
+    let kind_btn = Button::new("cell-kind").xsmall().outline().label(kind_label.clone()).accessibility_label(format!("cell {n1} type {kind_label}")).on_click(crate::kit::invoke_opens).dropdown_menu(move |m, _, _| {
         m.item(item(&w2, "SQL", move |v, _, cx| set_language(v, idx, i, false, cx)).checked(is_code && sql_lang))
             .item(item(&w2, "PySpark", move |v, _, cx| set_language(v, idx, i, true, cx)).checked(is_code && py_lang))
             .item(item(&w2, "Markdown", move |v, _, cx| set_kind(v, idx, i, true, cx)).checked(is_md))

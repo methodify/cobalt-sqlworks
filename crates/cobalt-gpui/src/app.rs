@@ -566,7 +566,7 @@ impl CobaltView {
                 let active = visible && current == view;
                 div()
                     .id(SharedString::from(format!("sidebar-{view:?}")))
-                    .role(Role::Button)
+                    .role(Role::Tab)
                     .aria_label(format!("sidebar {view:?}"))
                     .aria_selected(active)
                     .test_support()
@@ -964,7 +964,7 @@ impl CobaltView {
                     .child(icon(ph::PLUS))
                     .on_click(cx.listener(move |v, _, window, cx| new_in_group(v, cmd, window, cx))),
             )
-            .child(Button::new("new-tab-menu").xsmall().ghost().accessibility_label("new tab menu").child(icon(ph::CARET_DOWN)).dropdown_menu(move |mut menu, _, _| {
+            .child(Button::new("new-tab-menu").xsmall().ghost().accessibility_label("new tab menu").child(icon(ph::CARET_DOWN)).on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
                 for (k, label, cmd) in [("query", "New query", Command::NewQuery), ("spark", "New Spark SQL query", Command::NewSparkQuery), ("dax", "New DAX query", Command::NewDaxQuery), ("local", "New local query", Command::NewLocalQuery), ("notebook", "New notebook", Command::NewNotebook)] {
                     let w = w.clone();
                     let text = if k == kind { format!("{label}   (default)") } else { label.to_string() };
@@ -994,7 +994,7 @@ impl CobaltView {
                 .ghost()
                 .accessibility_label(format!("group menu {gid}"))
                 .child(icon(if maximized { ph::ARROWS_IN_SIMPLE } else { ph::DOTS_THREE }))
-                .dropdown_menu(move |mut menu, _, _| {
+                .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
                     let item = |label: String, f: Box<dyn Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>)>| {
                         let w = w.clone();
                         PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -1227,7 +1227,7 @@ impl CobaltView {
                         .outline()
                         .accessibility_label(format!("database {current}"))
                         .child(h_flex().gap_1().child(crate::kit::icon(ph::DATABASE)).child(current.clone()).child(crate::kit::icon(ph::CARET_DOWN)))
-                        .dropdown_menu(move |mut menu, _, _| {
+                        .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
                             for d in &dbs {
                                 let (w, d2) = (weak.clone(), d.clone());
                                 menu = menu.item(gpui_kit::component::menu::PopupMenuItem::new(d.clone()).checked(*d == current).on_click(move |_, window, cx| {

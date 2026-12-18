@@ -51,7 +51,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         .outline()
         .accessibility_label(format!("lakehouse {lh_name}"))
         .child(h_flex().gap_1().child(kit::icon(ph::DROP)).child(lh_name.clone()).child(kit::icon(ph::CARET_DOWN)))
-        .dropdown_menu(move |mut menu, _, _| {
+        .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
             for (label, id, current) in &picks {
                 let (w, id) = (weak.clone(), id.clone());
                 menu = menu.item(PopupMenuItem::new(label.clone()).checked(*current).on_click(move |_, window, cx| {

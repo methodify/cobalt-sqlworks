@@ -134,7 +134,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         let t = *t;
         h_flex()
             .id(SharedString::from(format!("settings-tab-{label}")))
-            .role(Role::Button)
+            .role(Role::Tab)
             .aria_label(format!("settings tab {label}"))
             .aria_selected(selected)
             .test_support()
@@ -492,7 +492,7 @@ impl P<'_, '_> {
         let cur = acc(self.d).clone();
         let label = opts.iter().find(|(v, _)| *v == cur).map(|(_, l)| l.clone()).unwrap_or_default();
         let weak = self.cx.entity().downgrade();
-        Button::new(id).small().outline().accessibility_label(name.into()).child(h_flex().gap_1().child(label).child(crate::kit::icon(crate::kit::ph::CARET_DOWN))).dropdown_menu(move |mut menu, _, _| {
+        Button::new(id).small().outline().accessibility_label(name.into()).child(h_flex().gap_1().child(label).child(crate::kit::icon(crate::kit::ph::CARET_DOWN))).on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
             for (value, label) in &opts {
                 let (w, value) = (weak.clone(), value.clone());
                 menu = menu.item(PopupMenuItem::new(label.clone()).checked(value == cur).on_click(move |_, _, cx| {

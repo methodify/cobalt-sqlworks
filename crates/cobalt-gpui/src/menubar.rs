@@ -44,7 +44,7 @@ impl CobaltView {
         let w = cx.entity().downgrade();
         let menu = |id: &'static str, label: &'static str, list: Vec<Option<Command>>| {
             let w = w.clone();
-            top(id, label).dropdown_menu(move |m, _, _| items(m, &w, &list))
+            top(id, label).on_click(crate::kit::invoke_opens).dropdown_menu(move |m, _, _| items(m, &w, &list))
         };
         let file = menu(
             "menu-file",
@@ -146,7 +146,7 @@ impl CobaltView {
             (cobalt_runtime::Engine::Sail, format!("LakeSail {sail_v} · experimental, no Java")),
         ];
         let w = w.clone();
-        top("menu-spark", "Spark").dropdown_menu(move |mut m, window, cx| {
+        top("menu-spark", "Spark").on_click(crate::kit::invoke_opens).dropdown_menu(move |mut m, window, cx| {
             m = m.label(format!("Session · {state_label}"));
             let (w2, engines) = (w.clone(), engines.clone());
             m = m.submenu("Engine", window, cx, move |mut sub, _, _| {

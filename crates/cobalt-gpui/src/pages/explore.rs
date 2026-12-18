@@ -504,16 +504,38 @@ fn fields_pane(v: &mut CobaltView, idx: usize, cat: Option<&ModelCatalog>, w: &W
                 .child(div().text_color(theme.muted_foreground).child(icon(ph::TABLE)))
                 .child(div().flex_1().child(t.name.clone()))
                 .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} · {}", cols.len(), meas.len())))
-                .on_click(cx.listener(move |v, _, _, cx| {
-                    if !filtering {
-                        with_ex(v, idx, |ex| {
-                            if !ex.field_expanded.remove(&name) {
-                                ex.field_expanded.insert(name.clone());
-                            }
-                        });
+                .on_click(cx.listener({
+                    let name = name.clone();
+                    move |v, _, _, cx| {
+                        if !filtering {
+                            with_ex(v, idx, |ex| {
+                                if !ex.field_expanded.remove(&name) {
+                                    ex.field_expanded.insert(name.clone());
+                                }
+                            });
+                        }
+                        cx.notify();
                     }
-                    cx.notify();
-                })),
+                }))
+                // assistive tech expands and collapses the table as a click does
+                .when(!filtering, |d| {
+                    let act = |want_open: bool| {
+                        let (weak, name) = (cx.entity().downgrade(), name.clone());
+                        move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut App| {
+                            let _ = weak.update(cx, |v, cx| {
+                                with_ex(v, idx, |ex| {
+                                    if want_open {
+                                        ex.field_expanded.insert(name.clone());
+                                    } else {
+                                        ex.field_expanded.remove(&name);
+                                    }
+                                });
+                                cx.notify();
+                            });
+                        }
+                    };
+                    d.on_a11y_action(AccessibleAction::Expand, act(true)).on_a11y_action(AccessibleAction::Collapse, act(false))
+                }),
         );
         if !open {
             continue;
@@ -1010,7 +1032,7 @@ fn filter_window(v: &mut CobaltView, idx: usize, cat: Option<&ModelCatalog>, w: 
     let current = ops_list.iter().find(|(_, o)| std::mem::discriminant(o) == std::mem::discriminant(&ed.op)).map(|(l, _)| *l).unwrap_or("?");
     let w2 = w.clone();
     let cur_disc = std::mem::discriminant(&ed.op);
-    let op_btn = Button::new("ex-filter-op").small().outline().label(current).accessibility_label("explore filter operator").dropdown_menu(move |mut m, _, _| {
+    let op_btn = Button::new("ex-filter-op").small().outline().label(current).accessibility_label("explore filter operator").on_click(crate::kit::invoke_opens).dropdown_menu(move |mut m, _, _| {
         for (label, op) in &ops_list {
             let op = op.clone();
             let same = std::mem::discriminant(&op) == cur_disc;

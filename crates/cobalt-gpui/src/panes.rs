@@ -301,6 +301,8 @@ fn row_el(r: Row, i: usize, theme: &Theme, weak: &WeakEntity<CobaltView>, cx: &m
         Some(false) => kit::ph::CARET_RIGHT,
         None => "",
     };
+    // assistive tech expands and collapses a row as its caret (or, without one, the row) does
+    let toggle: Option<Eff> = chevron.and(chevron_click.as_ref().map(|(_, e)| e.clone()).or_else(|| click.clone()));
     let caret_el = match chevron_click {
         Some((name, e)) => div()
             .id(("chev", i))
@@ -359,6 +361,17 @@ fn row_el(r: Row, i: usize, theme: &Theme, weak: &WeakEntity<CobaltView>, cx: &m
                 c(v, window, cx);
             }
         }));
+    }
+    if let (Some(open), Some(t)) = (chevron, toggle) {
+        let act = |want_open: bool| {
+            let (weak, t) = (weak.clone(), t.clone());
+            move |_: Option<&gpui::accesskit::ActionData>, window: &mut Window, cx: &mut App| {
+                if open != want_open {
+                    let _ = weak.update(cx, |v, cx| t(v, window, cx));
+                }
+            }
+        };
+        el = el.on_a11y_action(AccessibleAction::Expand, act(true)).on_a11y_action(AccessibleAction::Collapse, act(false));
     }
     if let Some(t) = tip {
         el = el.tooltip(move |w, cx| Tooltip::new(t.clone()).build(w, cx));

@@ -116,7 +116,7 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
                 .accessibility_label("results layout")
                 .tooltip("How the result sets share the area: stacked, tabs, or a canvas")
                 .child(crate::kit::icon(glyph))
-                .dropdown_menu({
+                .on_click(crate::kit::invoke_opens).dropdown_menu({
                     let host = cx.weak_entity();
                     move |mut menu, _, _| {
                         for (l, label) in [(Layout::Stacked, "Stacked"), (Layout::Tabs, "Tabs"), (Layout::Canvas { columns: 2 }, "Canvas, 2 across"), (Layout::Canvas { columns: 3 }, "Canvas, 3 across")] {

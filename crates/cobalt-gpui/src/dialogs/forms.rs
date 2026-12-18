@@ -298,7 +298,7 @@ pub(super) fn dropdown<T: Clone + PartialEq + 'static>(
         .w(px(width))
         .accessibility_label(a11y)
         .child(h_flex().w_full().justify_between().gap_1().child(div().overflow_hidden().child(label)).child(crate::kit::icon(crate::kit::ph::CARET_DOWN)))
-        .dropdown_menu(move |mut menu, _, _| {
+        .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
             for (o, l) in &options {
                 let (w, o2, set) = (weak.clone(), o.clone(), set.clone());
                 menu = menu.item(PopupMenuItem::new(l.clone()).checked(*o == current).on_click(move |_, _, cx| {
@@ -322,7 +322,6 @@ pub(super) fn row(id: impl Into<ElementId>, a11y: impl Into<SharedString>, selec
         .id(id)
         .role(Role::Button)
         .aria_label(a11y)
-        .aria_selected(selected)
         .test_support()
         .px_2()
         .py_1()

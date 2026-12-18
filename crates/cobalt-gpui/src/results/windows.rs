@@ -66,7 +66,7 @@ pub(crate) fn choice<T: Clone + 'static>(id: impl Into<ElementId>, label: impl I
     let host = cx.weak_entity();
     let pick = Rc::new(pick);
     let options = Rc::new(options);
-    Button::new(id).xsmall().outline().label(label).accessibility_label(a11y).dropdown_menu(move |mut menu, _, _| {
+    Button::new(id).xsmall().outline().label(label).accessibility_label(a11y).on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
         for (text, value, checked) in options.iter() {
             let (host, pick, value) = (host.clone(), pick.clone(), value.clone());
             menu = menu.item(PopupMenuItem::new(text.clone()).checked(*checked).on_click(move |_, _, cx| {

@@ -294,7 +294,7 @@ fn combo(
         .accessibility_label(a11y)
         .label(current)
         .dropdown_caret(true)
-        .dropdown_menu(move |mut menu, _, _| {
+        .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
             for (i, (label, checked)) in items.iter().enumerate() {
                 let (w, p) = (weak.clone(), pick.clone());
                 menu = menu.item(PopupMenuItem::new(label.clone()).checked(*checked).on_click(move |_, window, cx| {
@@ -325,7 +325,7 @@ fn choice(id: impl Into<ElementId>, label: impl Into<SharedString>, a11y: Option
         .when(on, |b| b.primary())
         .when(!on, |b| b.outline())
         .selected(on)
-        .aria_selected(on)
+        .role(Role::ListBoxOption).aria_selected(on)
         .accessibility_label(a11y.map(SharedString::from).unwrap_or_else(|| label.clone()))
         .label(label)
         .disabled(!enabled)

@@ -50,7 +50,7 @@ pub fn group(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement
     let swatches = h_flex().gap_1().children(cobalt_core::Color::PALETTE.into_iter().enumerate().map(|(i, c)| {
         div()
             .id(("group-color", i))
-            .role(Role::Button)
+            .role(Role::ListBoxOption)
             .aria_label(format!("color {}", c.hex()))
             .aria_selected(c == current)
             .test_support()

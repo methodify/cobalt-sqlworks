@@ -40,7 +40,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     let theme = cx.theme().clone();
     let tables = v.wb.local.tables();
     let weak = cx.entity().downgrade();
-    let register = icon_button("local-register", ph::FILE_ARROW_UP, "local register", "Register a file or a Delta folder as a local table…", true, eff(|_, _, _| {}), cx).dropdown_menu(move |menu, _, _| {
+    let register = icon_button("local-register", ph::FILE_ARROW_UP, "local register", "Register a file or a Delta folder as a local table…", true, eff(|_, _, _| {}), cx).on_click(crate::kit::invoke_opens).dropdown_menu(move |menu, _, _| {
         let (w1, w2) = (weak.clone(), weak.clone());
         menu.item(PopupMenuItem::new("A file (Parquet, CSV, JSON lines, Arrow)…").on_click(move |_, window, cx| {
             let _ = w1.update(cx, |v, cx| run_op(v, window, cx, |s, c| ops::local_action(s, c, LocalAction::RegisterFile)));
