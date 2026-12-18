@@ -103,7 +103,7 @@ analytics endpoint. Lineage between items from their definitions. Query Insights
 usage (already designed in `fabric_explorer.md` §7). *Why it ranks this high:* it is the area
 where Cobalt should be the best tool there is.
 
-**Slate 6 — Move to GPUI.** A port of the UI layer from egui to GPUI, moved up to follow Fabric Studio on 2026-12-17; the evaluation, port estimate and revisit criteria are in `docs/research/gpui_evaluation.md`.
+**Slate 6 — Move to GPUI.** A port of the UI layer from egui to GPUI, moved up to follow Fabric Studio on 2026-12-17; the evaluation, port estimate and revisit criteria are in `docs/research/gpui_evaluation.md`. *Spike run 2026-12-17; results and a staged plan in `docs/research/gpui_spike.md`, awaiting the founder's decision.*
 
 **Slate 7 — Reach.** Import connections from DataGrip, DBeaver, pgAdmin and SSMS registered
 servers. Azure SQL discovery by subscription with the firewall-rule prompt. SSH tunnels. **Kusto** for Fabric Eventhouse (first of the new engines). **DuckDB over the Quack protocol** (remote DuckDB). LocalDB over named pipes and account-scoped Entra tokens (both already

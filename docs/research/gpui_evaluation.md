@@ -5,6 +5,9 @@ Cobalt and future desktop apps, without favouring the status quo. Facts about GP
 this date, with sources gathered by a research agent (links in the session notes; the key ones
 are inline).*
 
+*Update 2026-12-17: the spike in §7 has run. Its results, in `gpui_spike.md`, overturn §4's points
+on external automation, editable-text accessibility, and the executor bridge.*
+
 ## 1. The question, stated fairly
 
 Cobalt is about 92,000 lines of Rust. Only the app crate (44,000 lines) depends on egui, and the
