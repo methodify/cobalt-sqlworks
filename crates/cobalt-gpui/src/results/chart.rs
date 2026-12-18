@@ -2,7 +2,11 @@
 //! stacked, horizontal) and the chart painted on a canvas (bars grouped, stacked or horizontal,
 //! lines, areas, scatters, histograms, and a pie as a donut with a legend). A click on a bar,
 //! point or sector selects its rows in the grid. Ported from `cobalt-app/src/ui/results/chart.rs`,
-//! which draws through egui_plot; here the axes are painted directly (no zoom or pan).
+//! which draws through egui_plot; here the axes are painted directly. As in egui_plot, a drag pans,
+//! Ctrl + wheel zooms about the pointer, a right-drag zooms to a box and a double-click resets.
+//!
+//! One drawing routine serves two painters: the GPUI canvas, and an SVG writer that resvg turns
+//! into the PNG for Copy image and Save PNG (GPUI cannot read back its pixels).
 
 use super::windows::choice;
 use super::{count, view, view_fmt, view_mut};
@@ -10,7 +14,7 @@ use crate::app::CobaltView;
 use crate::kit::ph;
 use cobalt_core::{Agg, ChartKind, ChartSpec, TabId};
 use cobalt_results::chart::{self, ChartData, XKind};
-use cobalt_workbench::state::Selection;
+use cobalt_workbench::state::{Selection, ToastKind};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -20,13 +24,50 @@ use gpui_kit::*;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-/// Where each chart was painted and where the pointer is over it, by tab and set.
+/// Where each chart was painted, where the pointer is over it, its zoom window and the button
+/// held on it, by tab and set.
 #[derive(Default)]
 pub(crate) struct Charts {
     bounds: HashMap<(TabId, usize), PlotCell>,
     hover: HashMap<(TabId, usize), Point<Pixels>>,
+    zoom: HashMap<(TabId, usize), Zoom>,
+    press: HashMap<(TabId, usize), Press>,
+}
+
+/// The visible part of a plot in data units (category axis, value axis).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Win {
+    lo: f64,
+    hi: f64,
+    vmin: f64,
+    vmax: f64,
+}
+
+/// A zoom window, kept only while the chart's data is the same build.
+struct Zoom {
+    data: usize,
+    win: Win,
+}
+
+/// A mouse button held on the plot: a click when it does not move, else a pan or a box.
+struct Press {
+    button: MouseButton,
+    start: Point<Pixels>,
+    last: Point<Pixels>,
+    moved: bool,
+}
+
+/// The identity of one chart build (a new spec or new rows give a new `Arc`).
+fn data_key(d: &Arc<ChartData>) -> usize {
+    Arc::as_ptr(d) as usize
+}
+
+impl Charts {
+    fn win(&self, key: (TabId, usize), data: &Arc<ChartData>) -> Option<Win> {
+        self.zoom.get(&key).filter(|z| z.data == data_key(data)).map(|z| z.win)
+    }
 }
 
 /// Where a plot was last painted (the canvas writes it; clicks read it).
@@ -62,8 +103,11 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, set: usize, window: &mut Wi
         Some(d) => {
             let spec = c.spec.clone();
             let cell = v.setviews_ui.charts.bounds.entry((tab, set)).or_default().clone();
-            let hover = v.setviews_ui.charts.hover.get(&(tab, set)).copied();
-            plot(tab, set, d, spec, cell, hover, window, cx)
+            let charts = &v.setviews_ui.charts;
+            let hover = charts.hover.get(&(tab, set)).copied();
+            let win = charts.win((tab, set), &d);
+            let boxed = charts.press.get(&(tab, set)).filter(|p| p.button == MouseButton::Right && p.moved).map(|p| (p.start, p.last));
+            plot(tab, set, d, spec, cell, hover, win, boxed, window, cx)
         }
     };
     Some(v_flex().size_full().child(strip).child(div().flex_1().min_h_0().child(body)).into_any_element())
@@ -219,6 +263,24 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
         .gap_2()
         .child(div().flex_1())
         .when_some(status, |d, (s, err)| d.child(div().id(("chart-status", set)).role(Role::Status).aria_label("chart status").text_xs().text_color(if err { theme.danger } else { theme.muted_foreground }).child(s)))
+        .child(
+            Button::new(("chart-copy-image", set))
+                .xsmall()
+                .ghost()
+                .accessibility_label("chart copy image")
+                .tooltip("Copy the chart as it is on screen to the clipboard (paste into Teams, a document, a mail).")
+                .child(h_flex().gap_1().child(crate::kit::icon(ph::COPY)).child("Copy image"))
+                .on_click(cx.listener(move |v, _, _, cx| export(v, idx, set, false, cx))),
+        )
+        .child(
+            Button::new(("chart-save-png", set))
+                .xsmall()
+                .ghost()
+                .accessibility_label("chart save png")
+                .tooltip("Write the chart as it is on screen to a PNG file.")
+                .child(h_flex().gap_1().child(crate::kit::icon(ph::FLOPPY_DISK)).child("Save PNG…"))
+                .on_click(cx.listener(move |v, _, _, cx| export(v, idx, set, true, cx))),
+        )
         .child(super::icon_button(("chart-close", set), ph::X, "Back to the grid", "chart close").on_click(cx.listener(move |v, _, _, cx| {
             if let Some(vw) = view_mut(v, idx, set) {
                 vw.chart = None;
@@ -226,6 +288,103 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
             cx.notify();
         })));
     Some(v_flex().px_2().py_1().gap_1().bg(theme.sidebar).border_b_1().border_color(theme.border).child(row).child(second).into_any_element())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Copy image and Save PNG
+// ---------------------------------------------------------------------------------------------
+
+/// The picture's scale over the on-screen size.
+const IMAGE_SCALE: f32 = 2.0;
+
+/// Copy the chart to the clipboard as a PNG, or save it to a file: drawn again as SVG (same data,
+/// zoom window, size and theme as on screen) and rasterised by resvg off the UI thread.
+fn export(v: &mut CobaltView, idx: usize, set: usize, save: bool, cx: &mut Context<CobaltView>) {
+    let Some(t) = v.wb.state.tabs.get(idx) else { return };
+    let (tab, title) = (t.id, t.title.clone());
+    let Some(c) = view(v, idx, set).and_then(|vw| vw.chart.as_ref()) else { return };
+    let Some(data) = c.data.clone().filter(|d| d.error.is_none() && d.points() > 0) else {
+        v.add_toasts(vec![(ToastKind::Warning, "There is no chart to copy yet.".into())]);
+        cx.notify();
+        return;
+    };
+    let spec = c.spec.clone();
+    let charts = &v.setviews_ui.charts;
+    let win = charts.win((tab, set), &data);
+    let (w, h) = charts.bounds.get(&(tab, set)).and_then(|b| b.get()).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).filter(|(w, h)| *w >= 50.0 && *h >= 50.0).unwrap_or((900.0, 480.0));
+    let theme = cx.theme();
+    let colors = Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background };
+    let svg = chart_svg(&data, &spec, win, w, h, colors);
+    let raster = move |cx: &mut AsyncApp| cx.background_executor().spawn(async move { render_png(&svg, IMAGE_SCALE) });
+    if save {
+        let name = format!("{}-chart{}.png", title.trim_end_matches(".sql"), if set > 0 { format!("-{}", set + 1) } else { String::new() });
+        let dir = std::env::current_dir().unwrap_or_default();
+        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = rx.await else { return };
+            let result = raster(cx).await.and_then(|(png, _)| std::fs::write(&path, png).map_err(|e| e.to_string()));
+            let toast = match result {
+                Ok(()) => (ToastKind::Info, format!("Chart saved to {}", path.display())),
+                Err(e) => (ToastKind::Error, format!("Could not save the chart: {e}")),
+            };
+            let _ = this.update(cx, |v, cx| {
+                v.add_toasts(vec![toast]);
+                cx.notify();
+            });
+        })
+        .detach();
+    } else {
+        cx.spawn(async move |this, cx| {
+            let result = raster(cx).await;
+            let _ = this.update(cx, |v, cx| {
+                let toast = match result {
+                    Ok((png, (pw, ph))) => {
+                        cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
+                        (ToastKind::Info, format!("Chart copied as an image ({pw}×{ph})"))
+                    }
+                    Err(e) => (ToastKind::Error, format!("Could not copy the chart: {e}")),
+                };
+                v.add_toasts(vec![toast]);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// The system fonts, loaded once, for the text in chart pictures.
+fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
+    static FONTS: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut db = resvg::usvg::fontdb::Database::new();
+            db.load_system_fonts();
+            Arc::new(db)
+        })
+        .clone()
+}
+
+/// Rasterise an SVG at `scale` into PNG bytes and the picture's size in pixels.
+fn render_png(svg: &str, scale: f32) -> Result<(Vec<u8>, (u32, u32)), String> {
+    let opt = resvg::usvg::Options { fontdb: fonts(), font_family: "Arial".into(), ..Default::default() };
+    let tree = resvg::usvg::Tree::from_str(svg, &opt).map_err(|e| e.to_string())?;
+    let size = tree.size().to_int_size().scale_by(scale).ok_or("the chart has no size")?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height()).ok_or("the chart is too large for a picture")?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    let png = pixmap.encode_png().map_err(|e| e.to_string())?;
+    Ok((png, (size.width(), size.height())))
+}
+
+/// The chart as an SVG document of `w` × `h` (no hover): the picture Copy image and Save PNG make.
+fn chart_svg(data: &ChartData, spec: &ChartSpec, win: Option<Win>, w: f32, h: f32, colors: Colors) -> String {
+    let mut p = SvgPainter::new(w, h, colors.bg);
+    let b = Bounds::new(point(px(0.), px(0.)), size(px(w), px(h)));
+    if spec.kind == ChartKind::Pie {
+        paint_pie(&mut p, b, data, None, colors);
+    } else {
+        paint_plot(&mut p, b, data, spec, win, None, None, colors);
+    }
+    p.finish()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -272,7 +431,8 @@ struct Geo {
 }
 
 impl Geo {
-    fn new(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec) -> Geo {
+    /// The layout in `b`; `win` replaces the ranges fitted to the data (zoom and pan).
+    fn new(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, win: Option<Win>) -> Geo {
         let n = data.points();
         let category = matches!(data.x_kind, XKind::Category | XKind::Bin);
         let horizontal = spec.kind == ChartKind::Bar && spec.horizontal;
@@ -280,6 +440,9 @@ impl Geo {
         let (bx1, by1) = (bx0 + f32::from(b.size.width), by0 + f32::from(b.size.height));
         let left = if horizontal { 150. } else { 64. };
         let (x0, y0, x1, y1) = (bx0 + left, by0 + 12., bx1 - 16., by1 - 30.);
+        if let Some(w) = win {
+            return Geo { x0, y0, x1, y1, lo: w.lo, hi: w.hi, vmin: w.vmin, vmax: w.vmax, category, horizontal, n };
+        }
         let (lo, hi) = if category {
             (-0.5, n as f64 - 0.5)
         } else {
@@ -371,10 +534,41 @@ impl Geo {
         self.lo + ((pos - a) / (b - a)) as f64 * (self.hi - self.lo)
     }
 
+    /// The value under a screen point.
+    fn val_at(&self, p: Point<Pixels>) -> f64 {
+        let t = if self.horizontal { (f32::from(p.x) - self.x0) / (self.x1 - self.x0) } else { (self.y1 - f32::from(p.y)) / (self.y1 - self.y0) };
+        self.vmin + t as f64 * (self.vmax - self.vmin)
+    }
+
     fn inside(&self, p: Point<Pixels>) -> bool {
         let (x, y) = (f32::from(p.x), f32::from(p.y));
         x >= self.x0 && x <= self.x1 && y >= self.y0 && y <= self.y1
     }
+
+    /// The window zoomed by `f` (below 1 zooms in) about the screen point `p`.
+    fn zoomed(&self, p: Point<Pixels>, f: f64) -> Win {
+        let (xc, vc) = (self.x_at(p), self.val_at(p));
+        Win { lo: xc - (xc - self.lo) * f, hi: xc + (self.hi - xc) * f, vmin: vc - (vc - self.vmin) * f, vmax: vc + (self.vmax - vc) * f }
+    }
+
+    /// The window moved so the data under `from` sits under `to`.
+    fn panned(&self, from: Point<Pixels>, to: Point<Pixels>) -> Win {
+        let (dx, dv) = (self.x_at(from) - self.x_at(to), self.val_at(from) - self.val_at(to));
+        Win { lo: self.lo + dx, hi: self.hi + dx, vmin: self.vmin + dv, vmax: self.vmax + dv }
+    }
+
+    /// The window spanning the box between two screen points.
+    fn boxed(&self, a: Point<Pixels>, b: Point<Pixels>) -> Win {
+        let (x0, x1) = (self.x_at(a), self.x_at(b));
+        let (v0, v1) = (self.val_at(a), self.val_at(b));
+        Win { lo: x0.min(x1), hi: x0.max(x1), vmin: v0.min(v1), vmax: v0.max(v1) }
+    }
+}
+
+/// Whether a zoom window is usable (finite, not collapsed, not absurdly deep or wide).
+fn sane(w: &Win) -> bool {
+    let (a, b) = (w.hi - w.lo, w.vmax - w.vmin);
+    [w.lo, w.hi, w.vmin, w.vmax].iter().all(|v| v.is_finite()) && a > 1e-9 && b > 1e-12 && a < 1e15 && b < 1e300
 }
 
 /// The index of the point nearest to a category-axis coordinate.
@@ -424,58 +618,6 @@ enum Align {
     Right,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, align: Align, color: Hsla, size: f32) {
-    if s.is_empty() {
-        return;
-    }
-    let font = window.text_style().font();
-    let run = TextRun { len: s.len(), font, color, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(SharedString::from(s.to_string()), px(size), &[run], None);
-    let w = f32::from(line.width());
-    let x = match align {
-        Align::Left => x,
-        Align::Center => x - w / 2.0,
-        Align::Right => x - w,
-    };
-    let _ = line.paint(point(px(x), px(y - size * 0.65)), px(size * 1.3), TextAlign::Left, None, window, cx);
-}
-
-fn rect(window: &mut Window, x0: f32, y0: f32, x1: f32, y1: f32, color: Hsla) {
-    let (l, t) = (x0.min(x1), y0.min(y1));
-    let (w, h) = ((x1 - x0).abs().max(1.0), (y1 - y0).abs().max(1.0));
-    window.paint_quad(fill(Bounds::new(point(px(l), px(t)), size(px(w), px(h))), color));
-}
-
-fn line(window: &mut Window, pts: &[Point<Pixels>], width: f32, color: Hsla) {
-    if pts.len() < 2 {
-        return;
-    }
-    let mut b = PathBuilder::stroke(px(width));
-    b.move_to(pts[0]);
-    for p in &pts[1..] {
-        b.line_to(*p);
-    }
-    if let Ok(path) = b.build() {
-        window.paint_path(path, color);
-    }
-}
-
-fn polygon(window: &mut Window, pts: &[Point<Pixels>], color: Hsla) {
-    if pts.len() < 3 {
-        return;
-    }
-    let mut b = PathBuilder::fill();
-    b.move_to(pts[0]);
-    for p in &pts[1..] {
-        b.line_to(*p);
-    }
-    b.close();
-    if let Ok(path) = b.build() {
-        window.paint_path(path, color);
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Colors {
     fg: Hsla,
@@ -484,10 +626,182 @@ struct Colors {
     bg: Hsla,
 }
 
+/// What the chart is drawn with: the GPUI canvas or the SVG writer. Text is centred on `y`.
+trait Painter {
+    fn rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: Hsla);
+    fn line(&mut self, pts: &[Point<Pixels>], width: f32, color: Hsla);
+    fn polygon(&mut self, pts: &[Point<Pixels>], color: Hsla);
+    #[allow(clippy::too_many_arguments)]
+    fn text(&mut self, s: &str, x: f32, y: f32, align: Align, color: Hsla, size: f32);
+    /// Clip what follows to a rectangle (`None` ends the clip).
+    fn clip(&mut self, r: Option<(f32, f32, f32, f32)>);
+}
+
+/// Paints on the window during a canvas's paint phase.
+struct GpuiPainter<'a, 'b> {
+    window: &'a mut Window,
+    cx: &'b mut App,
+    mask: Option<ContentMask<Pixels>>,
+}
+
+impl Painter for GpuiPainter<'_, '_> {
+    fn rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: Hsla) {
+        let (l, t) = (x0.min(x1), y0.min(y1));
+        let (w, h) = ((x1 - x0).abs().max(1.0), (y1 - y0).abs().max(1.0));
+        self.window.with_content_mask(self.mask.clone(), |window| window.paint_quad(fill(Bounds::new(point(px(l), px(t)), size(px(w), px(h))), color)));
+    }
+
+    fn line(&mut self, pts: &[Point<Pixels>], width: f32, color: Hsla) {
+        if pts.len() < 2 {
+            return;
+        }
+        let mut b = PathBuilder::stroke(px(width));
+        b.move_to(pts[0]);
+        for p in &pts[1..] {
+            b.line_to(*p);
+        }
+        if let Ok(path) = b.build() {
+            self.window.with_content_mask(self.mask.clone(), |window| window.paint_path(path, color));
+        }
+    }
+
+    fn polygon(&mut self, pts: &[Point<Pixels>], color: Hsla) {
+        if pts.len() < 3 {
+            return;
+        }
+        let mut b = PathBuilder::fill();
+        b.move_to(pts[0]);
+        for p in &pts[1..] {
+            b.line_to(*p);
+        }
+        b.close();
+        if let Ok(path) = b.build() {
+            self.window.with_content_mask(self.mask.clone(), |window| window.paint_path(path, color));
+        }
+    }
+
+    fn text(&mut self, s: &str, x: f32, y: f32, align: Align, color: Hsla, size: f32) {
+        if s.is_empty() {
+            return;
+        }
+        let font = self.window.text_style().font();
+        let run = TextRun { len: s.len(), font, color, background_color: None, underline: None, strikethrough: None };
+        let line = self.window.text_system().shape_line(SharedString::from(s.to_string()), px(size), &[run], None);
+        let w = f32::from(line.width());
+        let x = match align {
+            Align::Left => x,
+            Align::Center => x - w / 2.0,
+            Align::Right => x - w,
+        };
+        let cx = &mut *self.cx;
+        self.window.with_content_mask(self.mask.clone(), |window| {
+            let _ = line.paint(point(px(x), px(y - size * 0.65)), px(size * 1.3), TextAlign::Left, None, window, cx);
+        });
+    }
+
+    fn clip(&mut self, r: Option<(f32, f32, f32, f32)>) {
+        self.mask = r.map(|(x0, y0, x1, y1)| ContentMask { bounds: Bounds::new(point(px(x0), px(y0)), size(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0)))) });
+    }
+}
+
+/// Writes the chart as SVG for resvg.
+struct SvgPainter {
+    out: String,
+    clips: usize,
+    clipped: bool,
+}
+
+/// An SVG colour and its opacity.
+fn svg_color(c: Hsla) -> (String, f32) {
+    let r = Rgba::from(c);
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    (format!("#{:02x}{:02x}{:02x}", b(r.r), b(r.g), b(r.b)), r.a.clamp(0.0, 1.0))
+}
+
+fn svg_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn svg_points(pts: &[Point<Pixels>]) -> String {
+    pts.iter().map(|p| format!("{:.2},{:.2}", f32::from(p.x), f32::from(p.y))).collect::<Vec<_>>().join(" ")
+}
+
+impl SvgPainter {
+    fn new(w: f32, h: f32, bg: Hsla) -> Self {
+        let mut out = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}" font-family="Segoe UI, Helvetica, Arial, DejaVu Sans, Noto Sans, sans-serif">"#);
+        let (c, _) = svg_color(bg.opacity(1.0));
+        out.push_str(&format!(r#"<rect width="100%" height="100%" fill="{c}"/>"#));
+        Self { out, clips: 0, clipped: false }
+    }
+
+    fn paint(&mut self, attr: &str, color: Hsla) -> String {
+        let (c, a) = svg_color(color);
+        if a < 1.0 { format!(r#"{attr}="{c}" {attr}-opacity="{a:.3}""#) } else { format!(r#"{attr}="{c}""#) }
+    }
+
+    fn finish(mut self) -> String {
+        self.clip(None);
+        self.out.push_str("</svg>");
+        self.out
+    }
+}
+
+impl Painter for SvgPainter {
+    fn rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: Hsla) {
+        let (l, t) = (x0.min(x1), y0.min(y1));
+        let (w, h) = ((x1 - x0).abs().max(1.0), (y1 - y0).abs().max(1.0));
+        let f = self.paint("fill", color);
+        self.out.push_str(&format!(r#"<rect x="{l:.2}" y="{t:.2}" width="{w:.2}" height="{h:.2}" {f}/>"#));
+    }
+
+    fn line(&mut self, pts: &[Point<Pixels>], width: f32, color: Hsla) {
+        if pts.len() < 2 {
+            return;
+        }
+        let s = self.paint("stroke", color);
+        self.out.push_str(&format!(r#"<polyline points="{}" fill="none" {s} stroke-width="{width}" stroke-linejoin="round" stroke-linecap="round"/>"#, svg_points(pts)));
+    }
+
+    fn polygon(&mut self, pts: &[Point<Pixels>], color: Hsla) {
+        if pts.len() < 3 {
+            return;
+        }
+        let f = self.paint("fill", color);
+        self.out.push_str(&format!(r#"<polygon points="{}" {f}/>"#, svg_points(pts)));
+    }
+
+    fn text(&mut self, s: &str, x: f32, y: f32, align: Align, color: Hsla, size: f32) {
+        if s.is_empty() {
+            return;
+        }
+        let anchor = match align {
+            Align::Left => "start",
+            Align::Center => "middle",
+            Align::Right => "end",
+        };
+        let f = self.paint("fill", color);
+        self.out.push_str(&format!(r#"<text x="{x:.2}" y="{y:.2}" font-size="{size}" text-anchor="{anchor}" dominant-baseline="central" {f}>{}</text>"#, svg_escape(s)));
+    }
+
+    fn clip(&mut self, r: Option<(f32, f32, f32, f32)>) {
+        if self.clipped {
+            self.out.push_str("</g>");
+            self.clipped = false;
+        }
+        if let Some((x0, y0, x1, y1)) = r {
+            self.clips += 1;
+            let id = self.clips;
+            self.out.push_str(&format!(r#"<clipPath id="c{id}"><rect x="{x0:.2}" y="{y0:.2}" width="{:.2}" height="{:.2}"/></clipPath><g clip-path="url(#c{id})">"#, (x1 - x0).max(0.0), (y1 - y0).max(0.0)));
+            self.clipped = true;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: PlotCell, hover: Option<Point<Pixels>>, _window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
+fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: PlotCell, hover: Option<Point<Pixels>>, win: Option<Win>, boxed: Option<(Point<Pixels>, Point<Pixels>)>, _window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();
     let colors = Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background };
+    let pie = spec.kind == ChartKind::Pie;
     let paint_data = data.clone();
     let paint_spec = spec.clone();
     let paint_cell = cell.clone();
@@ -495,17 +809,36 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
         move |b, _, _| b,
         move |b, _, window, cx| {
             paint_cell.set(Some(b));
+            let mut p = GpuiPainter { window, cx, mask: None };
             if paint_spec.kind == ChartKind::Pie {
-                paint_pie(b, &paint_data, hover, colors, window, cx);
+                paint_pie(&mut p, b, &paint_data, hover, colors);
             } else {
-                paint_plot(b, &paint_data, &paint_spec, hover, colors, window, cx);
+                paint_plot(&mut p, b, &paint_data, &paint_spec, win, hover, boxed, colors);
             }
         },
     )
     .size_full();
-    let (click_data, click_spec, click_cell) = (data.clone(), spec.clone(), cell.clone());
+    let key = (tab, set);
+    let down_cell = cell.clone();
+    let (up_data, up_spec, up_cell) = (data.clone(), spec.clone(), cell.clone());
+    let (box_data, box_spec, box_cell) = (data.clone(), spec.clone(), cell.clone());
     let (move_cell, move_data, move_spec) = (cell.clone(), data.clone(), spec.clone());
+    let (wheel_cell, wheel_data, wheel_spec) = (cell.clone(), data.clone(), spec.clone());
     let label = format!("chart {} · {} points", spec.kind.label().to_lowercase(), data.points());
+    let press = move |button: MouseButton| {
+        let down_cell = down_cell.clone();
+        move |v: &mut CobaltView, ev: &MouseDownEvent, _: &mut Window, cx: &mut Context<CobaltView>| {
+            let Some(b) = down_cell.get() else { return };
+            if !b.contains(&ev.position) {
+                return;
+            }
+            // a double-click puts the plot back to fit the data (egui_plot's reset)
+            if button == MouseButton::Left && ev.click_count >= 2 && v.setviews_ui.charts.zoom.remove(&key).is_some() {
+                cx.notify();
+            }
+            v.setviews_ui.charts.press.insert(key, Press { button, start: ev.position, last: ev.position, moved: false });
+        }
+    };
     div()
         .id(("chart-plot", set))
         .role(Role::Image)
@@ -514,29 +847,105 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
         .child(canvas)
         .on_mouse_move(cx.listener(move |v, ev: &MouseMoveEvent, _, cx| {
             let Some(b) = move_cell.get() else { return };
-            let on = b.contains(&ev.position) && hit(b, &move_data, &move_spec, ev.position).is_some();
-            let before = v.setviews_ui.charts.hover.get(&(tab, set)).copied();
+            let charts = &mut v.setviews_ui.charts;
+            // a held button: pan (left) or grow the zoom box (right)
+            if let Some(pr) = charts.press.get_mut(&key) {
+                if ev.pressed_button != Some(pr.button) {
+                    charts.press.remove(&key);
+                } else if !pie {
+                    let from = pr.last;
+                    pr.last = ev.position;
+                    let d = ev.position - pr.start;
+                    if f32::from(d.x).abs() + f32::from(d.y).abs() > 3.0 {
+                        pr.moved = true;
+                    }
+                    if pr.moved {
+                        if pr.button == MouseButton::Left {
+                            let g = Geo::new(b, &move_data, &move_spec, charts.win(key, &move_data));
+                            let w = g.panned(from, ev.position);
+                            if sane(&w) {
+                                charts.zoom.insert(key, Zoom { data: data_key(&move_data), win: w });
+                            }
+                            charts.hover.remove(&key);
+                        }
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+            let win = charts.win(key, &move_data);
+            let on = b.contains(&ev.position) && hit(b, &move_data, &move_spec, win, ev.position).is_some();
+            let before = charts.hover.get(&key).copied();
             if on {
-                v.setviews_ui.charts.hover.insert((tab, set), ev.position);
+                charts.hover.insert(key, ev.position);
             } else {
-                v.setviews_ui.charts.hover.remove(&(tab, set));
+                charts.hover.remove(&key);
             }
             if before.is_some() || on {
                 cx.notify();
             }
         }))
         .on_hover(cx.listener(move |v, on: &bool, _, cx| {
-            if !*on && v.setviews_ui.charts.hover.remove(&(tab, set)).is_some() {
+            if !*on && v.setviews_ui.charts.hover.remove(&key).is_some() {
                 cx.notify();
             }
         }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
-                let Some(b) = click_cell.get() else { return };
-                let Some(p) = hit(b, &click_data, &click_spec, ev.position) else { return };
+        .on_scroll(cx.listener(move |v, ev: &ScrollEvent, _, cx| {
+            // Ctrl + wheel zooms about the pointer, as in egui_plot; a plain wheel scrolls the page
+            if pie || !(ev.modifiers.control || ev.modifiers.platform) {
+                return;
+            }
+            let Some(b) = wheel_cell.get() else { return };
+            let charts = &mut v.setviews_ui.charts;
+            let g = Geo::new(b, &wheel_data, &wheel_spec, charts.win(key, &wheel_data));
+            if !g.inside(ev.position) {
+                return;
+            }
+            let dy = f32::from(ev.delta.pixel_delta(px(20.)).y) as f64;
+            let w = g.zoomed(ev.position, (-dy * 0.0025).exp().clamp(0.5, 2.0));
+            if sane(&w) {
+                charts.zoom.insert(key, Zoom { data: data_key(&wheel_data), win: w });
+            }
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .on_mouse_down(MouseButton::Left, cx.listener(press(MouseButton::Left)))
+        .on_mouse_down(MouseButton::Right, cx.listener(press(MouseButton::Right)))
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(move |v, ev: &MouseUpEvent, _, cx| {
+                let charts = &mut v.setviews_ui.charts;
+                let Some(pr) = charts.press.remove(&key) else { return };
+                if !pr.moved {
+                    return;
+                }
+                if let Some(b) = box_cell.get() {
+                    let g = Geo::new(b, &box_data, &box_spec, charts.win(key, &box_data));
+                    let d = ev.position - pr.start;
+                    // a box too thin on either side is a slip, not a zoom
+                    if f32::from(d.x).abs() > 6.0 && f32::from(d.y).abs() > 6.0 {
+                        let w = g.boxed(pr.start, ev.position);
+                        if sane(&w) {
+                            charts.zoom.insert(key, Zoom { data: data_key(&box_data), win: w });
+                        }
+                    }
+                }
+                cx.notify();
+            }),
+        )
+        .on_mouse_up(MouseButton::Left, {
+            cx.listener(move |v, ev: &MouseUpEvent, _, cx| {
+                let Some(pr) = v.setviews_ui.charts.press.remove(&key) else { return };
+                if pr.moved {
+                    cx.notify();
+                    return;
+                }
+                // a click (no drag) selects the point's rows in the grid
+                let Some(b) = up_cell.get() else { return };
+                let win = v.setviews_ui.charts.win(key, &up_data);
+                let Some(p) = hit(b, &up_data, &up_spec, win, ev.position) else { return };
                 let Some(idx) = super::tab_index(v, tab) else { return };
-                let Some(rows) = click_data.rows.get(p) else { return };
+                let Some(rows) = up_data.rows.get(p) else { return };
                 let Some(&first) = rows.first() else { return };
                 let contiguous = rows.windows(2).all(|w| w[1] == w[0] + 1);
                 let last = if contiguous { *rows.last().unwrap_or(&first) } else { first };
@@ -546,40 +955,56 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
                     vw.grid.scroll_to = Some((first as usize, 0));
                 }
                 cx.notify();
+            })
+        })
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(move |v, _: &MouseUpEvent, _, cx| {
+                if v.setviews_ui.charts.press.remove(&key).is_some() {
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Right,
+            cx.listener(move |v, _: &MouseUpEvent, _, cx| {
+                if v.setviews_ui.charts.press.remove(&key).is_some() {
+                    cx.notify();
+                }
             }),
         )
         .into_any_element()
 }
 
 /// The point (or sector) under a screen position.
-fn hit(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, p: Point<Pixels>) -> Option<usize> {
+fn hit(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, win: Option<Win>, p: Point<Pixels>) -> Option<usize> {
     if spec.kind == ChartKind::Pie {
         return pie_hit(b, data, p);
     }
-    let g = Geo::new(b, data, spec);
+    let g = Geo::new(b, data, spec, win);
     if !g.inside(p) {
         return None;
     }
     nearest_point(data, g.x_at(p), g.category)
 }
 
-#[allow(clippy::needless_range_loop)]
-fn paint_plot(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, hover: Option<Point<Pixels>>, c: Colors, window: &mut Window, cx: &mut App) {
-    let g = Geo::new(b, data, spec);
+#[allow(clippy::needless_range_loop, clippy::too_many_arguments)]
+fn paint_plot(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, win: Option<Win>, hover: Option<Point<Pixels>>, boxed: Option<(Point<Pixels>, Point<Pixels>)>, c: Colors) {
+    let g = Geo::new(b, data, spec, win);
     let n = g.n;
     // value axis: grid lines and labels
     for t in ticks(g.vmin, g.vmax, 6) {
-        let p = g.val_px(t);
+        let v = g.val_px(t);
         let label = chart::fmt_num(t);
         if g.horizontal {
-            rect(window, p, g.y0, p + 1.0, g.y1, c.grid);
-            text(window, cx, &label, p, g.y1 + 14.0, Align::Center, c.muted, 11.0);
+            p.rect(v, g.y0, v + 1.0, g.y1, c.grid);
+            p.text(&label, v, g.y1 + 14.0, Align::Center, c.muted, 11.0);
         } else {
-            rect(window, g.x0, p, g.x1, p + 1.0, c.grid);
-            text(window, cx, &label, g.x0 - 6.0, p, Align::Right, c.muted, 11.0);
+            p.rect(g.x0, v, g.x1, v + 1.0, c.grid);
+            p.text(&label, g.x0 - 6.0, v, Align::Right, c.muted, 11.0);
         }
     }
-    // category axis labels: thinned to what fits
+    // category axis labels: thinned to what fits in the visible range
     let (axis_px, per_label) = if g.horizontal {
         (g.y1 - g.y0, 16.0)
     } else {
@@ -587,27 +1012,41 @@ fn paint_plot(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, hover: Opti
         (g.x1 - g.x0, if g.category { longest * 6.5 + 16.0 } else { 90.0 })
     };
     let max_labels = ((axis_px / per_label).floor() as usize).max(2);
-    let marks: Vec<f64> = if g.category { (0..n).step_by(n.div_ceil(max_labels).max(1)).map(|i| i as f64).collect() } else { ticks(g.lo, g.hi, max_labels.min(8)) };
+    let marks: Vec<f64> = if g.category {
+        let first = g.lo.ceil().max(0.0) as usize;
+        let last = (g.hi.floor().max(-1.0) as i64).min(n as i64 - 1);
+        if last < first as i64 {
+            Vec::new()
+        } else {
+            let visible = last as usize - first + 1;
+            let step = visible.div_ceil(max_labels).max(1);
+            (first.div_ceil(step) * step..=last as usize).step_by(step).map(|i| i as f64).collect()
+        }
+    } else {
+        ticks(g.lo, g.hi, max_labels.min(8))
+    };
     for m in marks {
-        let p = g.cat_px(m);
+        let at = g.cat_px(m);
         let label = x_axis_label(data, m);
         if g.horizontal {
-            text(window, cx, &label, g.x0 - 6.0, p, Align::Right, c.muted, 11.0);
+            p.text(&label, g.x0 - 6.0, at, Align::Right, c.muted, 11.0);
         } else {
-            text(window, cx, &label, p, g.y1 + 14.0, Align::Center, c.muted, 11.0);
+            p.text(&label, at, g.y1 + 14.0, Align::Center, c.muted, 11.0);
         }
     }
     // axes
     let zero = g.val_px(0.0f64.clamp(g.vmin, g.vmax));
     if g.horizontal {
-        rect(window, g.x0, g.y0, g.x0 + 1.0, g.y1, c.muted);
-        rect(window, zero, g.y0, zero + 1.0, g.y1, c.muted.opacity(0.5));
+        p.rect(g.x0, g.y0, g.x0 + 1.0, g.y1, c.muted);
+        p.rect(zero, g.y0, zero + 1.0, g.y1, c.muted.opacity(0.5));
     } else {
-        rect(window, g.x0, g.y1, g.x1, g.y1 + 1.0, c.muted);
-        rect(window, g.x0, zero, g.x1, zero + 1.0, c.muted.opacity(0.5));
+        p.rect(g.x0, g.y1, g.x1, g.y1 + 1.0, c.muted);
+        p.rect(g.x0, zero, g.x1, zero + 1.0, c.muted.opacity(0.5));
     }
-    let hovered = hover.filter(|p| g.inside(*p)).and_then(|p| nearest_point(data, g.x_at(p), g.category));
+    let hovered = hover.filter(|h| g.inside(*h)).and_then(|h| nearest_point(data, g.x_at(h), g.category));
     let ns = data.series.len().max(1);
+    // the marks, clipped to the plot area (zoomed or panned, they run past it)
+    p.clip(Some((g.x0, g.y0, g.x1 + 1.0, g.y1 + 1.0)));
     match spec.kind {
         ChartKind::Bar | ChartKind::Histogram => {
             let width = if data.x_kind == XKind::Bin { 1.0 } else if g.category || data.x_kind == XKind::RowNumber { 0.8 } else { bar_width(&data.x_values) };
@@ -631,14 +1070,17 @@ fn paint_plot(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, hover: Opti
                         (0.0, v)
                     };
                     let x = g.xv(data, i) + offset;
+                    if x + w / 2.0 < g.lo || x - w / 2.0 > g.hi {
+                        continue;
+                    }
                     let (a, b2) = (g.at(x - w / 2.0, base), g.at(x + w / 2.0, top));
                     let col = if hovered == Some(i) { color.opacity(0.8) } else { color };
                     // leave a hairline between neighbouring bars when they are wide enough
                     let gap = if g.unit_px() * w as f32 > 4.0 { 0.5 } else { 0.0 };
                     if g.horizontal {
-                        rect(window, f32::from(a.x), f32::from(a.y) + gap, f32::from(b2.x), f32::from(b2.y) - gap, col);
+                        p.rect(f32::from(a.x), f32::from(a.y) + gap, f32::from(b2.x), f32::from(b2.y) - gap, col);
                     } else {
-                        rect(window, f32::from(a.x) + gap, f32::from(a.y), f32::from(b2.x) - gap, f32::from(b2.y), col);
+                        p.rect(f32::from(a.x) + gap, f32::from(a.y), f32::from(b2.x) - gap, f32::from(b2.y), col);
                     }
                 }
             }
@@ -663,9 +1105,9 @@ fn paint_plot(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, hover: Opti
                     let mut poly = pts.clone();
                     poly.push(point(pts[pts.len() - 1].x, px(floor)));
                     poly.push(point(pts[0].x, px(floor)));
-                    polygon(window, &poly, color.opacity(if stacked { 0.9 } else { 0.35 }));
+                    p.polygon(&poly, color.opacity(if stacked { 0.9 } else { 0.35 }));
                 }
-                line(window, &pts, 1.8, color);
+                p.line(&pts, 1.8, color);
             }
         }
         ChartKind::Scatter => {
@@ -675,21 +1117,42 @@ fn paint_plot(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, hover: Opti
                 for i in 0..n {
                     let v = series.values[i];
                     if v.is_finite() {
-                        let p = g.at(g.xv(data, i), v);
-                        let (x, y) = (f32::from(p.x), f32::from(p.y));
-                        rect(window, x - r, y - r, x + r, y + r, color);
+                        let at = g.at(g.xv(data, i), v);
+                        let (x, y) = (f32::from(at.x), f32::from(at.y));
+                        if x >= g.x0 - r && x <= g.x1 + r && y >= g.y0 - r && y <= g.y1 + r {
+                            p.rect(x - r, y - r, x + r, y + r, color);
+                        }
                     }
                 }
             }
         }
         ChartKind::Pie => {}
     }
+    // a marker on the hovered slot
+    if let Some(i) = hovered {
+        let at = g.cat_px(g.xv(data, i));
+        if g.horizontal {
+            p.rect(g.x0, at, g.x1, at + 1.0, c.muted.opacity(0.6));
+        } else {
+            p.rect(at, g.y0, at + 1.0, g.y1, c.muted.opacity(0.6));
+        }
+    }
+    // the box a right-drag is drawing
+    if let Some((a, z)) = boxed {
+        let (x0, y0, x1, y1) = (f32::from(a.x), f32::from(a.y), f32::from(z.x), f32::from(z.y));
+        p.rect(x0, y0, x1, y1, c.fg.opacity(0.08));
+        p.rect(x0, y0, x1, y0 + 1.0, c.muted);
+        p.rect(x0, y1, x1, y1 + 1.0, c.muted);
+        p.rect(x0, y0, x0 + 1.0, y1, c.muted);
+        p.rect(x1, y0, x1 + 1.0, y1, c.muted);
+    }
+    p.clip(None);
     // legend (more than one series)
     if data.series.len() > 1 {
         let mut y = g.y0 + 6.0;
         for (s, series) in data.series.iter().enumerate().take(12) {
-            rect(window, g.x1 - 150.0, y - 4.0, g.x1 - 142.0, y + 4.0, series_color(s));
-            text(window, cx, &super::clip(&series.name, 20), g.x1 - 138.0, y, Align::Left, c.fg, 11.0);
+            p.rect(g.x1 - 150.0, y - 4.0, g.x1 - 142.0, y + 4.0, series_color(s));
+            p.text(&super::clip(&series.name, 20), g.x1 - 138.0, y, Align::Left, c.fg, 11.0);
             y += 15.0;
         }
     }
@@ -702,16 +1165,9 @@ fn paint_plot(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, hover: Opti
             }
         }
         let h = 15.0 * lines.len() as f32 + 6.0;
-        rect(window, g.x0 + 4.0, g.y0 + 2.0, g.x0 + 260.0, g.y0 + 2.0 + h, c.bg.opacity(0.92));
+        p.rect(g.x0 + 4.0, g.y0 + 2.0, g.x0 + 260.0, g.y0 + 2.0 + h, c.bg.opacity(0.92));
         for (k, l) in lines.iter().enumerate() {
-            text(window, cx, &super::clip(l, 40), g.x0 + 10.0, g.y0 + 12.0 + 15.0 * k as f32, Align::Left, c.fg, 11.0);
-        }
-        // a marker on the hovered slot
-        let p = g.cat_px(g.xv(data, i));
-        if g.horizontal {
-            rect(window, g.x0, p, g.x1, p + 1.0, c.muted.opacity(0.6));
-        } else {
-            rect(window, p, g.y0, p + 1.0, g.y1, c.muted.opacity(0.6));
+            p.text(&super::clip(l, 40), g.x0 + 10.0, g.y0 + 12.0 + 15.0 * k as f32, Align::Left, c.fg, 11.0);
         }
     }
 }
@@ -756,15 +1212,15 @@ fn pie_hit(b: Bounds<Pixels>, data: &ChartData, p: Point<Pixels>) -> Option<usiz
 }
 
 #[allow(clippy::needless_range_loop)]
-fn paint_pie(b: Bounds<Pixels>, data: &ChartData, hover: Option<Point<Pixels>>, c: Colors, window: &mut Window, cx: &mut App) {
+fn paint_pie(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, hover: Option<Point<Pixels>>, c: Colors) {
     let Some(series) = data.series.first() else { return };
     let total: f64 = series.values.iter().filter(|v| v.is_finite() && **v > 0.0).sum();
     let (cx0, cy0, radius, inner, legend_w) = pie_geo(b);
     if total <= 0.0 {
-        text(window, cx, "No positive values to draw.", cx0, cy0, Align::Center, c.muted, 13.0);
+        p.text("No positive values to draw.", cx0, cy0, Align::Center, c.muted, 13.0);
         return;
     }
-    let hovered = hover.and_then(|p| pie_hit(b, data, p));
+    let hovered = hover.and_then(|h| pie_hit(b, data, h));
     let mut angle = -std::f32::consts::FRAC_PI_2;
     let n = series.values.len();
     for i in 0..n {
@@ -784,7 +1240,7 @@ fn paint_pie(b: Bounds<Pixels>, data: &ChartData, hover: Option<Point<Pixels>>, 
             pts.push(point(px(cx0 + inner * a.cos()), px(cy0 + inner * a.sin())));
         }
         let color = if hovered == Some(i) { series_color(i).opacity(0.8) } else { series_color(i) };
-        polygon(window, &pts, color);
+        p.polygon(&pts, color);
         angle += sweep;
     }
     // legend with shares
@@ -800,18 +1256,86 @@ fn paint_pie(b: Bounds<Pixels>, data: &ChartData, hover: Option<Point<Pixels>>, 
         if y > by1 - 20.0 {
             break;
         }
-        rect(window, x0, y - 5.0, x0 + 10.0, y + 5.0, series_color(i));
+        p.rect(x0, y - 5.0, x0 + 10.0, y + 5.0, series_color(i));
         let label = format!("{}  {} ({:.1}%)", super::clip(&data.x_label(i), 18), chart::fmt_num(v), v / total * 100.0);
-        text(window, cx, &label, x0 + 16.0, y, Align::Left, if hovered == Some(i) { c.fg } else { c.muted }, 11.5);
+        p.text(&label, x0 + 16.0, y, Align::Left, if hovered == Some(i) { c.fg } else { c.muted }, 11.5);
         y += 16.0;
         shown = i + 1;
     }
     if n > shown {
-        text(window, cx, &format!("… {} more (use Top)", n - shown), x0, y, Align::Left, c.muted, 11.0);
+        p.text(&format!("… {} more (use Top)", n - shown), x0, y, Align::Left, c.muted, 11.0);
     }
     if let Some(h) = hovered {
         let v = series.values[h];
-        text(window, cx, &super::clip(&data.x_label(h), 24), cx0, cy0 - 8.0, Align::Center, c.fg, 12.0);
-        text(window, cx, &format!("{} ({:.1}%)", chart::fmt_num(v), v / total * 100.0), cx0, cy0 + 8.0, Align::Center, c.muted, 11.5);
+        p.text(&super::clip(&data.x_label(h), 24), cx0, cy0 - 8.0, Align::Center, c.fg, 12.0);
+        p.text(&format!("{} ({:.1}%)", chart::fmt_num(v), v / total * 100.0), cx0, cy0 + 8.0, Align::Center, c.muted, 11.5);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cobalt_results::chart::Series;
+
+    fn data(n: usize, series: usize) -> ChartData {
+        ChartData {
+            x_kind: XKind::Category,
+            x_name: "region".into(),
+            x_values: Vec::new(),
+            x_labels: (0..n).map(|i| format!("r{i} & <co>")).collect(),
+            series: (0..series).map(|s| Series { name: format!("s{s}"), values: (0..n).map(|i| (i + s + 1) as f64).collect() }).collect(),
+            rows: (0..n).map(|i| vec![i as u32]).collect(),
+            total_rows: n,
+            distinct_x: n,
+            has_other: false,
+            bin_edges: Vec::new(),
+            bins_auto: false,
+            generation: 1,
+            error: None,
+        }
+    }
+
+    fn colors() -> Colors {
+        Colors { fg: hsla(0., 0., 0.1, 1.), muted: hsla(0., 0., 0.45, 1.), grid: hsla(0., 0., 0.8, 0.6), bg: hsla(0., 0., 1., 1.) }
+    }
+
+    fn renders(svg: &str) {
+        let (png, (w, h)) = render_png(svg, IMAGE_SCALE).expect("resvg renders the chart");
+        assert_eq!((w, h), (1200, 640));
+        assert!(png.starts_with(b"\x89PNG") && png.len() > 1000, "a non-empty PNG");
+    }
+
+    #[::core::prelude::v1::test]
+    fn bar_chart_svg_renders_to_png() {
+        let spec = ChartSpec { kind: ChartKind::Bar, y: vec!["s0".into(), "s1".into()], agg: Agg::Sum, ..Default::default() };
+        let svg = chart_svg(&data(8, 2), &spec, None, 600., 320., colors());
+        assert!(svg.contains("<rect") && svg.contains("&amp; &lt;co&gt;"));
+        renders(&svg);
+        // a zoom window clips the bars to the plot
+        let zoomed = chart_svg(&data(8, 2), &spec, Some(Win { lo: 1.5, hi: 4.5, vmin: 0., vmax: 6. }), 600., 320., colors());
+        assert!(zoomed.contains("clipPath"));
+        renders(&zoomed);
+    }
+
+    #[::core::prelude::v1::test]
+    fn pie_chart_svg_renders_to_png() {
+        let spec = ChartSpec { kind: ChartKind::Pie, agg: Agg::Sum, ..Default::default() };
+        let svg = chart_svg(&data(5, 1), &spec, None, 600., 320., colors());
+        assert!(svg.contains("<polygon"));
+        renders(&svg);
+    }
+
+    #[::core::prelude::v1::test]
+    fn zoom_and_pan_keep_the_point_under_the_pointer() {
+        let d = data(10, 1);
+        let spec = ChartSpec { kind: ChartKind::Bar, ..Default::default() };
+        let b = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(400.)));
+        let g = Geo::new(b, &d, &spec, None);
+        let at = point(px(300.), px(200.));
+        let z = Geo::new(b, &d, &spec, Some(g.zoomed(at, 0.5)));
+        assert!((z.x_at(at) - g.x_at(at)).abs() < 1e-6 && (z.val_at(at) - g.val_at(at)).abs() < 1e-6);
+        assert!((z.hi - z.lo - (g.hi - g.lo) * 0.5).abs() < 1e-9);
+        let moved = Geo::new(b, &d, &spec, Some(g.panned(at, point(px(350.), px(200.)))));
+        assert!((moved.x_at(point(px(350.), px(200.))) - g.x_at(at)).abs() < 1e-6);
     }
 }

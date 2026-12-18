@@ -1905,6 +1905,7 @@ dependencies = [
  "interprocess",
  "lsp-types",
  "parking_lot",
+ "resvg 0.49.0",
  "serde_json",
  "tracing",
  "tracing-subscriber",

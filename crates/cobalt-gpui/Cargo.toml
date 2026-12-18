@@ -36,7 +36,32 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true
 interprocess = { version = "2", optional = true }
+# chart images (Copy image / Save PNG): the same resvg and features gpui 0.3 already builds, so no new crates
+resvg = { version = "=0.49.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 
 [features]
 # The dev agent channel (egui_agent's wire protocol on a named pipe). Never in a release build.
 agent = ["dep:interprocess", "cobalt-workbench/agent"]
+
+# The GPUI build as an installable preview: its own product name and identifier, so it installs
+# beside the egui app until the switch-over (docs/design/gpui_port.md step H).
+[package.metadata.packager]
+product-name = "Cobalt SQL Works (GPUI preview)"
+identifier = "dev.cobalt.sqlworks.gpui"
+description = "A fast, focused SQL client for SQL Server, Azure SQL and Microsoft Fabric"
+long-description = "Cobalt SQL Works is a free, open-source, cross-platform desktop SQL client — the spiritual successor to Azure Data Studio. This is the GPUI front end, in preview."
+authors = ["Bryon Williams"]
+homepage = "https://cobaltsql.org"
+license-file = "../../LICENSE-MIT"
+category = "DeveloperTool"
+formats = ["nsis", "deb", "appimage"]
+out-dir = "../../dist/gpui-packages"
+before-packaging-command = ""
+binaries = [{ path = "cobalt-gpui", main = true }]
+icons = ["../../assets/icon.ico", "../../assets/icons/32x32.png", "../../assets/icons/128x128.png", "../../assets/icons/128x128@2x.png", "../../assets/icons/icon_256.png"]
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+
+[package.metadata.packager.deb]
+depends = ["libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libfontconfig1", "libdbus-1-3", "libssl3"]
