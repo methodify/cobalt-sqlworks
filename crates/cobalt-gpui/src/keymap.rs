@@ -89,7 +89,8 @@ pub fn shortcut_text(settings: &cobalt_core::Settings, cmd: Command) -> String {
 mod tests {
     use super::*;
 
-    #[test]
+    // `super::*` brings gpui's own `test` attribute in; this is the standard one
+    #[::core::prelude::v1::test]
     fn every_default_key_converts() {
         for c in COMMANDS {
             if let Some(k) = c.default_key {

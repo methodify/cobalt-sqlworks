@@ -17,7 +17,17 @@ wait_done() { # wait until active run finishes (max $1 s)
 echo "### connect"; J connect <<'J'
 {"profile":"local"}
 J
-sleep 4
+sleep 2
+answer_password() { # a profile without a saved password prompts; COBALT_PASSWORD answers it
+  [ -n "${COBALT_PASSWORD:-}" ] || return 0
+  dlg=$(A invoke state --quiet | python -c "import sys,json; print(json.load(sys.stdin)['invoked']['result']['dialog'])")
+  [ "$dlg" = "password" ] || return 0
+  # the GPUI build has a `password` verb (its masked box hides its value); egui takes typed text
+  pw=$(python -c "import json,os; print(json.dumps({'password': os.environ['COBALT_PASSWORD']}))")
+  A invoke password --quiet --args "$pw" >/dev/null 2>&1 || { A invoke type_text --quiet --args "$(python -c "import json,os; print(json.dumps({'text': os.environ['COBALT_PASSWORD']}))")" >/dev/null; A invoke press --quiet --args '{"key":"Enter"}' >/dev/null; }
+}
+answer_password
+sleep 3
 echo "### query 1: top 100 + print + group by"; J set_query <<'J'
 {"text":"SELECT TOP 100 * FROM dbo.big ORDER BY id;\nPRINT 'hello from cobalt';\nSELECT category, COUNT(*) AS n, SUM(amount) AS total FROM dbo.big GROUP BY category ORDER BY category;"}
 J

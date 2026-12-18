@@ -217,7 +217,7 @@ impl CobaltView {
         if front.settings.is_some() {
             cx.refresh_windows();
         }
-        self.sync_tabs(window, cx);
+        self.pump(window, cx);
         cx.notify();
     }
 }

@@ -107,7 +107,7 @@ impl CobaltView {
             completion_ui: Default::default(),
             dropped: Vec::new(),
         };
-        view.listen(wakes, cx);
+        view.listen(wakes, window, cx);
         view.add_toasts(startup);
         view.sync_tabs(window, cx);
         view.focus.focus(window, cx);
@@ -115,8 +115,10 @@ impl CobaltView {
     }
 
     /// Receive wakes from background tasks: tick the workbench and redraw.
-    fn listen(&mut self, mut wakes: UnboundedReceiver<Wake>, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+    /// The window's foreground task: every wake runs the pump, so sessions, timers and agent
+    /// verbs make progress even when no frame is painted (a locked or minimized window).
+    fn listen(&mut self, mut wakes: UnboundedReceiver<Wake>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
             while let Some(first) = wakes.next().await {
                 let mut copies = Vec::new();
                 let mut after: Option<Duration> = None;
@@ -131,13 +133,14 @@ impl CobaltView {
                     handle(w);
                 }
                 let ok = this
-                    .update(cx, |v, cx| {
+                    .update_in(cx, |v, window, cx| {
                         for t in copies.drain(..) {
                             cx.write_to_clipboard(ClipboardItem::new_string(t));
                         }
                         if let Some(d) = after {
                             v.schedule_wake(d, cx);
                         }
+                        v.pump(window, cx);
                         cx.notify();
                     })
                     .is_ok();
@@ -157,16 +160,17 @@ impl CobaltView {
         self.next_wake = Some(due);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(d).await;
-            let _ = this.update(cx, |v, cx| {
+            let _ = this.update(cx, |v, _| {
                 v.next_wake = None;
-                cx.notify();
+                // through the wake channel, so the pump runs even without a frame
+                v.wb.host.request_repaint();
             });
         })
         .detach();
     }
 
     /// One frame of workbench logic, then the widgets follow the state.
-    fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pull_editors(cx);
         self.drain_grid(cx);
         let dropped = std::mem::take(&mut self.dropped);
@@ -301,6 +305,57 @@ impl CobaltView {
             if let Some(editor) = self.tabs.get(&id).map(|u| u.editor.clone()) {
                 crate::completion::attach(self, id, &editor, cx);
             }
+        }
+        self.apply_pending_edits(window, cx);
+    }
+
+    /// Edits the workbench asks of an editor (set text, replace a range, move the caret, select):
+    /// applied through the editor so they are undoable; the state's text follows.
+    fn apply_pending_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use cobalt_workbench::state::PendingEdit;
+        let active = self.wb.state.active().map(|t| t.id);
+        for t in self.wb.state.tabs.iter_mut() {
+            let Some(edit) = t.editor.pending_edit.take() else { continue };
+            let Some(ui) = self.tabs.get_mut(&t.id) else { continue };
+            // the state's positions are characters; the editor's are UTF-8 bytes
+            let byte_at = |text: &str, c: usize| text.char_indices().nth(c).map(|(b, _)| b).unwrap_or(text.len());
+            let focus = active == Some(t.id);
+            ui.editor.update(cx, |e, cx| {
+                match edit {
+                    PendingEdit::SetCursor(c) => {
+                        let b = byte_at(&e.value(), c);
+                        e.set_selected_range(b..b, cx);
+                    }
+                    PendingEdit::Select(a, b) => {
+                        let v = e.value();
+                        let (a, b) = (byte_at(&v, a), byte_at(&v, b));
+                        e.set_selected_range(a.min(b)..a.max(b), cx);
+                    }
+                    PendingEdit::Replace { start, end, text, cursor_after } => {
+                        let len = e.value().len();
+                        let start = start.min(len);
+                        let end = end.clamp(start, len);
+                        e.set_selected_range(start..end, cx);
+                        e.replace(text.clone(), window, cx);
+                        let after = match cursor_after {
+                            Some(c) => byte_at(&e.value(), c),
+                            None => start + text.len(),
+                        };
+                        e.set_selected_range(after..after, cx);
+                    }
+                    PendingEdit::SetText { text, cursor } => {
+                        e.replace_all(text.clone(), window, cx);
+                        let b = byte_at(&text, cursor);
+                        e.set_selected_range(b..b, cx);
+                    }
+                }
+                if focus {
+                    e.focus(window, cx);
+                }
+            });
+            let text = ui.editor.read(cx).value().to_string();
+            ui.synced = text.clone();
+            t.text = text;
         }
     }
 
