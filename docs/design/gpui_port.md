@@ -108,3 +108,19 @@ Recorded here as they are made, with the reason.
   remaining gaps are closed: dragging tree rows into editors and files onto groups, glyphs in
   menus (the font outline as SVG), and chart Copy image / Save PNG / zoom in result sets,
   notebooks and dashboards (the chart drawn again as SVG, rasterized with resvg).
+- **Checked through UI Automation, 2026-12-18.** The Windows session stayed locked, but UI
+  Automation patterns (invoke, expand, select, set value) still work in the RDP session, so
+  `scripts/uia/smoke-patterns.txt` ran against the GPUI app. It passes end to end: connect by
+  expanding the server, set the query, Run, read "5 rows". Every top menu, the tab menus and
+  all nine Settings pages open. The run found and fixed four gaps: expandable rows ignored the
+  Expand action, dropdown buttons offered no Invoke, selected buttons were not invocable (they
+  are tabs, list options or tree items now), and split ratios and fonts (fixed earlier the same
+  day). Two differences stay:
+  - Menu items cannot be invoked by UI Automation. `gpui-component` marks every item selected
+    or not, and AccessKit never offers Invoke on such an element. Keyboard and mouse work. The
+    fix is one line upstream (`menu/menu_item.rs`); vendoring the 6 MB crate for it is not
+    worth it.
+  - The masked password box hides its value and refuses a value set. Agents answer the prompt
+    with the `password` verb.
+  Still not checked by hand: typing, shortcuts, context menus, drag and drop, and dialog
+  Enter/Escape. Those need keyboard or mouse input, which Windows refuses in a locked session.
