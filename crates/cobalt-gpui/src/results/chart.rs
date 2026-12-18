@@ -7,14 +7,18 @@
 //!
 //! One drawing routine serves two painters: the GPUI canvas, and an SVG writer that resvg turns
 //! into the PNG for Copy image and Save PNG (GPUI cannot read back its pixels).
+//!
+//! The same chart (strip, plot, pictures) also draws on pages: a notebook cell's result set (with
+//! Keep in notebook) and a dashboard tile; a [`ChartHost`] says where its result set lives.
 
 use super::windows::choice;
-use super::{count, view, view_fmt, view_mut};
+use super::{count, view_fmt};
 use crate::app::CobaltView;
 use crate::kit::ph;
 use cobalt_core::{Agg, ChartKind, ChartSpec, TabId};
 use cobalt_results::chart::{self, ChartData, XKind};
-use cobalt_workbench::state::{Selection, ToastKind};
+use cobalt_results::CellFormatter;
+use cobalt_workbench::state::{AppState, ResultSetView, Selection, ToastKind};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -26,14 +30,96 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+/// Where a chart's result set lives: a query tab's set, a notebook cell's set, a dashboard tile.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ChartHost {
+    Set { idx: usize, set: usize },
+    Cell { tab: usize, cell: usize, set: usize },
+    Tile { tab: usize, tile: usize },
+}
+
+/// A chart's identity across frames (tab ids and cell ids stay put when tabs or cells move).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ChartKey {
+    /// The tab (a dashboard tile's own hidden tab).
+    tab: TabId,
+    /// A hash of a notebook cell's id.
+    cell: Option<u64>,
+    set: usize,
+}
+
+impl ChartKey {
+    /// The key of set `set` of the notebook cell `cell_id` in tab `tab`.
+    pub(crate) fn cell(tab: TabId, cell_id: &str, set: usize) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        cell_id.hash(&mut h);
+        ChartKey { tab, cell: Some(h.finish()), set }
+    }
+
+    /// The key of a dashboard tile's chart (`tile_tab`: the tile's own tab).
+    pub(crate) fn tile(tile_tab: TabId) -> Self {
+        ChartKey { tab: tile_tab, cell: None, set: 0 }
+    }
+}
+
+impl ChartHost {
+    pub(crate) fn view<'a>(&self, s: &'a AppState) -> Option<&'a ResultSetView> {
+        match *self {
+            ChartHost::Set { idx, set } => s.tabs.get(idx)?.run.as_ref()?.result_sets.get(set),
+            ChartHost::Cell { tab, cell, set } => s.tabs.get(tab)?.notebook.as_deref()?.cells.get(cell)?.run.as_ref()?.result_sets.get(set),
+            ChartHost::Tile { tab, tile } => s.tabs.get(tab)?.dashboard.as_deref()?.tiles.get(tile)?.tab.run.as_ref()?.result_sets.iter().find(|v| !v.is_plan),
+        }
+    }
+
+    pub(crate) fn view_mut<'a>(&self, s: &'a mut AppState) -> Option<&'a mut ResultSetView> {
+        match *self {
+            ChartHost::Set { idx, set } => s.tabs.get_mut(idx)?.run.as_mut()?.result_sets.get_mut(set),
+            ChartHost::Cell { tab, cell, set } => s.tabs.get_mut(tab)?.notebook.as_deref_mut()?.cells.get_mut(cell)?.run.as_mut()?.result_sets.get_mut(set),
+            ChartHost::Tile { tab, tile } => s.tabs.get_mut(tab)?.dashboard.as_deref_mut()?.tiles.get_mut(tile)?.tab.run.as_mut()?.result_sets.iter_mut().find(|v| !v.is_plan),
+        }
+    }
+
+    pub(crate) fn key(&self, s: &AppState) -> Option<ChartKey> {
+        match *self {
+            ChartHost::Set { idx, set } => Some(ChartKey { tab: s.tabs.get(idx)?.id, cell: None, set }),
+            ChartHost::Cell { tab, cell, set } => {
+                let t = s.tabs.get(tab)?;
+                Some(ChartKey::cell(t.id, &t.notebook.as_deref()?.cells.get(cell)?.id, set))
+            }
+            ChartHost::Tile { tab, tile } => Some(ChartKey::tile(s.tabs.get(tab)?.dashboard.as_deref()?.tiles.get(tile)?.tab.id)),
+        }
+    }
+
+    /// The set number element ids carry (unique among the charts of one parent).
+    fn n(&self) -> usize {
+        match *self {
+            ChartHost::Set { set, .. } | ChartHost::Cell { set, .. } => set,
+            ChartHost::Tile { tile, .. } => tile,
+        }
+    }
+
+    /// The file name Save PNG suggests.
+    fn file_name(&self, s: &AppState) -> String {
+        let (tab, extra, set) = match *self {
+            ChartHost::Set { idx, set } => (idx, String::new(), set),
+            ChartHost::Cell { tab, cell, set } => (tab, format!("-cell{}", cell + 1), set),
+            ChartHost::Tile { tab, tile } => (tab, format!("-tile{}", tile + 1), 0),
+        };
+        let title = s.tabs.get(tab).map(|t| t.title.clone()).unwrap_or_else(|| "chart".into());
+        let stem = title.trim_end_matches(".sql").trim_end_matches(".ipynb").trim_end_matches(".cobalt-dash.json");
+        format!("{stem}{extra}-chart{}.png", if set > 0 { format!("-{}", set + 1) } else { String::new() })
+    }
+}
+
 /// Where each chart was painted, where the pointer is over it, its zoom window and the button
-/// held on it, by tab and set.
+/// held on it.
 #[derive(Default)]
 pub(crate) struct Charts {
-    bounds: HashMap<(TabId, usize), PlotCell>,
-    hover: HashMap<(TabId, usize), Point<Pixels>>,
-    zoom: HashMap<(TabId, usize), Zoom>,
-    press: HashMap<(TabId, usize), Press>,
+    bounds: HashMap<ChartKey, PlotCell>,
+    hover: HashMap<ChartKey, Point<Pixels>>,
+    zoom: HashMap<ChartKey, Zoom>,
+    press: HashMap<ChartKey, Press>,
 }
 
 /// The visible part of a plot in data units (category axis, value axis).
@@ -65,8 +151,8 @@ fn data_key(d: &Arc<ChartData>) -> usize {
 }
 
 impl Charts {
-    fn win(&self, key: (TabId, usize), data: &Arc<ChartData>) -> Option<Win> {
-        self.zoom.get(&key).filter(|z| z.data == data_key(data)).map(|z| z.win)
+    fn win(&self, key: &ChartKey, data: &Arc<ChartData>) -> Option<Win> {
+        self.zoom.get(key).filter(|z| z.data == data_key(data)).map(|z| z.win)
     }
 }
 
@@ -88,13 +174,30 @@ fn series_color(i: usize) -> Hsla {
 }
 
 /// The strip and the chart for set `set` of tab `idx`.
-pub(crate) fn render(v: &mut CobaltView, idx: usize, set: usize, window: &mut Window, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+pub(crate) fn render(v: &mut CobaltView, idx: usize, set: usize, _window: &mut Window, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
     let fmt = view_fmt(v, idx, set);
-    cobalt_workbench::results::chart::ensure_data(view_mut(v, idx, set)?, &fmt);
-    let tab = v.wb.state.tabs[idx].id;
-    let strip = strip(v, idx, set, cx)?;
-    let vw = view(v, idx, set)?;
-    let c = vw.chart.as_ref()?;
+    let host = ChartHost::Set { idx, set };
+    let key = host.key(&v.wb.state)?;
+    let CobaltView { wb, setviews_ui, .. } = v;
+    let vw = host.view_mut(&mut wb.state)?;
+    vw.chart.as_ref()?;
+    Some(chart_view(host, key, vw, &fmt, &mut setviews_ui.charts, None, true, cx))
+}
+
+/// A chart on a page (a notebook cell's set, a dashboard tile): the plot `height` tall, with the
+/// strip above it when `strip`. `key` is the host's [`ChartHost::key`], `charts` is
+/// `CobaltView::setviews_ui.charts` (the page holds the state borrowed while it draws).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_on_page(host: ChartHost, key: ChartKey, view: &mut ResultSetView, fmt: &CellFormatter, charts: &mut Charts, height: f32, strip: bool, cx: &mut Context<CobaltView>) -> AnyElement {
+    chart_view(host, key, view, fmt, charts, Some(height), strip, cx)
+}
+
+/// The strip (when `strip`) and the plot: filling the space (`height` `None`) or `height` tall.
+#[allow(clippy::too_many_arguments)]
+fn chart_view(host: ChartHost, key: ChartKey, view: &mut ResultSetView, fmt: &CellFormatter, charts: &mut Charts, height: Option<f32>, strip: bool, cx: &mut Context<CobaltView>) -> AnyElement {
+    cobalt_workbench::results::chart::ensure_data(view, fmt);
+    let strip = if strip { strip_row(host, view, cx) } else { None };
+    let Some(c) = view.chart.as_ref() else { return div().into_any_element() };
     let theme = cx.theme().clone();
     let body: AnyElement = match c.data.clone() {
         None => div().into_any_element(),
@@ -102,39 +205,42 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, set: usize, window: &mut Wi
         Some(d) if d.points() == 0 => div().p_6().flex().justify_center().text_color(theme.muted_foreground).child("No rows to chart.").into_any_element(),
         Some(d) => {
             let spec = c.spec.clone();
-            let cell = v.setviews_ui.charts.bounds.entry((tab, set)).or_default().clone();
-            let charts = &v.setviews_ui.charts;
-            let hover = charts.hover.get(&(tab, set)).copied();
-            let win = charts.win((tab, set), &d);
-            let boxed = charts.press.get(&(tab, set)).filter(|p| p.button == MouseButton::Right && p.moved).map(|p| (p.start, p.last));
-            plot(tab, set, d, spec, cell, hover, win, boxed, window, cx)
+            let cell = charts.bounds.entry(key).or_default().clone();
+            let hover = charts.hover.get(&key).copied();
+            let win = charts.win(&key, &d);
+            let boxed = charts.press.get(&key).filter(|p| p.button == MouseButton::Right && p.moved).map(|p| (p.start, p.last));
+            plot(host, key, d, spec, cell, hover, win, boxed, cx)
         }
     };
-    Some(v_flex().size_full().child(strip).child(div().flex_1().min_h_0().child(body)).into_any_element())
+    match height {
+        None => v_flex().size_full().children(strip).child(div().flex_1().min_h_0().child(body)).into_any_element(),
+        Some(h) => v_flex().w_full().children(strip).child(div().h(px(h)).w_full().child(body)).into_any_element(),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
 // The strip
 // ---------------------------------------------------------------------------------------------
 
-fn edit_spec(v: &mut CobaltView, idx: usize, set: usize, f: impl FnOnce(&mut ChartSpec)) {
-    if let Some(c) = view_mut(v, idx, set).and_then(|vw| vw.chart.as_mut()) {
+fn edit_spec(v: &mut CobaltView, host: ChartHost, f: impl FnOnce(&mut ChartSpec)) {
+    if let Some(c) = host.view_mut(&mut v.wb.state).and_then(|vw| vw.chart.as_mut()) {
         f(&mut c.spec);
     }
 }
 
-fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
     let theme = cx.theme().clone();
-    let vw = view(v, idx, set)?;
+    let set = host.n();
     let columns: Vec<(String, bool)> = vw.rs.columns.iter().map(|c| (c.name.clone(), chart::is_numeric(&c.sql_type))).collect();
     let c = vw.chart.as_ref()?;
     let spec = c.spec.clone();
     let data = c.data.clone();
     let build_ms = c.build_ms;
+    let kept = c.png.is_some();
     let mut row = h_flex().flex_wrap().gap_1p5().text_xs();
     for (i, k) in ChartKind::ALL.into_iter().enumerate() {
         row = row.child(Button::new(("chart-kind", i)).xsmall().ghost().label(k.label()).selected(spec.kind == k).accessibility_label(format!("chart kind {}", k.key())).on_click(cx.listener(move |v, _, _, cx| {
-            edit_spec(v, idx, set, |s| {
+            edit_spec(v, host, |s| {
                 s.kind = k;
                 if k == ChartKind::Scatter && s.agg != Agg::None {
                     s.agg = Agg::None;
@@ -155,9 +261,9 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
     x_opts.extend(columns.iter().map(|(n, _)| (n.clone(), Some(n.clone()), spec.x.as_deref() == Some(n.as_str()))));
     row = row
         .child(div().text_color(theme.muted_foreground).child(if spec.kind == ChartKind::Histogram { "Bin" } else { "X" }))
-        .child(choice(("chart-x", set), spec.x.clone().unwrap_or_else(|| "row number".into()), "chart x", x_opts, move |v, x| edit_spec(v, idx, set, |s| s.x = x), cx));
+        .child(choice(("chart-x", set), spec.x.clone().unwrap_or_else(|| "row number".into()), "chart x", x_opts, move |v, x| edit_spec(v, host, |s| s.x = x), cx));
     // Y: numeric columns, one series each
-    let host = cx.weak_entity();
+    let entity = cx.weak_entity();
     let y_label = if spec.y.is_empty() { "count of rows".to_string() } else { spec.y.join(", ") };
     let numeric: Vec<String> = columns.iter().filter(|(_, n)| *n).map(|(n, _)| n.clone()).collect();
     let picked = spec.y.clone();
@@ -168,11 +274,11 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
         }
         for name in &numeric {
             let on = picked.iter().any(|y| y == name);
-            let (host, name) = (host.clone(), name.clone());
+            let (entity, name) = (entity.clone(), name.clone());
             menu = menu.item(PopupMenuItem::new(name.clone()).checked(on).accessibility_label(format!("chart y {name}")).on_click(move |_, _, cx| {
                 let name = name.clone();
-                let _ = host.update(cx, |v, cx| {
-                    edit_spec(v, idx, set, |s| {
+                let _ = entity.update(cx, |v, cx| {
+                    edit_spec(v, host, |s| {
                         if s.y.contains(&name) {
                             s.y.retain(|y| *y != name);
                         } else if s.y.len() < 12 {
@@ -195,20 +301,20 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
     }));
     if spec.kind != ChartKind::Scatter {
         let opts: Vec<(String, Agg, bool)> = Agg::ALL.iter().map(|a| (a.label().to_string(), *a, *a == spec.agg)).collect();
-        row = row.child(choice(("chart-agg", set), spec.agg.label(), "chart agg", opts, move |v, a| edit_spec(v, idx, set, |s| s.agg = a), cx));
+        row = row.child(choice(("chart-agg", set), spec.agg.label(), "chart agg", opts, move |v, a| edit_spec(v, host, |s| s.agg = a), cx));
     }
     if spec.kind == ChartKind::Histogram {
         let auto = spec.bins.is_none();
         let points = data.as_ref().map(|d| d.points()).filter(|n| *n > 0).unwrap_or(20);
         row = row.child(Checkbox::new(("chart-auto-bins", set)).label("Auto bins").accessibility_label("chart auto bins").tooltip("Bin count from the data (Freedman–Diaconis, else Sturges), 5 to 200.").checked(auto).on_click(cx.listener(move |v, on: &bool, _, cx| {
             let on = *on;
-            edit_spec(v, idx, set, |s| s.bins = if on { None } else { Some(points) });
+            edit_spec(v, host, |s| s.bins = if on { None } else { Some(points) });
             cx.notify();
         })));
         match spec.bins {
             Some(b) => {
                 let opts: Vec<(String, usize, bool)> = [5, 10, 15, 20, 30, 50, 75, 100, 150, 200].iter().map(|n| (n.to_string(), *n, *n == b)).collect();
-                row = row.child(choice(("chart-bins", set), format!("{b} bins"), "chart bins", opts, move |v, n| edit_spec(v, idx, set, |s| s.bins = Some(n)), cx));
+                row = row.child(choice(("chart-bins", set), format!("{b} bins"), "chart bins", opts, move |v, n| edit_spec(v, host, |s| s.bins = Some(n)), cx));
             }
             None => {
                 if let Some(d) = &data {
@@ -221,25 +327,25 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
         let pie = spec.kind == ChartKind::Pie;
         row = row.child(Checkbox::new(("chart-top", set)).label("Top").accessibility_label("chart top").checked(spec.top_n.is_some()).on_click(cx.listener(move |v, on: &bool, _, cx| {
             let on = *on;
-            edit_spec(v, idx, set, |s| s.top_n = if on { Some(if pie { 12 } else { 50 }) } else { None });
+            edit_spec(v, host, |s| s.top_n = if on { Some(if pie { 12 } else { 50 }) } else { None });
             cx.notify();
         })));
         if let Some(n) = spec.top_n {
             let opts: Vec<(String, usize, bool)> = [5, 10, 12, 20, 25, 50, 100, 250, 500, 1000].iter().map(|k| (k.to_string(), *k, *k == n)).collect();
-            row = row.child(choice(("chart-top-n", set), n.to_string(), "chart top n", opts, move |v, k| edit_spec(v, idx, set, |s| s.top_n = Some(k)), cx)).child(div().text_color(theme.muted_foreground).child("+ other"));
+            row = row.child(choice(("chart-top-n", set), n.to_string(), "chart top n", opts, move |v, k| edit_spec(v, host, |s| s.top_n = Some(k)), cx)).child(div().text_color(theme.muted_foreground).child("+ other"));
         }
     }
     if matches!(spec.kind, ChartKind::Bar | ChartKind::Area) && spec.y.len() > 1 {
         row = row.child(Checkbox::new(("chart-stacked", set)).label("Stacked").accessibility_label("chart stacked").checked(spec.stacked).on_click(cx.listener(move |v, on: &bool, _, cx| {
             let on = *on;
-            edit_spec(v, idx, set, |s| s.stacked = on);
+            edit_spec(v, host, |s| s.stacked = on);
             cx.notify();
         })));
     }
     if spec.kind == ChartKind::Bar {
         row = row.child(Checkbox::new(("chart-horizontal", set)).label("Horizontal").accessibility_label("chart horizontal").checked(spec.horizontal).on_click(cx.listener(move |v, on: &bool, _, cx| {
             let on = *on;
-            edit_spec(v, idx, set, |s| s.horizontal = on);
+            edit_spec(v, host, |s| s.horizontal = on);
             cx.notify();
         })));
     }
@@ -263,6 +369,17 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
         .gap_2()
         .child(div().flex_1())
         .when_some(status, |d, (s, err)| d.child(div().id(("chart-status", set)).role(Role::Status).aria_label("chart status").text_xs().text_color(if err { theme.danger } else { theme.muted_foreground }).child(s)))
+        .when(matches!(host, ChartHost::Cell { .. }), |d| {
+            d.child(
+                Button::new(("chart-keep", set))
+                    .xsmall()
+                    .ghost()
+                    .accessibility_label("chart keep")
+                    .tooltip("Save the chart as a picture with the cell's outputs, so the .ipynb shows it in Fabric, VS Code and GitHub. The chart itself is saved as its settings and comes back live when the notebook opens.")
+                    .child(h_flex().gap_1().child(crate::kit::icon(if kept { ph::CHECK } else { ph::PUSH_PIN })).child(if kept { "Kept" } else { "Keep in notebook" }))
+                    .on_click(cx.listener(move |v, _, _, cx| export(v, host, Export::Keep, cx))),
+            )
+        })
         .child(
             Button::new(("chart-copy-image", set))
                 .xsmall()
@@ -270,7 +387,7 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
                 .accessibility_label("chart copy image")
                 .tooltip("Copy the chart as it is on screen to the clipboard (paste into Teams, a document, a mail).")
                 .child(h_flex().gap_1().child(crate::kit::icon(ph::COPY)).child("Copy image"))
-                .on_click(cx.listener(move |v, _, _, cx| export(v, idx, set, false, cx))),
+                .on_click(cx.listener(move |v, _, _, cx| export(v, host, Export::Copy, cx))),
         )
         .child(
             Button::new(("chart-save-png", set))
@@ -279,11 +396,21 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
                 .accessibility_label("chart save png")
                 .tooltip("Write the chart as it is on screen to a PNG file.")
                 .child(h_flex().gap_1().child(crate::kit::icon(ph::FLOPPY_DISK)).child("Save PNG…"))
-                .on_click(cx.listener(move |v, _, _, cx| export(v, idx, set, true, cx))),
+                .on_click(cx.listener(move |v, _, _, cx| export(v, host, Export::Save, cx))),
         )
-        .child(super::icon_button(("chart-close", set), ph::X, "Back to the grid", "chart close").on_click(cx.listener(move |v, _, _, cx| {
-            if let Some(vw) = view_mut(v, idx, set) {
-                vw.chart = None;
+        .child(super::icon_button(("chart-close", set), ph::X, if matches!(host, ChartHost::Tile { .. }) { "Hide the chart settings" } else { "Back to the grid" }, "chart close").on_click(cx.listener(move |v, _, _, cx| {
+            match host {
+                // a tile is always a chart: close hides its settings
+                ChartHost::Tile { tab, tile } => {
+                    if let Some(t) = v.wb.state.tabs.get_mut(tab).and_then(|t| t.dashboard.as_deref_mut()).and_then(|d| d.tiles.get_mut(tile)) {
+                        t.configure = false;
+                    }
+                }
+                _ => {
+                    if let Some(vw) = host.view_mut(&mut v.wb.state) {
+                        vw.chart = None;
+                    }
+                }
             }
             cx.notify();
         })));
@@ -297,12 +424,25 @@ fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
 /// The picture's scale over the on-screen size.
 const IMAGE_SCALE: f32 = 2.0;
 
-/// Copy the chart to the clipboard as a PNG, or save it to a file: drawn again as SVG (same data,
-/// zoom window, size and theme as on screen) and rasterised by resvg off the UI thread.
-fn export(v: &mut CobaltView, idx: usize, set: usize, save: bool, cx: &mut Context<CobaltView>) {
-    let Some(t) = v.wb.state.tabs.get(idx) else { return };
-    let (tab, title) = (t.id, t.title.clone());
-    let Some(c) = view(v, idx, set).and_then(|vw| vw.chart.as_ref()) else { return };
+/// What a chart picture is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Export {
+    /// The clipboard.
+    Copy,
+    /// A PNG file.
+    Save,
+    /// The notebook cell's outputs (written when the notebook is saved).
+    Keep,
+}
+
+/// Copy the chart to the clipboard as a PNG, save it to a file or keep it in the notebook: drawn
+/// again as SVG (same data, zoom window, size and theme as on screen) and rasterised by resvg off
+/// the UI thread.
+fn export(v: &mut CobaltView, host: ChartHost, what: Export, cx: &mut Context<CobaltView>) {
+    let s = &v.wb.state;
+    let Some(key) = host.key(s) else { return };
+    let name = host.file_name(s);
+    let Some(c) = host.view(s).and_then(|vw| vw.chart.as_ref()) else { return };
     let Some(data) = c.data.clone().filter(|d| d.error.is_none() && d.points() > 0) else {
         v.add_toasts(vec![(ToastKind::Warning, "There is no chart to copy yet.".into())]);
         cx.notify();
@@ -310,45 +450,77 @@ fn export(v: &mut CobaltView, idx: usize, set: usize, save: bool, cx: &mut Conte
     };
     let spec = c.spec.clone();
     let charts = &v.setviews_ui.charts;
-    let win = charts.win((tab, set), &data);
-    let (w, h) = charts.bounds.get(&(tab, set)).and_then(|b| b.get()).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).filter(|(w, h)| *w >= 50.0 && *h >= 50.0).unwrap_or((900.0, 480.0));
+    let win = charts.win(&key, &data);
+    let (w, h) = charts.bounds.get(&key).and_then(|b| b.get()).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).filter(|(w, h)| *w >= 50.0 && *h >= 50.0).unwrap_or((900.0, 480.0));
     let theme = cx.theme();
     let colors = Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background };
     let svg = chart_svg(&data, &spec, win, w, h, colors);
     let raster = move |cx: &mut AsyncApp| cx.background_executor().spawn(async move { render_png(&svg, IMAGE_SCALE) });
-    if save {
-        let name = format!("{}-chart{}.png", title.trim_end_matches(".sql"), if set > 0 { format!("-{}", set + 1) } else { String::new() });
-        let dir = std::env::current_dir().unwrap_or_default();
-        let rx = cx.prompt_for_new_path(&dir, Some(&name));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = rx.await else { return };
-            let result = raster(cx).await.and_then(|(png, _)| std::fs::write(&path, png).map_err(|e| e.to_string()));
-            let toast = match result {
-                Ok(()) => (ToastKind::Info, format!("Chart saved to {}", path.display())),
-                Err(e) => (ToastKind::Error, format!("Could not save the chart: {e}")),
-            };
-            let _ = this.update(cx, |v, cx| {
-                v.add_toasts(vec![toast]);
-                cx.notify();
-            });
-        })
-        .detach();
-    } else {
-        cx.spawn(async move |this, cx| {
-            let result = raster(cx).await;
-            let _ = this.update(cx, |v, cx| {
+    match what {
+        Export::Save => {
+            let dir = std::env::current_dir().unwrap_or_default();
+            let rx = cx.prompt_for_new_path(&dir, Some(&name));
+            cx.spawn(async move |this, cx| {
+                let Ok(Ok(Some(path))) = rx.await else { return };
+                let result = raster(cx).await.and_then(|(png, _)| std::fs::write(&path, png).map_err(|e| e.to_string()));
                 let toast = match result {
-                    Ok((png, (pw, ph))) => {
-                        cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
-                        (ToastKind::Info, format!("Chart copied as an image ({pw}×{ph})"))
-                    }
-                    Err(e) => (ToastKind::Error, format!("Could not copy the chart: {e}")),
+                    Ok(()) => (ToastKind::Info, format!("Chart saved to {}", path.display())),
+                    Err(e) => (ToastKind::Error, format!("Could not save the chart: {e}")),
                 };
-                v.add_toasts(vec![toast]);
-                cx.notify();
-            });
-        })
-        .detach();
+                let _ = this.update(cx, |v, cx| {
+                    v.add_toasts(vec![toast]);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        Export::Copy => {
+            cx.spawn(async move |this, cx| {
+                let result = raster(cx).await;
+                let _ = this.update(cx, |v, cx| {
+                    let toast = match result {
+                        Ok((png, (pw, ph))) => {
+                            cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
+                            (ToastKind::Info, format!("Chart copied as an image ({pw}×{ph})"))
+                        }
+                        Err(e) => (ToastKind::Error, format!("Could not copy the chart: {e}")),
+                    };
+                    v.add_toasts(vec![toast]);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        Export::Keep => {
+            let ChartHost::Cell { tab: ti, cell: ci, set } = host else { return };
+            let Some((tab, cell_id)) = v.wb.state.tabs.get(ti).and_then(|t| Some((t.id, t.notebook.as_deref()?.cells.get(ci)?.id.clone()))) else { return };
+            cx.spawn(async move |this, cx| {
+                let result = raster(cx).await;
+                let _ = this.update(cx, |v, cx| {
+                    let toast = match result {
+                        Ok((png, (pw, ph))) => {
+                            // the cell is found again by id: cells may have moved meanwhile
+                            // TODO(shared): egui stores the picture the same way in its capture handler (cobalt-app/src/app.rs)
+                            let stored = v.wb.state.tabs.iter_mut().find(|t| t.id == tab).and_then(|t| t.notebook.as_deref_mut()).and_then(|nb| {
+                                let ci = nb.cell_index(&cell_id)?;
+                                let c = nb.cells[ci].run.as_mut()?.result_sets.get_mut(set)?.chart.as_mut()?;
+                                c.png = Some(Arc::new(png));
+                                nb.dirty = true;
+                                Some(())
+                            });
+                            if stored.is_none() {
+                                return;
+                            }
+                            (ToastKind::Info, format!("Chart kept in the notebook as a picture ({pw}×{ph}); Save writes it with the outputs"))
+                        }
+                        Err(e) => (ToastKind::Error, format!("Could not keep the chart: {e}")),
+                    };
+                    v.add_toasts(vec![toast]);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 }
 
@@ -648,7 +820,7 @@ impl Painter for GpuiPainter<'_, '_> {
     fn rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: Hsla) {
         let (l, t) = (x0.min(x1), y0.min(y1));
         let (w, h) = ((x1 - x0).abs().max(1.0), (y1 - y0).abs().max(1.0));
-        self.window.with_content_mask(self.mask.clone(), |window| window.paint_quad(fill(Bounds::new(point(px(l), px(t)), size(px(w), px(h))), color)));
+        self.window.with_content_mask(self.mask, |window| window.paint_quad(fill(Bounds::new(point(px(l), px(t)), size(px(w), px(h))), color)));
     }
 
     fn line(&mut self, pts: &[Point<Pixels>], width: f32, color: Hsla) {
@@ -661,7 +833,7 @@ impl Painter for GpuiPainter<'_, '_> {
             b.line_to(*p);
         }
         if let Ok(path) = b.build() {
-            self.window.with_content_mask(self.mask.clone(), |window| window.paint_path(path, color));
+            self.window.with_content_mask(self.mask, |window| window.paint_path(path, color));
         }
     }
 
@@ -676,7 +848,7 @@ impl Painter for GpuiPainter<'_, '_> {
         }
         b.close();
         if let Ok(path) = b.build() {
-            self.window.with_content_mask(self.mask.clone(), |window| window.paint_path(path, color));
+            self.window.with_content_mask(self.mask, |window| window.paint_path(path, color));
         }
     }
 
@@ -694,7 +866,7 @@ impl Painter for GpuiPainter<'_, '_> {
             Align::Right => x - w,
         };
         let cx = &mut *self.cx;
-        self.window.with_content_mask(self.mask.clone(), |window| {
+        self.window.with_content_mask(self.mask, |window| {
             let _ = line.paint(point(px(x), px(y - size * 0.65)), px(size * 1.3), TextAlign::Left, None, window, cx);
         });
     }
@@ -798,7 +970,7 @@ impl Painter for SvgPainter {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: PlotCell, hover: Option<Point<Pixels>>, win: Option<Win>, boxed: Option<(Point<Pixels>, Point<Pixels>)>, _window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
+fn plot(host: ChartHost, key: ChartKey, data: Arc<ChartData>, spec: ChartSpec, cell: PlotCell, hover: Option<Point<Pixels>>, win: Option<Win>, boxed: Option<(Point<Pixels>, Point<Pixels>)>, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();
     let colors = Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background };
     let pie = spec.kind == ChartKind::Pie;
@@ -818,7 +990,6 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
         },
     )
     .size_full();
-    let key = (tab, set);
     let down_cell = cell.clone();
     let (up_data, up_spec, up_cell) = (data.clone(), spec.clone(), cell.clone());
     let (box_data, box_spec, box_cell) = (data.clone(), spec.clone(), cell.clone());
@@ -840,7 +1011,7 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
         }
     };
     div()
-        .id(("chart-plot", set))
+        .id(("chart-plot", host.n()))
         .role(Role::Image)
         .aria_label(label)
         .size_full()
@@ -861,7 +1032,7 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
                     }
                     if pr.moved {
                         if pr.button == MouseButton::Left {
-                            let g = Geo::new(b, &move_data, &move_spec, charts.win(key, &move_data));
+                            let g = Geo::new(b, &move_data, &move_spec, charts.win(&key, &move_data));
                             let w = g.panned(from, ev.position);
                             if sane(&w) {
                                 charts.zoom.insert(key, Zoom { data: data_key(&move_data), win: w });
@@ -873,7 +1044,7 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
                     }
                 }
             }
-            let win = charts.win(key, &move_data);
+            let win = charts.win(&key, &move_data);
             let on = b.contains(&ev.position) && hit(b, &move_data, &move_spec, win, ev.position).is_some();
             let before = charts.hover.get(&key).copied();
             if on {
@@ -897,7 +1068,7 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
             }
             let Some(b) = wheel_cell.get() else { return };
             let charts = &mut v.setviews_ui.charts;
-            let g = Geo::new(b, &wheel_data, &wheel_spec, charts.win(key, &wheel_data));
+            let g = Geo::new(b, &wheel_data, &wheel_spec, charts.win(&key, &wheel_data));
             if !g.inside(ev.position) {
                 return;
             }
@@ -920,7 +1091,7 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
                     return;
                 }
                 if let Some(b) = box_cell.get() {
-                    let g = Geo::new(b, &box_data, &box_spec, charts.win(key, &box_data));
+                    let g = Geo::new(b, &box_data, &box_spec, charts.win(&key, &box_data));
                     let d = ev.position - pr.start;
                     // a box too thin on either side is a slip, not a zoom
                     if f32::from(d.x).abs() > 6.0 && f32::from(d.y).abs() > 6.0 {
@@ -940,16 +1111,18 @@ fn plot(tab: TabId, set: usize, data: Arc<ChartData>, spec: ChartSpec, cell: Plo
                     cx.notify();
                     return;
                 }
-                // a click (no drag) selects the point's rows in the grid
+                // a click (no drag) selects the point's rows in the grid (a page shows no grid
+                // beside its chart)
+                let ChartHost::Set { set, .. } = host else { return };
                 let Some(b) = up_cell.get() else { return };
-                let win = v.setviews_ui.charts.win(key, &up_data);
+                let win = v.setviews_ui.charts.win(&key, &up_data);
                 let Some(p) = hit(b, &up_data, &up_spec, win, ev.position) else { return };
-                let Some(idx) = super::tab_index(v, tab) else { return };
+                let Some(idx) = super::tab_index(v, key.tab) else { return };
                 let Some(rows) = up_data.rows.get(p) else { return };
                 let Some(&first) = rows.first() else { return };
                 let contiguous = rows.windows(2).all(|w| w[1] == w[0] + 1);
                 let last = if contiguous { *rows.last().unwrap_or(&first) } else { first };
-                if let Some(vw) = view_mut(v, idx, set) {
+                if let Some(vw) = (ChartHost::Set { idx, set }).view_mut(&mut v.wb.state) {
                     vw.grid.selection = Selection::Rows { r0: first as usize, r1: last as usize };
                     vw.grid.anchor = Some((first as usize, 0));
                     vw.grid.scroll_to = Some((first as usize, 0));

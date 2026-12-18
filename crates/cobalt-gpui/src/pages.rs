@@ -4,7 +4,6 @@
 //! Each kind of page lives in its own module under `pages/`; this file holds the entry point, the
 //! widget state they share (result grids, the page's focus) and small building blocks.
 
-mod chart;
 mod dashboard;
 mod explore;
 mod notebook;

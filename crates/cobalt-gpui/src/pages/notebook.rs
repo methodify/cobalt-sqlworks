@@ -7,7 +7,7 @@
 //! a cell below, Ctrl+Shift+Enter runs the selected code, Escape leaves the editor. Out of an
 //! editor (command mode) Jupyter's keys work: J/K or arrows, Enter, A, B, M, Y, Z, D D.
 
-use super::chart::{self, ChartAt};
+use crate::grid::results::chart::{self as results_chart, ChartHost, ChartKey};
 use super::{glyph_button, grid_for, icon_button, icon_tip, item, page_focus, push_grid_cmd, take_grid_cmds, GridKey, Weak};
 use crate::app::CobaltView;
 use crate::keymap::Cmd;
@@ -794,7 +794,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
     let grid_rows = v.wb.settings.notebooks.grid_rows.max(3) as usize;
     let row_cap = v.wb.settings.execution.row_cap.max(1000);
     let focus = page_focus(v, cx);
-    let CobaltView { wb, pages_ui, .. } = v;
+    let CobaltView { wb, pages_ui, setviews_ui, .. } = v;
     let t = &mut wb.state.tabs[idx];
     let nb = t.notebook.as_deref_mut().unwrap();
     let n = nb.cells.len();
@@ -1102,8 +1102,9 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
                     );
                 out = out.child(set_head);
                 if charted {
-                    let at = ChartAt::Cell { tab: idx, cell: i, set };
-                    out = out.child(chart::render(view, &fmt, at, format!("cell{n1}-{set}"), (grid_rows as f32 * 24.).max(260.), true, cx));
+                    // the query tab's chart (strip, zoom, pictures) plus Keep in notebook
+                    let (host, key) = (ChartHost::Cell { tab: idx, cell: i, set }, ChartKey::cell(tab, &cell_id, set));
+                    out = out.child(results_chart::render_on_page(host, key, view, &fmt, &mut setviews_ui.charts, (grid_rows as f32 * 24.).max(260.), true, cx));
                 } else {
                     let key = GridKey { tab, owner: cell_id.clone(), set };
                     let table = grid_for(pages_ui, key.clone(), &view.rs, &fmt, &view.grid.view.sort, view.grid.totals.is_some(), window, cx);

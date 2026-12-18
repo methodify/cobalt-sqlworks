@@ -3,7 +3,7 @@
 //! number, a chart, or a small grid). Ported from `cobalt-app/src/ui/dashboard.rs`; the behaviour
 //! is `cobalt_workbench::dashboard`.
 
-use super::chart::{self, ChartAt};
+use crate::grid::results::chart::{self as results_chart, ChartHost, ChartKey};
 use super::{fmt_age, glyph_button, grid_for, icon_button, GridKey};
 use crate::app::CobaltView;
 use crate::kit::{icon, ph};
@@ -178,7 +178,7 @@ fn tile_card(v: &mut CobaltView, idx: usize, k: usize, height: f32, window: &mut
     let fmt = v.wb.state.formatter.clone();
     let tab = v.wb.state.tabs[idx].id;
     let n1 = k + 1;
-    let CobaltView { wb, pages_ui, .. } = &mut *v;
+    let CobaltView { wb, pages_ui, setviews_ui, .. } = &mut *v;
     let tile = &mut wb.state.tabs[idx].dashboard.as_deref_mut().unwrap().tiles[k];
     let (status, color) = if let Some(e) = &tile.error {
         (e.lines().next().unwrap_or("").to_string(), theme.danger)
@@ -261,8 +261,9 @@ fn tile_card(v: &mut CobaltView, idx: usize, k: usize, height: f32, window: &mut
                         if view.chart.is_none() {
                             div().text_xs().text_color(theme.muted_foreground).child("Preparing the chart…").into_any_element()
                         } else {
-                            let plot_h = (height - if configure { 90. } else { 60. }).max(60.);
-                            chart::render(view, &fmt, ChartAt::Tile { tab: idx, tile: k }, format!("tile{n1}"), plot_h, configure, cx)
+                            // the query tab's chart; its strip (with Copy image and Save PNG) while configuring
+                            let plot_h = (height - if configure { 124. } else { 60. }).max(60.);
+                            results_chart::render_on_page(ChartHost::Tile { tab: idx, tile: k }, ChartKey::tile(tile_tab), view, &fmt, &mut setviews_ui.charts, plot_h, configure, cx)
                         }
                     }
                     TileKind::Grid => {
