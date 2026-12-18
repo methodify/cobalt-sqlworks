@@ -1,5 +1,6 @@
 //! The dev agent's verbs: semantic actions so an agent can drive Cobalt end to end, shared by
-//! every front end (egui_agent in cobalt-app today). Compiled only with the `agent` feature.
+//! every front end (cobalt-gpui's agent.rs speaks egui_agent's wire protocol). Compiled only with
+//! the `agent` feature.
 //!
 //! Verbs (all take/return JSON):
 //! - `state` → tabs, connections, run states
@@ -35,7 +36,7 @@
 //! - `kernel {action: status|start|stop|restart|interrupt|log}` → the local Spark session notebooks run PySpark cells on; `notebook {action: set_kernel, kernel: connection|spark}`
 //!
 //! Front-end verbs: `viewport`, `spin`, `perf`, `pointer`, `press`, `type_text`, `paste`, `focus`,
-//! `fonts` and `complete` live with the front end (cobalt-app's agent.rs for egui) because they
+//! `fonts` and `complete` live with the front end (cobalt-gpui's agent.rs) because they
 //! drive its window, input queue, focus, font loader or completion popup. The front end handles
 //! those first and hands every other name to [`dispatch`]; what only it can do (palette commands,
 //! toasts, settings it follows, grid focus) goes through [`Front`].

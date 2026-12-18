@@ -1,5 +1,5 @@
-//! `cobalt-uia`: drive any AccessKit app (Cobalt on egui today, on GPUI during Slate 6) through
-//! Windows UI Automation, so one set of checks verifies both front ends.
+//! `cobalt-uia`: drive any AccessKit app (Cobalt on GPUI) through Windows UI Automation, so
+//! checks run against the real window the way a person uses it.
 //!
 //! ```text
 //! cobalt-uia [--pid N | --title TEXT] <verb> [args…]

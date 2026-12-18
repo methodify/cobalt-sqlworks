@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Drive any AccessKit app (Cobalt on egui or GPUI) through Windows UI Automation, for verification"
+description = "Drive any AccessKit app (Cobalt on GPUI) through Windows UI Automation, for verification"
 
 [[bin]]
 name = "cobalt-uia"

@@ -8,7 +8,7 @@ license.workspace = true
 
 [features]
 default = []
-# Dev only: diagnostics the egui_agent channel reads (turned on by cobalt-app's `agent`).
+# Dev only: diagnostics the agent channel reads (turned on by cobalt-gpui's `agent`).
 agent = []
 
 [dependencies]

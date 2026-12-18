@@ -22,7 +22,7 @@ answer_password() { # a profile without a saved password prompts; COBALT_PASSWOR
   [ -n "${COBALT_PASSWORD:-}" ] || return 0
   dlg=$(A invoke state --quiet | python -c "import sys,json; print(json.load(sys.stdin)['invoked']['result']['dialog'])")
   [ "$dlg" = "password" ] || return 0
-  # the GPUI build has a `password` verb (its masked box hides its value); egui takes typed text
+  # the `password` verb fills the masked box; typed text and Enter are the fallback
   pw=$(python -c "import json,os; print(json.dumps({'password': os.environ['COBALT_PASSWORD']}))")
   A invoke password --quiet --args "$pw" >/dev/null 2>&1 || { A invoke type_text --quiet --args "$(python -c "import json,os; print(json.dumps({'text': os.environ['COBALT_PASSWORD']}))")" >/dev/null; A invoke press --quiet --args '{"key":"Enter"}' >/dev/null; }
 }
