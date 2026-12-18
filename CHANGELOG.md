@@ -1,7 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.19.0 — 2026-12-18
 
+- **A new face.** Cobalt now draws with GPUI, the GPU-first UI toolkit, instead of egui. Every
+  feature came across: connections, Servers, Fabric and the lakehouse, the editor, the results
+  grid and its tools, plans, notebooks, Explore, dashboards, history, and Settings. The aim was
+  the same app in spirit, not pixel for pixel, so some things look different. Your settings,
+  connections, history, and open tabs carry over. The egui app is retired.
+- **Dialogs act like dialogs.** Every dialog, Settings, the palette, About, and Keyboard
+  shortcuts sit over a dimmed window that ignores the pointer, and **Escape** or a click outside
+  closes them. Tool windows (column profile, filter builder, cell viewer, and the others) close
+  on **Escape**. The Windows title bar follows the app's light or dark theme.
+- **The editor's keys, as before.** Running a selection runs only the selection. **Ctrl+/**,
+  **Shift+Alt+A**, **Ctrl+Alt+Up/Down** (add a cursor), **Alt+Up/Down**, **Shift+Alt+Up/Down**,
+  **Ctrl+Shift+K**, **Ctrl+D**, **Ctrl+Shift+L**, **Shift+Alt+I**, whole-line copy, cut and paste,
+  and smart **Home** all work in the editor. **Ctrl+G** opens the palette in line mode (`:` and a
+  number). The query shortcuts in *Settings › Execution* (**Alt+F1** runs `sp_help` on the
+  selection) work, and the editor follows the tab size, spaces, word wrap, and closing-bracket
+  settings.
+- **Run history.** The chips under the results are one timeline, newest first, with the run in
+  view highlighted. The clock icon at the start of the row now clears the earlier runs (starred
+  runs and the one in view stay).
 - **Accessibility.** Screen readers can now read the query editor's text, the password prompt's
   box has a name, and query tabs report themselves as tabs.
 

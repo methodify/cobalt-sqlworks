@@ -1287,3 +1287,20 @@ The full list is in `CHANGELOG.md`. To try the highlights:
 Lineage reads every item's definition, so a large workspace takes a few minutes; the panel footer
 shows progress. If directives or the reports get in your way, turn them off in **Settings ›
 Editor** and **Settings › Advanced › Features**.
+
+## 0.19.0: the GPUI Cobalt
+
+The full list is in `CHANGELOG.md`. Cobalt now draws with GPUI instead of egui. The aim was the
+same app in spirit, so expect some things to look different. To try the highlights:
+
+1. **Dialogs.** Open **Query › Execution options**, then press **Escape** or click outside it.
+2. **The editor.** Select one statement among several and press **F5**: only the selection runs.
+   Try **Ctrl+/**, **Ctrl+D**, and **Alt+Up**.
+3. **Run history.** Run a query a few times, click an earlier chip under the results, then click
+   the clock icon at the start of the row to clear the earlier runs.
+
+Not ported yet: snippet tab stops after the first, keyboard column selection
+(**Ctrl+Shift+Alt+arrows**), **Alt+click** to remove a cursor, and the current-statement
+highlight. The GPUI app draws with Direct3D 11 and has no **Renderer** setting. On a machine
+without a GPU (a VM over RDP), Windows falls back to its software renderer, and nobody has
+measured how fast that is yet. Tell us if it's slow.
