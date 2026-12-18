@@ -1,14 +1,161 @@
-//! What a result set shows instead of the grid: a chart, a pivot, Edit Data's staged grid
-//! (Slate 6 step D; ported from `cobalt-app/src/ui/results/{chart,matrix,pivotview}.rs`).
+//! What a result set shows instead of the grid: Explore's matrix, a pivot or a chart (Slate 6
+//! step D; ported from `cobalt-app/src/ui/results/{chart,matrix,pivotview}.rs`).
 
 use crate::app::CobaltView;
+use crate::grid::results::{self, chart, matrix, view, view_fmt, view_mut};
+use crate::kit::ph;
+use cobalt_core::chart::Agg;
+use cobalt_results::CellFormatter;
+use cobalt_workbench::state::ResultSetView;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
 use gpui_kit::*;
+use std::sync::Arc;
 
 /// Widget state kept between frames.
 #[derive(Default)]
-pub struct State {}
+pub struct State {
+    pub(crate) charts: chart::Charts,
+}
 
 /// The view for set `set` of tab `idx` when it is not the plain grid; `None` shows the grid.
-pub fn render(_v: &mut CobaltView, _idx: usize, _set: usize, _window: &mut Window, _cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+pub fn render(v: &mut CobaltView, idx: usize, set: usize, window: &mut Window, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+    let tab = v.wb.state.tabs.get(idx)?;
+    let vw = view(v, idx, set)?;
+    // Explore's matrix sits on the first set, unless a chart was asked for
+    if set == 0 && vw.chart.is_none() {
+        if let Some(pt) = tab.explore.as_deref().filter(|e| e.matrix).and_then(|e| e.pivot.clone()) {
+            return Some(matrix::render(SharedString::from(format!("explore-matrix-{}", tab.id)), pt, "explore matrix", cx));
+        }
+    }
+    if vw.pivot.is_some() && vw.chart.is_none() {
+        return pivot(v, idx, set, cx);
+    }
+    if vw.chart.is_some() {
+        return chart::render(v, idx, set, window, cx);
+    }
     None
+}
+
+/// Rebuild the pivot's matrix when its fields or the rows changed.
+// TODO(shared): the egui `pivotview::ensure`; belongs beside `default_pivot` in the workbench.
+fn ensure(view: &mut ResultSetView, fmt: &CellFormatter) {
+    let gen = view.rs.generation() ^ fmt.generation().rotate_left(32);
+    let Some(p) = view.pivot.as_mut() else { return };
+    let key = (p.rows.clone(), p.cols.clone(), p.values.clone(), p.agg, gen);
+    if p.built_for.as_ref() == Some(&key) {
+        return;
+    }
+    let rows: Vec<&str> = p.rows.iter().map(String::as_str).collect();
+    let cols: Vec<&str> = p.cols.iter().map(String::as_str).collect();
+    let values: Vec<&str> = p.values.iter().map(String::as_str).collect();
+    p.table = cobalt_results::pivot::pivot_spec_by_name(&view.rs, &rows, &cols, &values, &[], &[]).map(|mut spec| {
+        spec.agg = Some(p.agg);
+        Arc::new(cobalt_results::pivot::pivot(&view.rs, &spec, fmt))
+    });
+    p.built_for = Some(key);
+}
+
+#[derive(Clone, Copy)]
+enum Well {
+    Rows,
+    Cols,
+    Values,
+}
+
+impl Well {
+    fn key(self) -> &'static str {
+        match self {
+            Well::Rows => "rows",
+            Well::Cols => "cols",
+            Well::Values => "values",
+        }
+    }
+}
+
+fn well_list(v: &mut CobaltView, idx: usize, set: usize, w: Well) -> Option<&mut Vec<String>> {
+    let p = view_mut(v, idx, set)?.pivot.as_mut()?;
+    Some(match w {
+        Well::Rows => &mut p.rows,
+        Well::Cols => &mut p.cols,
+        Well::Values => &mut p.values,
+    })
+}
+
+fn pivot(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+    let fmt = view_fmt(v, idx, set);
+    ensure(view_mut(v, idx, set)?, &fmt);
+    let theme = cx.theme().clone();
+    let tab = v.wb.state.tabs[idx].id;
+    let vw = view(v, idx, set)?;
+    let columns: Vec<(String, bool)> = vw.rs.columns.iter().map(|c| (c.name.clone(), cobalt_results::chart::is_numeric(&c.sql_type))).collect();
+    let p = vw.pivot.as_ref()?;
+    let host = cx.weak_entity();
+    let well = |label: &str, w: Well, list: &[String], numeric_only: bool| {
+        let text = if list.is_empty() { "none".to_string() } else { list.join(", ") };
+        let picked: Vec<String> = list.to_vec();
+        let columns = columns.clone();
+        let host = host.clone();
+        h_flex().gap_1().child(div().text_color(theme.muted_foreground).child(label.to_string())).child(Button::new(SharedString::from(format!("pivot-{}-{set}", w.key()))).xsmall().outline().label(text).accessibility_label(format!("pivot {}", w.key())).dropdown_menu(move |mut menu, _, _| {
+            for (name, numeric) in &columns {
+                if numeric_only && !numeric {
+                    continue;
+                }
+                let on = picked.iter().any(|x| x == name);
+                let (host, name) = (host.clone(), name.clone());
+                menu = menu.item(PopupMenuItem::new(name.clone()).checked(on).accessibility_label(format!("pivot {} {name}", w.key())).on_click(move |_, _, cx| {
+                    let name = name.clone();
+                    let _ = host.update(cx, |v, cx| {
+                        if let Some(l) = well_list(v, idx, set, w) {
+                            if l.contains(&name) {
+                                l.retain(|x| *x != name);
+                            } else {
+                                l.push(name);
+                            }
+                        }
+                        cx.notify();
+                    });
+                }));
+            }
+            menu.scrollable(true).max_h(px(360.))
+        }))
+    };
+    // count works on any column; the other aggregates want numbers
+    let numeric_only = !matches!(p.agg, Agg::Count | Agg::CountDistinct);
+    let agg_opts: Vec<(String, Agg, bool)> = Agg::ALL.into_iter().filter(|a| *a != Agg::None).map(|a| (a.label().to_string(), a, a == p.agg)).collect();
+    let note = p.table.as_ref().map(|t| format!("{} rows in{}", results::count(t.rows_in as u64), if t.truncated { " · truncated" } else { "" }));
+    let strip = h_flex()
+        .flex_wrap()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .text_xs()
+        .bg(theme.sidebar)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(well("Rows", Well::Rows, &p.rows, false))
+        .child(well("Columns", Well::Cols, &p.cols, false))
+        .child(well("Values", Well::Values, &p.values, numeric_only))
+        .child(results::windows::choice(("pivot-agg", set), p.agg.label(), "pivot agg", agg_opts, move |v, a| {
+            if let Some(p) = view_mut(v, idx, set).and_then(|vw| vw.pivot.as_mut()) {
+                p.agg = a;
+            }
+        }, cx))
+        .children(note.map(|n| div().text_color(theme.muted_foreground).child(n)))
+        .child(div().flex_1())
+        .child(results::icon_button(("pivot-close", set), ph::X, "Back to the grid", "pivot close").on_click(cx.listener(move |v, _, _, cx| {
+            if let Some(vw) = view_mut(v, idx, set) {
+                vw.pivot = None;
+            }
+            cx.notify();
+        })));
+    let body: AnyElement = if p.values.is_empty() {
+        div().p_3().text_color(theme.muted_foreground).child("Pick a value column above (and rows, columns or both).").into_any_element()
+    } else if let Some(t) = p.table.clone() {
+        matrix::render(SharedString::from(format!("pivot-matrix-{tab}-{set}")), t, "pivot matrix", cx)
+    } else {
+        div().p_3().text_color(theme.warning).child("A field isn't a column of this result.").into_any_element()
+    };
+    Some(v_flex().size_full().child(strip).child(div().flex_1().min_h_0().child(body)).into_any_element())
 }

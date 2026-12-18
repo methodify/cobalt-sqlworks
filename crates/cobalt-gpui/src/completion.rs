@@ -1,0 +1,318 @@
+//! Editor completion: a gpui-kit `CompletionProvider` over `cobalt_sql::completion` (and DAX),
+//! fed with each tab's catalog, databases, dialect and snippets.
+//!
+//! The provider runs inside the editor entity and can't reach `AppState`, so `refresh` copies
+//! what it needs into `Shared` (only when something changed) and carries its asks back: the
+//! column whose values completion wants (`values_request`, served by
+//! `ops::completion_values` in the workbench pump) and the list to reopen once they arrive.
+//!
+//! gpui-kit's menu has no snippet mode, so snippet items insert their expanded text and
+//! `refresh` selects the first tab stop once it sees the insert landed.
+
+use crate::app::CobaltView;
+use cobalt_core::TabId;
+use cobalt_sql::completion::{CompletionKind, ValueColumn};
+use cobalt_workbench::editor_text::{Syntax, COMPLETION_OPTIONS, USER_SNIPPETS};
+use gpui_kit::component::input::{CompletionProvider, EditorState, Rope, RopeExt};
+use gpui_kit::*;
+use lsp_types::{CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit, CompletionTriggerKind, TextEdit};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Items per list, as in the egui editor.
+const MAX_ITEMS: usize = 60;
+
+/// What changed decides whether `refresh` copies a tab's inputs again.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Sig {
+    syntax: Option<Syntax>,
+    catalog: usize,
+    databases: (usize, usize),
+    model: usize,
+    dax: usize,
+    local: usize,
+    values: usize,
+}
+
+/// A snippet item offered in the last list: once its text lands, select the first stop.
+struct SnippetCandidate {
+    /// Text length (bytes) when the list was computed.
+    len_before: usize,
+    start: usize,
+    removed: usize,
+    expanded: String,
+    /// The first tab stop, relative to `start`.
+    stop: (usize, usize),
+}
+
+/// One tab's completion inputs, plus what the provider asks of the app.
+#[derive(Default)]
+struct TabData {
+    sig: Sig,
+    syntax: Syntax,
+    catalog: Option<Arc<cobalt_core::DatabaseCatalog>>,
+    databases: Vec<String>,
+    model: Option<Arc<cobalt_core::tabular::ModelCatalog>>,
+    dax_functions: Option<Arc<Vec<cobalt_sql::dax::DaxFunctionDoc>>>,
+    local_functions: Option<Arc<Vec<String>>>,
+    column_values: cobalt_sql::ColumnValues,
+    /// A column whose values the last list wanted; `refresh` hands it to the workbench.
+    values_request: Option<ValueColumn>,
+    /// Reopen the list when these values arrive, if the caret is still at this byte.
+    values_wait: Option<(String, usize)>,
+    /// The next request is the reopen after values came: open only for joins / values.
+    data_only_next: bool,
+    snippets: Vec<SnippetCandidate>,
+}
+
+#[derive(Default)]
+struct Shared {
+    /// Settings › Editor: suggestions on, and opening while typing.
+    on_type: bool,
+    tabs: HashMap<TabId, TabData>,
+}
+
+/// Shared state the providers read (filled by `refresh`).
+#[derive(Default)]
+pub struct State {
+    shared: Rc<RefCell<Shared>>,
+    editors: HashMap<TabId, WeakEntity<EditorState>>,
+}
+
+/// A new editor was made for tab `tab`: give it a completion provider.
+pub fn attach(v: &mut CobaltView, tab: TabId, editor: &Entity<EditorState>, cx: &mut Context<CobaltView>) {
+    let st = &mut v.completion_ui;
+    st.shared.borrow_mut().tabs.entry(tab).or_default();
+    st.editors.insert(tab, editor.downgrade());
+    let provider = Provider { tab, shared: st.shared.clone() };
+    editor.update(cx, |state, _| state.lsp_mut().completion_provider = Some(Rc::new(provider)));
+}
+
+/// Ctrl+Space (`Command::TriggerCompletion`): open the list at the active editor's caret,
+/// whatever is before it.
+pub fn trigger(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) {
+    let Some(i) = v.active_index() else { return };
+    let id = v.wb.state.tabs[i].id;
+    let Some(ed) = v.completion_ui.editors.get(&id).and_then(|w| w.upgrade()) else { return };
+    ed.update(cx, |s, cx| s.show_completions(window, cx));
+}
+
+/// Once per pump: copy what completion needs (catalogs, databases, dialect, snippets, options)
+/// where the providers can read it, and serve any column-value requests.
+pub fn refresh(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
+    let e = &v.wb.settings.editor;
+    let on_type = e.completion_enabled && e.completion_on_type;
+    let st = &mut v.completion_ui;
+    let mut sh = st.shared.borrow_mut();
+    sh.on_type = on_type;
+    let mut reopen: Vec<Entity<EditorState>> = Vec::new();
+    for t in v.wb.state.tabs.iter_mut() {
+        let Some(d) = sh.tabs.get_mut(&t.id) else { continue };
+        let syntax = t.syntax();
+        let sig = Sig {
+            syntax: Some(syntax),
+            catalog: t.catalog.as_ref().map(|c| Arc::as_ptr(c) as usize).unwrap_or(0),
+            databases: t.databases.get().map(|d| (d.as_ptr() as usize, d.len())).unwrap_or((0, 0)),
+            model: t.model_catalog.as_ref().map(|c| Arc::as_ptr(c) as usize).unwrap_or(0),
+            dax: t.dax_functions.as_ref().map(|c| Arc::as_ptr(c) as usize).unwrap_or(0),
+            local: t.local.as_ref().map(|l| Arc::as_ptr(&l.functions) as usize).unwrap_or(0),
+            values: t.editor.column_values.len(),
+        };
+        if sig != d.sig {
+            d.sig = sig;
+            d.syntax = syntax;
+            d.catalog = t.catalog.clone();
+            d.databases = t.databases.get().map(|d| d.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
+            d.model = t.model_catalog.clone();
+            d.dax_functions = t.dax_functions.clone();
+            d.local_functions = t.local.as_ref().map(|l| l.functions.clone());
+            d.column_values = t.editor.column_values.clone();
+        }
+        // the provider's ask goes to the workbench (`ops::completion_values` loads it)
+        if let Some(vc) = d.values_request.take() {
+            if !t.editor.values_loading.contains(&vc.key) && !t.editor.column_values.contains_key(&vc.key) {
+                t.editor.values_request = Some(vc);
+            }
+        }
+        let ed = st.editors.get(&t.id).and_then(|w| w.upgrade());
+        if let (Some((key, at)), Some(ed)) = (d.values_wait.clone(), ed.as_ref()) {
+            if ed.read(cx).cursor() != at {
+                d.values_wait = None;
+            } else if t.editor.column_values.contains_key(&key) {
+                d.values_wait = None;
+                reopen.push(ed.clone());
+            }
+        }
+        if let (false, Some(ed)) = (d.snippets.is_empty(), ed.as_ref()) {
+            let s = ed.read(cx);
+            let (len, cur) = (s.text().len(), s.cursor());
+            let landed = d.snippets.iter().find(|c| {
+                len + c.removed == c.len_before + c.expanded.len()
+                    && cur == c.start + c.expanded.len()
+                    && s.text().is_char_boundary(c.start)
+                    && s.text().slice(c.start..cur).to_string() == c.expanded
+            });
+            if let Some(c) = landed {
+                let range = c.start + c.stop.0..c.start + c.stop.1;
+                d.snippets.clear();
+                ed.update(cx, |s, cx| s.set_selected_range(range, cx));
+            } else if d.snippets.first().is_some_and(|c| c.len_before != len) {
+                // the text changed some other way: that list is gone
+                d.snippets.clear();
+            }
+        }
+    }
+    // forget closed tabs
+    if sh.tabs.len() > v.wb.state.tabs.len() {
+        let open: std::collections::HashSet<TabId> = v.wb.state.tabs.iter().map(|t| t.id).collect();
+        sh.tabs.retain(|k, _| open.contains(k));
+        st.editors.retain(|k, _| open.contains(k));
+    }
+    drop(sh);
+    // values arrived for the list we were waiting on: show it again (joins / values only)
+    if !reopen.is_empty() {
+        let Some(win) = cx.active_window() else { return };
+        let shared = st.shared.clone();
+        let tabs: Vec<(TabId, Entity<EditorState>)> = reopen
+            .into_iter()
+            .filter_map(|ed| st.editors.iter().find(|(_, w)| w.upgrade().as_ref() == Some(&ed)).map(|(k, _)| (*k, ed)))
+            .collect();
+        cx.defer(move |cx| {
+            let _ = win.update(cx, |_, window, cx| {
+                for (tab, ed) in tabs {
+                    if !ed.read(cx).focus_handle(cx).is_focused(window) {
+                        continue;
+                    }
+                    if let Some(d) = shared.borrow_mut().tabs.get_mut(&tab) {
+                        d.data_only_next = true;
+                    }
+                    ed.update(cx, |s, cx| s.show_completions(window, cx));
+                }
+            });
+        });
+    }
+}
+
+struct Provider {
+    tab: TabId,
+    shared: Rc<RefCell<Shared>>,
+}
+
+fn empty() -> Task<Result<CompletionResponse>> {
+    Task::ready(Ok(CompletionResponse::Array(Vec::new())))
+}
+
+impl CompletionProvider for Provider {
+    fn completions(&self, rope: &Rope, offset: usize, trigger: lsp_types::CompletionContext, _: &mut Window, _: &mut App) -> Task<Result<CompletionResponse>> {
+        let mut sh = self.shared.borrow_mut();
+        let Some(d) = sh.tabs.get_mut(&self.tab) else { return empty() };
+        let text = rope.to_string();
+        let mut cursor = offset.min(text.len());
+        while !text.is_char_boundary(cursor) {
+            cursor -= 1;
+        }
+        // the egui rule: an identifier (or `.`) opens the list; a space, `(`, `'` or `,` only
+        // when a join, a value or a directive leads it; Ctrl+Space always
+        let (force, data_only) = if std::mem::take(&mut d.data_only_next) {
+            (false, true)
+        } else if trigger.trigger_kind == CompletionTriggerKind::INVOKED {
+            (true, false)
+        } else {
+            match text[..cursor].chars().next_back() {
+                Some(c) if c.is_alphanumeric() || matches!(c, '_' | '.' | '@' | '#') => (c == '.', false),
+                Some(' ' | '(' | '\'' | ',') => (false, true),
+                _ => return empty(),
+            }
+        };
+        if data_only && d.syntax == Syntax::Dax {
+            return empty();
+        }
+        d.snippets.clear();
+        let c = if d.syntax == Syntax::Dax {
+            let functions = d.dax_functions.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+            let req = cobalt_sql::dax::DaxCompletionRequest { text: &text, cursor, model: d.model.as_deref(), functions, max_items: MAX_ITEMS };
+            cobalt_sql::dax::complete_dax(&req)
+        } else {
+            let user = USER_SNIPPETS.read().map(|v| v.clone()).unwrap_or_default();
+            let options = COMPLETION_OPTIONS.read().map(|o| *o).unwrap_or_default();
+            let extra = d.local_functions.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+            let req = cobalt_sql::completion::CompletionRequest {
+                text: &text,
+                cursor,
+                catalog: d.catalog.as_deref(),
+                databases: &d.databases,
+                max_items: MAX_ITEMS,
+                user_snippets: &user,
+                dialect: d.syntax.dialect(),
+                extra_functions: extra,
+                options,
+                column_values: Some(&d.column_values),
+            };
+            cobalt_sql::completion::complete(&req)
+        };
+        if let Some(vc) = &c.value_column {
+            // ask the app for this column's values; the list reopens when they come
+            d.values_request = Some(vc.clone());
+            d.values_wait = Some((vc.key.clone(), cursor));
+        }
+        let prefix_len = c.replace_end.saturating_sub(c.replace_start);
+        let data = c.items.first().is_some_and(|i| matches!(i.kind, CompletionKind::Join | CompletionKind::Value | CompletionKind::Directive));
+        if c.items.is_empty() || (!force && prefix_len == 0 && !data) || (data_only && !data) {
+            return empty();
+        }
+        let range = lsp_types::Range { start: rope.offset_to_position(c.replace_start), end: rope.offset_to_position(c.replace_end) };
+        let mut out = Vec::with_capacity(c.items.len());
+        for (n, i) in c.items.into_iter().enumerate() {
+            let snippet = i.insert.contains("${") || (i.insert.contains('$') && i.kind == CompletionKind::Snippet);
+            let new_text = if snippet {
+                let (expanded, stops) = cobalt_sql::snippets::expand(&i.insert);
+                let stop = stops.first().copied().unwrap_or((expanded.len(), expanded.len()));
+                d.snippets.push(SnippetCandidate { len_before: text.len(), start: c.replace_start, removed: prefix_len, expanded: expanded.clone(), stop });
+                expanded
+            } else {
+                i.insert
+            };
+            out.push(CompletionItem {
+                label: i.label,
+                kind: Some(item_kind(i.kind)),
+                detail: i.detail,
+                sort_text: Some(format!("{n:04}")),
+                text_edit: Some(CompletionTextEdit::Edit(TextEdit { range, new_text })),
+                ..Default::default()
+            });
+        }
+        Task::ready(Ok(CompletionResponse::Array(out)))
+    }
+
+    fn is_completion_trigger(&self, _offset: usize, new_text: &str, _: &mut App) -> bool {
+        // typed characters only (not pastes); `completions` decides whether a list opens, and
+        // an empty answer closes one that is open
+        let sh = self.shared.borrow();
+        sh.on_type && new_text.chars().count() == 1 && sh.tabs.get(&self.tab).is_some_and(|d| d.syntax.is_sql())
+    }
+}
+
+/// The LSP kind nearest each of Cobalt's (the egui list drew a Phosphor icon per kind).
+fn item_kind(kind: CompletionKind) -> CompletionItemKind {
+    use CompletionKind as K;
+    match kind {
+        K::Keyword => CompletionItemKind::KEYWORD,
+        K::Function | K::ScalarFunction | K::TableFunction => CompletionItemKind::FUNCTION,
+        K::Type => CompletionItemKind::TYPE_PARAMETER,
+        K::Schema => CompletionItemKind::MODULE,
+        K::Table => CompletionItemKind::CLASS,
+        K::View => CompletionItemKind::INTERFACE,
+        K::Procedure => CompletionItemKind::METHOD,
+        K::Column => CompletionItemKind::FIELD,
+        K::Measure => CompletionItemKind::PROPERTY,
+        K::Alias => CompletionItemKind::REFERENCE,
+        K::Variable => CompletionItemKind::VARIABLE,
+        K::Snippet => CompletionItemKind::SNIPPET,
+        K::Database => CompletionItemKind::FOLDER,
+        K::Join => CompletionItemKind::OPERATOR,
+        K::Value => CompletionItemKind::VALUE,
+        K::Directive => CompletionItemKind::ENUM_MEMBER,
+    }
+}

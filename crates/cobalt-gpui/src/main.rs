@@ -8,17 +8,20 @@ extern crate gpui_kit as gpui;
 #[cfg(feature = "agent")]
 mod agent;
 mod app;
+mod completion;
 mod dialogs;
 mod grid;
 mod host;
 mod keymap;
 mod kit;
+mod menubar;
 mod overlays;
 mod pages;
 mod panes;
 mod plan;
 mod servers;
 mod setviews;
+mod tabbody;
 
 use gpui_kit::*;
 

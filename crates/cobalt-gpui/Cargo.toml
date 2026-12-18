@@ -18,8 +18,16 @@ cobalt-core.workspace = true
 cobalt-results.workspace = true
 cobalt-sql.workspace = true
 cobalt-plan.workspace = true
+cobalt-notebook.workspace = true
 cobalt-store.workspace = true
+cobalt-runtime.workspace = true
+cobalt-local.workspace = true
+cobalt-fabric.workspace = true
+cobalt-driver.workspace = true
+chrono.workspace = true
 gpui-kit = { version = "=1.0.0", features = ["tree-sitter-sql"] }
+# the LSP types gpui-kit's CompletionProvider speaks (same version gpui-base uses)
+lsp-types = { version = "=0.97.0", features = ["proposed"] }
 futures-channel = "0.3"
 futures-util.workspace = true
 parking_lot.workspace = true

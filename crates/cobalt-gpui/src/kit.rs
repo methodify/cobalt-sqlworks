@@ -23,3 +23,34 @@ pub fn load_fonts(cx: &mut App) {
 pub fn icon(glyph: &'static str) -> Div {
     div().font_family(ICON_FONT).child(glyph)
 }
+
+/// Text that may carry Phosphor glyphs (tab titles do): the glyphs (Private Use Area) in the
+/// icon font, the rest in the surrounding font.
+pub fn glyph_text(text: &str) -> Div {
+    let is_glyph = |c: char| ('\u{E000}'..='\u{F8FF}').contains(&c);
+    let mut row = div().flex().flex_row().items_center().gap(px(3.));
+    let mut run = String::new();
+    let mut glyphs = false;
+    let flush = |row: Div, run: &mut String, glyphs: bool| {
+        if run.trim().is_empty() {
+            run.clear();
+            return row;
+        }
+        let s = std::mem::take(run);
+        let s = if glyphs { s } else { s.trim().to_string() };
+        if glyphs {
+            row.child(div().font_family(ICON_FONT).child(s))
+        } else {
+            row.child(div().child(s))
+        }
+    };
+    for c in text.chars() {
+        let g = is_glyph(c);
+        if g != glyphs && !run.is_empty() {
+            row = flush(row, &mut run, glyphs);
+        }
+        glyphs = g;
+        run.push(c);
+    }
+    flush(row, &mut run, glyphs)
+}

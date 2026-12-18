@@ -20,7 +20,6 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::{Editor, EditorState, Input, InputState},
-    tab::{Tab, TabBar},
     table::{DataTable, TableState},
     v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
 };
@@ -78,6 +77,10 @@ pub struct CobaltView {
     pub(crate) pages_ui: crate::pages::State,
     pub(crate) setviews_ui: crate::setviews::State,
     pub(crate) grid_ui: crate::grid::State,
+    pub(crate) tabbody_ui: crate::tabbody::State,
+    pub(crate) completion_ui: crate::completion::State,
+    /// Files dropped on the window since the last pump.
+    dropped: Vec<std::path::PathBuf>,
 }
 
 impl CobaltView {
@@ -100,6 +103,9 @@ impl CobaltView {
             pages_ui: Default::default(),
             setviews_ui: Default::default(),
             grid_ui: Default::default(),
+            tabbody_ui: Default::default(),
+            completion_ui: Default::default(),
+            dropped: Vec::new(),
         };
         view.listen(wakes, cx);
         view.add_toasts(startup);
@@ -163,14 +169,26 @@ impl CobaltView {
     fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pull_editors(cx);
         self.drain_grid(cx);
-        let tick = self.wb.tick(&[]);
+        let dropped = std::mem::take(&mut self.dropped);
+        let tick = self.wb.tick(&dropped);
         self.add_toasts(tick.toasts);
         if tick.close {
             window.remove_window();
         }
+        if tick.raise_window {
+            window.activate_window();
+        }
         let (_, toasts) = self.wb.apply_settings_patches();
         self.add_toasts(toasts);
+        let at_end = self.wb.settings.appearance.new_tab_at_end;
+        cobalt_workbench::layout::sync_layout(&mut self.wb.state, at_end);
+        // commands queued by widgets that could not run them in place
+        for c in std::mem::take(&mut self.wb.state.pending_commands) {
+            self.command(c, window, cx);
+        }
+        self.finish_kernel_restart(cx);
         self.sync_tabs(window, cx);
+        crate::completion::refresh(self, cx);
         if let Some(t) = self.active_index().and_then(|i| self.wb.state.tabs.get_mut(i)) {
             if t.results_tab == ResultsTab::Plan {
                 if let Some(pv) = t.run.as_mut().and_then(|r| r.plans.get_mut(self.plan_shown)) {
@@ -186,6 +204,30 @@ impl CobaltView {
         if let Some(next) = self.toasts.iter().map(|t| t.until).min() {
             self.schedule_wake(next.saturating_duration_since(now) + Duration::from_millis(20), cx);
         }
+    }
+
+    /// A Spark restart finishes once the old session is gone; it rebinds to the active notebook.
+    fn finish_kernel_restart(&mut self, cx: &mut Context<Self>) {
+        use cobalt_workbench::kernel::{KernelState, StartError};
+        let s = &self.wb.state;
+        if !s.kernel_restart_pending || !matches!(s.kernel.state, KernelState::Stopped | KernelState::Failed(_)) || s.kernel.busy.is_some() {
+            return;
+        }
+        self.wb.state.kernel_restart_pending = false;
+        let active_nb = self.wb.state.active_tab.filter(|i| {
+            let t = &self.wb.state.tabs[*i];
+            t.spark.is_some() || t.notebook.as_deref().map(|nb| nb.kernel == cobalt_workbench::state::NotebookKernel::Spark).unwrap_or(false)
+        });
+        self.op(
+            |state, c| {
+                if let Some(i) = active_nb {
+                    let _ = cobalt_workbench::notebook::ensure_session(state, c, i);
+                } else if let Err(StartError::NotProvisioned) = cobalt_workbench::kernel::start(&mut state.kernel, c.settings, c.paths, c.host, None) {
+                    c.toast(ToastKind::Warning, cobalt_workbench::kernel::not_installed_text(c.settings));
+                }
+            },
+            cx,
+        );
     }
 
     pub(crate) fn add_toasts(&mut self, list: Vec<(ToastKind, String)>) {
@@ -227,8 +269,10 @@ impl CobaltView {
         let ids: Vec<TabId> = self.wb.state.tabs.iter().map(|t| t.id).collect();
         self.tabs.retain(|id, _| ids.contains(id));
         let fmt = self.wb.state.formatter.clone();
+        let mut fresh: Vec<TabId> = Vec::new();
         for t in self.wb.state.tabs.iter() {
             let ui = self.tabs.entry(t.id).or_insert_with(|| {
+                fresh.push(t.id);
                 let text = t.text.clone();
                 let editor = cx.new(|cx| EditorState::new(window, cx).language("sql").line_number(true).default_value(text.clone()));
                 let g = Grid::default();
@@ -252,6 +296,11 @@ impl CobaltView {
                 }
                 g.refresh(cx);
             });
+        }
+        for id in fresh {
+            if let Some(editor) = self.tabs.get(&id).map(|u| u.editor.clone()) {
+                crate::completion::attach(self, id, &editor, cx);
+            }
         }
     }
 
@@ -278,6 +327,12 @@ impl CobaltView {
         let t = &self.wb.state.tabs[i];
         let connected = t.conn.is_connected();
         let has_profile = t.profile.is_some();
+        // notebooks and Explore run through the workbench, which connects what they need
+        if t.is_notebook() || t.is_explore() {
+            self.op(|s, c| ops::run(s, c, i, RunMode::All), cx);
+            cx.notify();
+            return;
+        }
         if connected {
             self.op(|s, c| ops::run(s, c, i, RunMode::All), cx);
         } else if has_profile {
@@ -299,14 +354,12 @@ impl CobaltView {
         cx.notify();
     }
 
-    pub(crate) fn new_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (profile, db) = self.wb.state.active().map(|t| (t.profile.as_ref().map(|p| p.id), t.conn.database().map(str::to_string))).unwrap_or((None, None));
-        self.op(|s, c| ops::new_query_tab(s, c, profile, db, None, false), cx);
-        self.sync_tabs(window, cx);
-        self.focus_editor(window, cx);
-    }
-
     pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // a notebook, Explore or dashboard tab has no query editor: focus the page
+        if self.wb.state.active().is_some_and(|t| t.is_notebook() || t.is_explore() || t.is_dashboard()) {
+            crate::pages::focus(self, window, cx);
+            return;
+        }
         if let Some(id) = self.wb.state.active().map(|t| t.id) {
             if let Some(ui) = self.tabs.get(&id) {
                 ui.editor.update(cx, |e, cx| e.focus(window, cx));
@@ -479,34 +532,403 @@ impl CobaltView {
                 }
             }
             // the editor's own keys do these while it has focus
-            Command::ToggleLineComment | Command::ToggleBlockComment | Command::TriggerCompletion | Command::GoToLine => {
+            Command::TriggerCompletion => crate::completion::trigger(self, window, cx),
+            Command::ToggleLineComment | Command::ToggleBlockComment | Command::GoToLine => {
                 self.focus_editor(window, cx);
             }
             _ => {}
         }
     }
 
-    fn render_tabs(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.active_index().unwrap_or(0);
-        let titles: Vec<String> = self.wb.state.tabs.iter().map(|t| t.display_title()).collect();
+    /// The editor area: one group, or the split tree of groups.
+    fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match self.wb.state.layout.maximized() {
+            Some(g) => self.render_group(g, window, cx),
+            None => {
+                let root = self.wb.state.layout.root().clone();
+                self.render_node(&root, &mut Vec::new(), window, cx)
+            }
+        }
+    }
+
+    fn render_node(&mut self, node: &cobalt_workbench::layout::Node, path: &mut Vec<usize>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        use cobalt_workbench::layout::{Axis, Node};
+        use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+        match node {
+            Node::Group(g) => self.render_group(*g, window, cx),
+            Node::Split { axis, children, .. } => {
+                let id = SharedString::from(format!("split-{path:?}"));
+                let mut grp = match axis {
+                    Axis::Row => h_resizable(id),
+                    Axis::Col => v_resizable(id),
+                };
+                for (i, c) in children.iter().enumerate() {
+                    path.push(i);
+                    grp = grp.child(resizable_panel().child(self.render_node(c, path, window, cx)));
+                    path.pop();
+                }
+                grp.into_any_element()
+            }
+        }
+    }
+
+    /// One editor group: its tab strip, then the active tab's body. A press anywhere in it makes
+    /// it the active group; a tab dragged over its body can split it or join it.
+    fn render_group(&mut self, gid: cobalt_workbench::layout::GroupId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let group = self.wb.state.layout.group(gid).cloned().unwrap_or_default();
+        let idx = group.active.and_then(|id| self.wb.state.tab_index(id));
+        let strip = self.render_strip(gid, cx);
+        let body = match idx {
+            Some(i) => self.render_tab_body(i, window, cx),
+            None => self.render_welcome(cx),
+        };
+        let dragging = cx.has_active_drag();
+        v_flex()
+            .id(("group", gid.0 as usize))
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |v, _, _, cx| {
+                    if v.wb.state.layout.active_group() != gid {
+                        v.wb.state.layout.set_active_group(gid);
+                        v.wb.state.active_tab = v.wb.state.layout.active_tab().and_then(|id| v.wb.state.tab_index(id));
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(strip)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(body)
+                    .when(dragging, |d| d.child(drop_zones(gid, &theme, cx))),
+            )
+            .into_any_element()
+    }
+
+    /// A group's tab strip: the tabs (click, middle-click or × closes, double-click renames,
+    /// right-click for more, drag to reorder or into another group), then + (the default new tab;
+    /// its arrow offers the other kinds) and the group menu.
+    fn render_strip(&mut self, gid: cobalt_workbench::layout::GroupId, cx: &mut Context<Self>) -> AnyElement {
+        use crate::kit::{glyph_text, icon, ph};
+        use cobalt_workbench::layout::{Side, Target};
+        use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+        let theme = cx.theme().clone();
+        let layout = &self.wb.state.layout;
+        let group = layout.group(gid).cloned().unwrap_or_default();
+        let is_active_group = layout.active_group() == gid;
+        let group_count = layout.group_count();
+        let maximized = layout.maximized() == Some(gid);
+        let others: Vec<(cobalt_workbench::layout::GroupId, String)> = layout.groups_in_order().into_iter().filter(|g| *g != gid).map(|g| (g, layout.group(g).and_then(|x| x.active).and_then(|id| self.wb.state.tab_index(id)).map(|i| self.wb.state.tabs[i].title.clone()).unwrap_or_else(|| "empty".into()))).collect();
+        let spid_in_title = self.wb.settings.appearance.spid_in_tab_title;
         let weak = cx.entity().downgrade();
-        TabBar::new("tabs")
-            .selected_index(active)
-            .children(titles.into_iter().enumerate().map(|(i, title)| {
-                let w = weak.clone();
-                Tab::new().label(title.clone()).aria_label(format!("tab {title}")).suffix(
-                    Button::new(("close-tab", i)).xsmall().ghost().label("×").tooltip("Close (Ctrl+W)").on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        let _ = w.update(cx, |v, cx| v.close_tab(i, window, cx));
+        let mut strip = h_flex().id("strip").h(px(32.)).bg(theme.sidebar).border_b_1().border_color(theme.border).overflow_x_scroll();
+        for (n, tid) in group.tabs.iter().copied().enumerate() {
+            let Some(i) = self.wb.state.tab_index(tid) else { continue };
+            let t = &self.wb.state.tabs[i];
+            let active = group.active == Some(tid);
+            let mut title = t.display_title();
+            let plain = title.clone();
+            if spid_in_title {
+                if let ConnState::Connected { spid: Some(sp), .. } = &t.conn {
+                    title.push_str(&format!("  ({sp})"));
+                }
+            }
+            let dup = self.wb.state.tabs.iter().filter(|x| x.display_title() == plain).count() > 1;
+            let a11y = if dup { format!("tab {title} (group {gid})") } else { format!("tab {title}") };
+            let (pinned, preview, running) = (t.pinned, t.preview, t.is_running());
+            let color = t.profile.as_ref().and_then(|p| self.wb.state.library.color_for(p)).map(rgb_hsla);
+            let stripe = color.unwrap_or(if active && is_active_group { theme.primary } else if active { theme.muted_foreground } else { gpui::transparent_black() });
+            let w = weak.clone();
+            let others2 = others.clone();
+            let ghost = title.clone();
+            let tab = h_flex()
+                .id(("tab", n))
+                .role(Role::Tab)
+                .aria_label(a11y)
+                .aria_selected(active && is_active_group)
+                .test_support()
+                .h_full()
+                .min_w(px(90.))
+                .pl_2()
+                .pr_1()
+                .gap_1()
+                .border_t_2()
+                .border_color(stripe)
+                .text_sm()
+                .when(active, |d| d.bg(theme.background))
+                .when(!active, |d| d.hover(|s| s.bg(theme.list_hover)))
+                .text_color(if active && is_active_group { theme.foreground } else { theme.muted_foreground })
+                .when(pinned, |d| d.child(div().text_xs().child(icon(ph::PUSH_PIN))))
+                .when(running, |d| d.child(div().text_color(theme.primary).child(icon(ph::CIRCLE_NOTCH))))
+                .child(glyph_text(&title).when(preview, |d| d.italic()))
+                .child(
+                    Button::new(("close-tab", n))
+                        .xsmall()
+                        .ghost()
+                        .accessibility_label(format!("close {title}"))
+                        .tooltip("Close (Ctrl+W)")
+                        .child(icon(ph::X))
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            cx.stop_propagation();
+                            if let Some(i) = v.wb.state.tab_index(tid) {
+                                if !v.wb.state.tabs[i].pinned {
+                                    v.close_tab(i, window, cx);
+                                }
+                            }
+                        })),
+                )
+                .on_click(cx.listener(move |v, e: &ClickEvent, window, cx| {
+                    let Some(i) = v.wb.state.tab_index(tid) else { return };
+                    if e.click_count() >= 2 {
+                        v.wb.state.tabs[i].preview = false;
+                        v.wb.state.dialog = Dialog::Rename { tab_index: i, title: v.wb.state.tabs[i].title.clone() };
+                    } else {
+                        v.wb.state.active_tab = Some(i);
+                        v.wb.state.layout.set_active_group(gid);
+                        v.focus_editor(window, cx);
+                    }
+                    cx.notify();
+                }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |v, _, window, cx| {
+                        if let Some(i) = v.wb.state.tab_index(tid) {
+                            if !v.wb.state.tabs[i].pinned {
+                                v.close_tab(i, window, cx);
+                            }
+                        }
                     }),
                 )
-            }))
-            .suffix(Button::new("new-tab").xsmall().ghost().label("+").tooltip("New query (Ctrl+N)").on_click(cx.listener(|v, _, window, cx| v.new_query(window, cx))))
-            .on_click(cx.listener(|v, ix: &usize, window, cx| {
-                v.wb.state.active_tab = Some(*ix);
-                v.focus_editor(window, cx);
+                .on_drag(DragTab { tab: tid, title: ghost }, |d, _, _, cx| cx.new(|_| d.clone()))
+                .drag_over::<DragTab>(move |s, _, _, _| s.border_l_2().border_color(gpui::blue()))
+                .on_drop(cx.listener(move |v, d: &DragTab, window, cx| {
+                    if let Some(i) = v.wb.state.tab_index(d.tab) {
+                        v.wb.state.tabs[i].preview = false;
+                    }
+                    ops::move_tab(&mut v.wb.state, d.tab, Target::Strip { group: gid, index: n });
+                    v.sync_tabs(window, cx);
+                    cx.notify();
+                }))
+                .context_menu(move |menu, _, _| {
+                    let w = w.clone();
+                    let act = move |f: Box<dyn Fn(&mut CobaltView, usize, &mut Window, &mut Context<CobaltView>)>| {
+                        let w = w.clone();
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            let _ = w.update(cx, |v, cx| {
+                                if let Some(i) = v.wb.state.tab_index(tid) {
+                                    f(v, i, window, cx);
+                                    v.sync_tabs(window, cx);
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    };
+                    let mut menu = menu
+                        .item(PopupMenuItem::new("Rename…").on_click(act(Box::new(|v, i, _, _| {
+                            v.wb.state.tabs[i].preview = false;
+                            v.wb.state.dialog = Dialog::Rename { tab_index: i, title: v.wb.state.tabs[i].title.clone() };
+                        }))))
+                        .item(PopupMenuItem::new(if pinned { "Unpin" } else { "Pin" }).on_click(act(Box::new(|v, i, _, _| {
+                            v.wb.state.tabs[i].pinned = !v.wb.state.tabs[i].pinned;
+                            v.wb.state.tabs[i].preview = false;
+                        }))))
+                        .separator()
+                        .item(PopupMenuItem::new("Split right").on_click(act(Box::new(move |v, _, _, _| ops::move_tab(&mut v.wb.state, tid, Target::Split { group: gid, side: Side::Right })))))
+                        .item(PopupMenuItem::new("Split down").on_click(act(Box::new(move |v, _, _, _| ops::move_tab(&mut v.wb.state, tid, Target::Split { group: gid, side: Side::Down })))));
+                    for (g, label) in &others2 {
+                        let g = *g;
+                        menu = menu.item(PopupMenuItem::new(format!("Move to group {g} · {label}")).on_click(act(Box::new(move |v, _, _, _| ops::move_tab(&mut v.wb.state, tid, Target::Strip { group: g, index: usize::MAX })))));
+                    }
+                    menu.separator()
+                        .item(PopupMenuItem::new("Close").on_click(act(Box::new(|v, i, window, cx| {
+                            if !v.wb.state.tabs[i].pinned {
+                                v.close_tab(i, window, cx);
+                            }
+                        }))))
+                        .item(PopupMenuItem::new("Close others").on_click(act(Box::new(move |v, _, _, cx| v.close_group_tabs(gid, Some(tid), cx)))))
+                        .item(PopupMenuItem::new("Close all").on_click(act(Box::new(move |v, _, _, cx| v.close_group_tabs(gid, None, cx)))))
+                });
+            strip = strip.child(tab);
+        }
+        // + opens the default kind; the arrow offers the others
+        let kind = self.wb.settings.appearance.new_tab_kind.clone();
+        let (label, cmd) = match kind.as_str() {
+            "spark" => ("Spark SQL query", Command::NewSparkQuery),
+            "dax" => ("DAX query", Command::NewDaxQuery),
+            "local" => ("local query", Command::NewLocalQuery),
+            "notebook" => ("notebook", Command::NewNotebook),
+            _ => ("query", Command::NewQuery),
+        };
+        let new_in_group = move |v: &mut CobaltView, cmd: Command, window: &mut Window, cx: &mut Context<CobaltView>| {
+            v.wb.state.layout.set_active_group(gid);
+            v.wb.state.active_tab = v.wb.state.layout.active_tab().and_then(|id| v.wb.state.tab_index(id));
+            v.command(cmd, window, cx);
+            v.focus_editor(window, cx);
+        };
+        let w = weak.clone();
+        strip = strip
+            .child(
+                Button::new("new-tab")
+                    .xsmall()
+                    .ghost()
+                    .accessibility_label(if is_active_group { "new tab".to_string() } else { format!("new tab (group {gid})") })
+                    .tooltip(format!("New {label} · the arrow offers the other kinds"))
+                    .child(icon(ph::PLUS))
+                    .on_click(cx.listener(move |v, _, window, cx| new_in_group(v, cmd, window, cx))),
+            )
+            .child(Button::new("new-tab-menu").xsmall().ghost().accessibility_label("new tab menu").child(icon(ph::CARET_DOWN)).dropdown_menu(move |mut menu, _, _| {
+                for (k, label, cmd) in [("query", "New query", Command::NewQuery), ("spark", "New Spark SQL query", Command::NewSparkQuery), ("dax", "New DAX query", Command::NewDaxQuery), ("local", "New local query", Command::NewLocalQuery), ("notebook", "New notebook", Command::NewNotebook)] {
+                    let w = w.clone();
+                    let text = if k == kind { format!("{label}   (default)") } else { label.to_string() };
+                    menu = menu.item(PopupMenuItem::new(text).on_click(move |_, window, cx| {
+                        let _ = w.update(cx, |v, cx| new_in_group(v, cmd, window, cx));
+                    }));
+                }
+                menu = menu.separator().label("A click on + opens");
+                for (k, label) in [("query", "a query"), ("spark", "a Spark SQL query"), ("dax", "a DAX query"), ("local", "a local query"), ("notebook", "a notebook")] {
+                    let w = w.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(k == kind).on_click(move |_, _, cx| {
+                        let _ = w.update(cx, |v, cx| {
+                            v.wb.state.settings_patch.push(cobalt_workbench::state::SettingsPatch::NewTabKind(k.to_string()));
+                            cx.notify();
+                        });
+                    }));
+                }
+                menu
+            }));
+        // the group menu: its tabs, split, maximize, equalize, close
+        let tabs: Vec<(TabId, String, bool)> = group.tabs.iter().filter_map(|id| self.wb.state.tab_index(*id).map(|i| (*id, self.wb.state.tabs[i].display_title(), group.active == Some(*id)))).collect();
+        let active_tab = group.active;
+        let w = weak.clone();
+        strip = strip.child(div().flex_1()).child(
+            Button::new("group-menu")
+                .xsmall()
+                .ghost()
+                .accessibility_label(format!("group menu {gid}"))
+                .child(icon(if maximized { ph::ARROWS_IN_SIMPLE } else { ph::DOTS_THREE }))
+                .dropdown_menu(move |mut menu, _, _| {
+                    let item = |label: String, f: Box<dyn Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>)>| {
+                        let w = w.clone();
+                        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                            let _ = w.update(cx, |v, cx| {
+                                f(v, window, cx);
+                                v.sync_tabs(window, cx);
+                                cx.notify();
+                            });
+                        })
+                    };
+                    for (id, title, on) in &tabs {
+                        let id = *id;
+                        menu = menu.item(item(title.clone(), Box::new(move |v, window, cx| {
+                            v.wb.state.layout.set_active_group(gid);
+                            v.wb.state.active_tab = v.wb.state.tab_index(id);
+                            v.focus_editor(window, cx);
+                        })).checked(*on));
+                    }
+                    if !tabs.is_empty() {
+                        menu = menu.separator();
+                    }
+                    if let Some(a) = active_tab {
+                        menu = menu
+                            .item(item("Split right".into(), Box::new(move |v, _, _| ops::move_tab(&mut v.wb.state, a, Target::Split { group: gid, side: Side::Right }))))
+                            .item(item("Split down".into(), Box::new(move |v, _, _| ops::move_tab(&mut v.wb.state, a, Target::Split { group: gid, side: Side::Down }))));
+                    }
+                    if group_count > 1 {
+                        menu = menu
+                            .item(item(if maximized { "Restore group".into() } else { "Maximize group".into() }, Box::new(move |v, _, _| v.wb.state.layout.toggle_maximize(gid))))
+                            .item(item("Equalize group sizes".into(), Box::new(|v, _, _| v.wb.state.layout.equalize())))
+                            .item(item("Close group".into(), Box::new(move |v, _, cx| {
+                                v.op(|s, c| ops::close_group(s, c, gid), cx);
+                            })));
+                    }
+                    menu
+                }),
+        );
+        strip
+            .on_drop(cx.listener(move |v, d: &DragTab, window, cx| {
+                ops::move_tab(&mut v.wb.state, d.tab, Target::Strip { group: gid, index: usize::MAX });
+                v.sync_tabs(window, cx);
                 cx.notify();
             }))
+            .into_any_element()
+    }
+
+    /// Close this group's tabs (all, or all but `keep`); pinned tabs stay, dirty ones are
+    /// confirmed together.
+    fn close_group_tabs(&mut self, gid: cobalt_workbench::layout::GroupId, keep: Option<TabId>, cx: &mut Context<Self>) {
+        let tabs = self.wb.state.layout.group_tabs(gid);
+        let victims: Vec<TabId> = tabs.into_iter().filter(|id| Some(*id) != keep).filter(|id| self.wb.state.tab_index(*id).map(|i| !self.wb.state.tabs[i].pinned).unwrap_or(false)).collect();
+        self.op(|s, c| ops::close_many(s, c, victims), cx);
+    }
+
+    /// A tab's body: a notebook, Explore or dashboard page, or the editor toolbar, the editor and
+    /// the results (under it or beside it, the split draggable).
+    fn render_tab_body(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+        if let Some(page) = crate::pages::render(self, i, window, cx) {
+            return page;
+        }
+        let theme = cx.theme().clone();
+        let t = &self.wb.state.tabs[i];
+        let id = t.id;
+        let results_visible = t.results_visible && t.run.is_some();
+        let maximized = results_visible && t.run.as_ref().map(|r| r.maximized.is_some()).unwrap_or(false);
+        let side = results_visible && t.results_side.unwrap_or(self.wb.settings.appearance.results_side);
+        let editor = self.tabs.get(&id).map(|u| u.editor.clone());
+        let chips = if t.spark.is_some() { crate::tabbody::spark_chips(self, i, window, cx) } else { Vec::new() };
+        let toolbar = self.render_toolbar(i, chips, cx);
+        let editor_el = div().size_full().children(editor.map(|e| Editor::new(&e).h_full().aria_label("editor"))).into_any_element();
+        // a fresh, empty tab gets the getting-started pane on its right (until something is typed)
+        if crate::tabbody::pristine(self, i) {
+            let pane = crate::tabbody::welcome_pane(self, i, window, cx);
+            let t = &self.wb.state.tabs[i];
+            let bar = if t.spark.is_some() || t.tabular.is_some() || t.local.is_some() { Some(toolbar) } else { None };
+            let split = SharedString::from(format!("welcome-split-{}", id.0));
+            return v_flex()
+                .size_full()
+                .min_h_0()
+                .children(bar)
+                .child(div().flex_1().min_h_0().bg(theme.background).child(h_resizable(split).child(resizable_panel().child(editor_el)).child(resizable_panel().size(px(360.)).child(pane))))
+                .into_any_element();
+        }
+        let params = if self.wb.settings.editor.parameter_strip { crate::tabbody::param_strip(self, i, window, cx) } else { None };
+        let body = if !results_visible {
+            editor_el
+        } else if maximized {
+            self.render_results(i, window, cx)
+        } else {
+            let results = self.render_results(i, window, cx);
+            let split = SharedString::from(format!("results-split-{}", id.0));
+            if side {
+                h_resizable(split).child(resizable_panel().child(editor_el)).child(resizable_panel().child(results)).into_any_element()
+            } else {
+                v_resizable(split).child(resizable_panel().size(px(260.)).child(editor_el)).child(resizable_panel().child(results)).into_any_element()
+            }
+        };
+        v_flex().size_full().min_h_0().child(toolbar).children(params).child(div().flex_1().min_h_0().bg(theme.background).child(body)).into_any_element()
+    }
+
+    /// A group with no tab: how to start.
+    fn render_welcome(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(theme.muted_foreground)
+            .child(div().text_lg().child(cobalt_core::APP_NAME))
+            .child(div().text_sm().child("Ctrl+N new query · Ctrl+Shift+N new notebook · Ctrl+Shift+P commands"))
+            .child(Button::new("welcome-new").small().primary().label("New query").on_click(cx.listener(|v, _, window, cx| v.command(Command::NewQuery, window, cx))))
+            .into_any_element()
     }
 
     /// A toolbar button that runs a command: a Phosphor glyph and a label.
@@ -527,10 +949,9 @@ impl CobaltView {
 
     /// The editor toolbar: run, cancel, run to file; the connection and database; plans, parse,
     /// format; execution options and the results toggle on the right.
-    fn render_toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_toolbar(&mut self, i: usize, spark_chips: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         use crate::kit::ph;
         let theme = cx.theme().clone();
-        let Some(i) = self.active_index() else { return div().into_any_element() };
         let settings = self.wb.settings.clone();
         let key = |c: Command| crate::keymap::shortcut_text(&settings, c);
         let t = &self.wb.state.tabs[i];
@@ -544,6 +965,7 @@ impl CobaltView {
             .child(div().w(px(1.)).h(px(18.)).bg(theme.border));
         let t = &self.wb.state.tabs[i];
         let is_query = t.tabular.is_none() && t.local.is_none() && t.spark.is_none();
+        bar = bar.children(spark_chips);
         if let Some(tt) = &t.tabular {
             bar = bar.child(self.tool("tab-model", ph::CUBE, tt.target.model().to_string(), format!("Semantic model {} in {}\nClick to query another model", tt.target.model(), tt.target.host_label()), true, Command::ChangeConnection, cx));
         } else if t.local.is_some() {
@@ -643,9 +1065,8 @@ impl CobaltView {
         bar.into_any_element()
     }
 
-    fn render_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_results(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let Some(i) = self.active_index() else { return div().into_any_element() };
         let t = &self.wb.state.tabs[i];
         let Some(run) = t.run.as_ref() else {
             return div().flex_1().p_3().text_sm().text_color(theme.muted_foreground).child("Run a query (F5) to see results here.").into_any_element();
@@ -834,43 +1255,146 @@ impl CobaltView {
         col.child(crate::plan::render(pv, crate::plan::PlanAt { tab, plan: shown }, cx)).into_any_element()
     }
 
-    fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The status bar: what the tab is connected to, the run (time, rows), the selection's
+    /// aggregates, a flash message; on the right the Spark session, the language, the cursor and
+    /// the file.
+    fn render_status(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        use cobalt_workbench::state::fmt_duration;
         let theme = cx.theme().clone();
-        let t = self.wb.state.active();
-        let conn = t.map(|t| match &t.conn {
-            ConnState::Connected { engine, database, spid } => {
-                let name = t.profile.as_ref().map(|p| p.display_name()).unwrap_or_default();
-                let spid = spid.map(|s| format!(" · SPID {s}")).unwrap_or_default();
-                format!("{name} · {database}   {}{spid}", engine.short_label())
+        let settings = &self.wb.settings;
+        let mut left = h_flex().gap_3().min_w_0().overflow_hidden();
+        let mut right = h_flex().gap_3().flex_none();
+        let sep = || div().w(px(1.)).h(px(12.)).bg(theme.border);
+        let cursor = self.wb.state.active().and_then(|t| self.tabs.get(&t.id)).map(|u| u.editor.read(cx).cursor_position());
+        if let Some(t) = self.wb.state.active() {
+            if let Some(tt) = &t.tabular {
+                left = left.child(div().child(format!("{} · {}", tt.target.model(), tt.target.host_label())));
+                let text = match self.wb.state.model_catalogs.get(&tt.model_key()) {
+                    Some(cobalt_workbench::state::Loadable::Loaded(c)) => format!("{} tables · {} measures", c.tables.len(), c.measure_count()),
+                    Some(cobalt_workbench::state::Loadable::Loading) => "loading the model…".to_string(),
+                    Some(cobalt_workbench::state::Loadable::Failed(e)) => format!("model not loaded: {}…", e.lines().next().unwrap_or("").chars().take(60).collect::<String>()),
+                    _ => "semantic model".to_string(),
+                };
+                left = left.child(div().text_color(theme.muted_foreground).child(text)).child(div().text_color(theme.muted_foreground).child(tt.transport_label(settings)));
+            } else if t.local.is_some() {
+                left = left.child(div().child(format!("Local · {} tables", self.wb.local.tables().len())));
+            } else if let Some(sp) = &t.spark {
+                let (label, ready) = cobalt_workbench::sparkq::session_label(&self.wb.state, &settings.spark);
+                let lh = match (&sp.lakehouse_name, sp.workspace_name.is_empty()) {
+                    (Some(lh), false) => format!("{lh} ({})", sp.workspace_name),
+                    (Some(lh), true) => lh.clone(),
+                    (None, _) => "no lakehouse".into(),
+                };
+                left = left.child(div().size(px(7.)).rounded_full().bg(if ready { theme.success } else { theme.muted_foreground })).child(div().child(lh)).child(div().text_color(theme.muted_foreground).child(label));
+            } else {
+                let conn = match &t.conn {
+                    ConnState::Connected { engine, spid, database } => {
+                        let name = t.profile.as_ref().map(|p| p.display_name()).unwrap_or_default();
+                        Some((format!("{name} · {database}"), format!("{}{}", engine.short_label(), spid.map(|s| format!(" · SPID {s}")).unwrap_or_default())))
+                    }
+                    _ => None,
+                };
+                match conn {
+                    Some((name, detail)) => {
+                        let label = format!("{name}   {detail}");
+                        left = left
+                            .child(div().size(px(7.)).rounded_full().bg(theme.success))
+                            .child(div().id("status-connection").role(Role::Status).aria_label(label).test_support().child(name))
+                            .child(div().text_color(theme.muted_foreground).child(detail));
+                    }
+                    None => {
+                        let text = if matches!(t.conn, ConnState::Connecting) { "Connecting…" } else { "Not connected" };
+                        left = left.child(div().id("status-connection").role(Role::Status).aria_label(text).test_support().text_color(theme.muted_foreground).child(text));
+                    }
+                }
             }
-            ConnState::Connecting => "Connecting…".to_string(),
-            _ => "Not connected".to_string(),
-        });
-        let run = t.and_then(|t| t.run.as_ref()).map(|r| {
-            let state = match r.state {
-                RunViewState::Running => "Running".to_string(),
-                RunViewState::Paused => "Paused".to_string(),
-                RunViewState::Cancelling => "Cancelling".to_string(),
-                RunViewState::Done => "Completed".to_string(),
-                RunViewState::Failed => "Failed".to_string(),
-                RunViewState::Cancelled => "Cancelled".to_string(),
+            if let Some(nb) = t.notebook.as_deref() {
+                let total = nb.cells.len();
+                let code = nb.nb.cells.iter().filter(|c| c.kind == cobalt_notebook::CellKind::Code).count();
+                let ran = nb.cells.iter().filter(|c| c.run.is_some()).count();
+                left = left.child(sep()).child(div().text_color(theme.muted_foreground).child(format!("{total} cell{} · {code} code · {ran} with output", if total == 1 { "" } else { "s" })));
+            }
+            if let Some(r) = &t.run {
+                let live = r.is_live();
+                let elapsed = if live && r.state != RunViewState::Paused { r.started.elapsed() } else { r.elapsed };
+                let state = match r.state {
+                    RunViewState::Running => "Running",
+                    RunViewState::Paused => "Paused",
+                    RunViewState::Cancelling => "Cancelling",
+                    RunViewState::Done => "Completed",
+                    RunViewState::Failed => "Failed",
+                    RunViewState::Cancelled => "Cancelled",
+                };
+                let rows: u64 = r.result_sets.iter().filter(|s| !s.is_plan).map(|s| s.rs.row_count() as u64).sum();
+                let affected: u64 = r.rows_affected.iter().sum();
+                let rows_text = if rows > 0 || affected == 0 { format!("{} rows", fmt_count(rows)) } else { format!("{} rows affected", fmt_count(affected)) };
+                left = left
+                    .child(sep())
+                    .child(div().id("status-run").role(Role::Status).aria_label(state).test_support().text_color(if live { theme.primary } else { theme.foreground }).child(fmt_duration(elapsed)))
+                    .child(div().id("status-rows").role(Role::Status).aria_label(rows_text.clone()).test_support().child(rows_text));
+            }
+            if let Some(p) = &t.file_path {
+                right = right.child(div().text_color(theme.muted_foreground).child(p.display().to_string()));
+            }
+            let lang = if t.tabular.as_ref().map(|tt| tt.may_use_xmla(settings)).unwrap_or(false) {
+                "DAX / MDX"
+            } else if t.tabular.is_some() {
+                "DAX"
+            } else if t.spark.is_some() {
+                "Spark SQL"
+            } else if t.local.is_some() {
+                "Local SQL"
+            } else if let Some(p) = t.profile.as_ref().filter(|p| p.engine != cobalt_core::EngineFamily::Tds) {
+                p.engine.label()
+            } else {
+                "MSSQL"
             };
-            (state, format!("{:.3} s", r.elapsed.as_secs_f64()), format!("{} rows", fmt_count(r.total_rows)))
-        });
+            if let Some(pos) = cursor {
+                right = right.child(div().child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1)));
+            }
+            right = right.child(div().text_color(theme.muted_foreground).child(lang));
+        }
+        if let Some(text) = self.wb.state.active_mut().and_then(cobalt_workbench::results::summary::selection_summary) {
+            left = left.child(sep()).child(div().id("status-selection").role(Role::Status).aria_label(text.clone()).test_support().child(text));
+        }
+        if let Some((msg, at)) = &self.wb.state.status_flash {
+            if at.elapsed().as_secs_f32() < 4.0 {
+                left = left.child(sep()).child(div().text_color(theme.primary).child(msg.clone()));
+            }
+        }
+        if let Some(p) = &self.wb.state.export_progress {
+            let (done, total) = *p.lock();
+            let text = if total == 0 { format!("Exporting {} rows", fmt_count(done as u64)) } else { format!("Exporting {} / {}", fmt_count(done as u64), fmt_count(total as u64)) };
+            right = right.child(div().text_color(theme.primary).child(text));
+        }
+        // the local Spark session, once anything has used it
+        let k = &self.wb.state.kernel;
+        let show_kernel = !matches!(k.state, cobalt_workbench::kernel::KernelState::Stopped) || self.wb.state.tabs.iter().any(|t| t.notebook.as_deref().map(|nb| nb.kernel == cobalt_workbench::state::NotebookKernel::Spark).unwrap_or(false));
+        if show_kernel {
+            let color = match &k.state {
+                cobalt_workbench::kernel::KernelState::Ready { .. } if k.busy.is_some() => theme.primary,
+                cobalt_workbench::kernel::KernelState::Ready { .. } => theme.success,
+                cobalt_workbench::kernel::KernelState::Starting { .. } => theme.warning,
+                cobalt_workbench::kernel::KernelState::Failed(_) => theme.danger,
+                cobalt_workbench::kernel::KernelState::Stopped => theme.muted_foreground,
+            };
+            let mut label = if k.busy.is_some() { format!("{} · running a cell", k.state_label()) } else { k.state_label() };
+            if !k.contexts.is_empty() {
+                label.push_str(&format!(" · {} tab{}", k.contexts.len(), if k.contexts.len() == 1 { "" } else { "s" }));
+            }
+            right = right.child(div().text_color(color).child(label));
+        }
         h_flex()
             .h(px(24.))
             .px_2()
             .gap_4()
+            .justify_between()
             .border_t_1()
             .border_color(theme.border)
+            .bg(theme.sidebar)
             .text_xs()
-            .text_color(theme.muted_foreground)
-            .child(div().id("status-connection").role(Role::Status).aria_label(conn.clone().unwrap_or_default()).test_support().children(conn))
-            .when_some(run, |d, (state, elapsed, rows)| {
-                d.child(div().id("status-run").role(Role::Status).aria_label(state.clone()).test_support().child(state))
-                    .child(div().child(elapsed))
-                    .child(div().id("status-rows").role(Role::Status).aria_label(rows.clone()).test_support().child(rows))
-            })
+            .child(left)
+            .child(right)
     }
 
     fn render_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1029,23 +1553,14 @@ impl Render for CobaltView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.pump(window, cx);
         let theme = cx.theme().clone();
-        let page = self.active_index().and_then(|i| crate::pages::render(self, i, window, cx));
-        let mut main = v_flex().flex_1().h_full().min_w_0().child(self.render_tabs(cx));
-        main = match page {
-            Some(page) => main.child(page),
-            None => {
-                let editor = self.wb.state.active().and_then(|t| self.tabs.get(&t.id)).map(|u| u.editor.clone());
-                main.child(self.render_toolbar(cx))
-                    .child(div().h(px(260.)).border_b_1().border_color(theme.border).children(editor.map(|e| Editor::new(&e).h_full().aria_label("editor"))))
-                    .child(self.render_results(window, cx))
-            }
-        };
+        let main = v_flex().flex_1().h_full().min_w_0().child(self.render_main(window, cx));
         let sidebar = self.render_sidebar(window, cx);
         let status = self.render_status(cx);
         let dialog = self.render_dialog(window, cx);
         let mut overlays = crate::grid::overlays(self, window, cx);
         overlays.extend(crate::overlays::render(self, window, cx));
         let toasts = self.render_toasts(cx);
+        let menu_bar = self.render_menu_bar(cx);
         v_flex()
             .id("cobalt")
             .key_context("Cobalt")
@@ -1060,6 +1575,11 @@ impl Render for CobaltView {
                 }
                 cx.notify();
             }))
+            .on_drop(cx.listener(|v, paths: &ExternalPaths, _, cx| {
+                v.dropped.extend(paths.paths().iter().cloned());
+                cx.notify();
+            }))
+            .child(menu_bar)
             .child(h_flex().flex_1().min_h_0().child(sidebar).child(main))
             .child(status)
             .children(dialog)
@@ -1094,4 +1614,54 @@ fn dialog_name(d: &Dialog) -> &'static str {
         Dialog::AuthWaiting { .. } => "Signing in",
         _ => "This dialog",
     }
+}
+
+/// A tab being dragged (its title follows the pointer).
+#[derive(Clone)]
+pub(crate) struct DragTab {
+    tab: TabId,
+    title: String,
+}
+
+impl Render for DragTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        div().px_2().py_1().rounded_md().border_1().border_color(theme.primary).bg(theme.popover).text_sm().child(crate::kit::glyph_text(&self.title))
+    }
+}
+
+/// While a tab is dragged over a group's body: its edges split the group on that side, the
+/// middle moves the tab into the group.
+fn drop_zones(gid: cobalt_workbench::layout::GroupId, theme: &gpui_kit::component::Theme, cx: &mut Context<CobaltView>) -> AnyElement {
+    use cobalt_workbench::layout::{Side, Target};
+    let hl = theme.primary.opacity(0.25);
+    let zone = |id: &'static str, target: Option<Side>, cx: &mut Context<CobaltView>| {
+        div()
+            .id(id)
+            .absolute()
+            .drag_over::<DragTab>(move |s, _, _, _| s.bg(hl))
+            .on_drop(cx.listener(move |v, d: &DragTab, window, cx| {
+                let t = match target {
+                    Some(side) => Target::Split { group: gid, side },
+                    None => Target::Strip { group: gid, index: usize::MAX },
+                };
+                ops::move_tab(&mut v.wb.state, d.tab, t);
+                v.sync_tabs(window, cx);
+                cx.notify();
+            }))
+    };
+    div()
+        .absolute()
+        .size_full()
+        .child(zone("drop-center", None, cx).top(relative(0.25)).bottom(relative(0.25)).left(relative(0.25)).right(relative(0.25)))
+        .child(zone("drop-left", Some(Side::Left), cx).top_0().bottom_0().left_0().w(relative(0.25)))
+        .child(zone("drop-right", Some(Side::Right), cx).top_0().bottom_0().right_0().w(relative(0.25)))
+        .child(zone("drop-up", Some(Side::Up), cx).top_0().left(relative(0.25)).right(relative(0.25)).h(relative(0.25)))
+        .child(zone("drop-down", Some(Side::Down), cx).bottom_0().left(relative(0.25)).right(relative(0.25)).h(relative(0.25)))
+        .into_any_element()
+}
+
+/// A connection colour as a GPUI colour.
+pub(crate) fn rgb_hsla(c: cobalt_core::Color) -> Hsla {
+    gpui::rgb(((c.0 as u32) << 16) | ((c.1 as u32) << 8) | c.2 as u32).into()
 }

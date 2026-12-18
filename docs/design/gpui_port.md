@@ -76,3 +76,14 @@ Recorded here as they are made, with the reason.
     cannot be filled with `cobalt-uia set`; the GPUI agent pipe has a `password` verb instead.
   - The rest of the UI is split into modules with fixed entry points (`servers`, `panes`, `dialogs`,
     `overlays`, `pages`, `setviews`) so it can be ported in parallel.
+- **Steps D–F in parallel, 2026-12-17.** Each area of the UI is its own module with a fixed entry
+  point, ported by its own agent in the same tree: `servers`, `panes/*` (History, Files, Fabric,
+  Lakehouse, Local, model tree, objects), `dialogs/forms` and `dialogs/data`, `overlays` (Settings,
+  palette, windows), `grid` and `setviews` (grid tools, charts, summaries), `pages` (notebooks,
+  Explore, dashboards), `tabbody` (getting-started panes, Spark chips, parameter strip) and
+  `completion` (a gpui-kit `CompletionProvider` over `cobalt_sql::completion`). `app.rs` keeps the
+  window: menu bar (`menubar.rs`), editor groups with drag-and-drop tabs, toolbar, results tabs,
+  status bar, and the per-frame pump. Notes:
+  - Editor groups and the results split use gpui-kit's resizable panels, so split ratios are not
+    saved with the layout yet.
+  - Menu items carry the `Cmd` action as well as a click handler, so each shows its key binding.

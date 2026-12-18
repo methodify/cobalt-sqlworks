@@ -1887,9 +1887,15 @@ dependencies = [
 name = "cobalt-gpui"
 version = "0.18.0"
 dependencies = [
+ "chrono",
  "cobalt-core",
+ "cobalt-driver",
+ "cobalt-fabric",
+ "cobalt-local",
+ "cobalt-notebook",
  "cobalt-plan",
  "cobalt-results",
+ "cobalt-runtime",
  "cobalt-sql",
  "cobalt-store",
  "cobalt-workbench",
@@ -1897,6 +1903,7 @@ dependencies = [
  "futures-util",
  "gpui-kit",
  "interprocess",
+ "lsp-types",
  "parking_lot",
  "serde_json",
  "tracing",
