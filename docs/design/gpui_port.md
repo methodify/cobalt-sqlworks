@@ -101,3 +101,10 @@ Recorded here as they are made, with the reason.
     refused while the Windows session is locked.
   - Known gaps: dragging tree rows into the editor, glyphs in menu items, chart image export,
     and GPUI text in scripts the OS has no font for (font packs only help egui).
+- **Step G done, 2026-12-17.** `release.yml`'s `gpui-preview` job builds and packages
+  `cobalt-gpui` on Windows (NSIS), Linux (deb, AppImage) and macOS (app), as "Cobalt SQL
+  Works (GPUI preview)" with its own identifier. The packages are workflow artifacts only;
+  the release job removes them until step H. A test dispatch on main built all three. The
+  remaining gaps are closed: dragging tree rows into editors and files onto groups, glyphs in
+  menus (the font outline as SVG), and chart Copy image / Save PNG / zoom in result sets,
+  notebooks and dashboards (the chart drawn again as SVG, rasterized with resvg).
