@@ -1,7 +1,7 @@
 # Cobalt SQL Works
 
 A free, open-source, cross-platform desktop SQL client — the spiritual successor to
-Azure Data Studio (retired by Microsoft, Feb 2026). Pure Rust + egui 0.37.
+Azure Data Studio (retired by Microsoft, Feb 2026). Pure Rust + GPUI (Slate 6 moved it off egui 0.37).
 
 Primary audience: people who do everyday query work against SQL Server, Azure SQL, and
 Microsoft Fabric (Data Warehouse / SQL analytics endpoint), and who want something fast
@@ -28,12 +28,11 @@ crates/cobalt-plan      showplan XML -> model, layout, icons (fixtures from real
 crates/cobalt-store     SQLite: connection library, history (FTS5), tab snapshots, settings TOML, ADS import
 crates/cobalt-auth      Entra PKCE loopback / device code / az CLI / service principal, keyring
 crates/cobalt-export    CSV/TSV/JSON/JSONL/XML/Markdown/Excel/Parquet/Arrow; cobalt-export-delta = delta-rs
-crates/cobalt-workbench the UI-free core: state, ops, session actors (tokio), Fabric, Spark, notebooks; front ends reach it through host::Host
-crates/cobalt-app       the egui binary: ui/, app.rs (egui host), keymap, fonts, egui-only agent verbs; re-exports the workbench modules
-crates/cobalt-gpui      the GPUI front end (Slate 6, docs/design/gpui_port.md): app.rs (window), one module per area; builds with Rust 1.100
+crates/cobalt-workbench the UI-free core: state, ops, session actors (tokio), Fabric, Spark, notebooks; the front end reaches it through host::Host
+crates/cobalt-gpui      the app (binary `cobalt`, GPUI; Slate 6, docs/design/gpui_port.md): app.rs (window), one module per area, front-end agent verbs; builds with Rust 1.100
 tools/cobalt-uia        drives any AccessKit app through Windows UI Automation (Slate 6 parity checks); scripts/uia/
 vendor/tiberius-ng      vendored TDS driver + COBALT-PATCH.md
-vendor/egui-phosphor    egui-phosphor 0.14 with its egui pin bumped to 0.37 (D012); cobalt-gpui reads its font and codepoints
+vendor/egui-phosphor    egui-phosphor 0.14 (D012); no crate depends on it any more, but cobalt-gpui reads its font files and codepoints
 vendor/gpui_platform_web gpui's web platform crate with its unicode-properties pin relaxed (COBALT-PATCH.md)
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)
 site/                   GitHub Pages homepage (static; lists the latest release via the GitHub API)
@@ -45,16 +44,16 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
 
 ## Build, run, test
 
-- `cargo build -p cobalt-app --features agent` (dev, with the egui_agent channel) · `cargo build --release -p cobalt-app`
-  (release: no agent feature, ever) · full cold build ≈ 10 min.
+- `cargo +1.100.0 build -p cobalt-gpui --features agent` (dev, with the agent channel; gpui needs Rust 1.100) ·
+  `cargo +1.100.0 build --release -p cobalt-gpui` (release: no agent feature, ever) · full cold build ≈ 10 min.
 - Dev binary: `target/debug/cobalt.exe`. Launch for agent driving: `bash scripts/launch.sh`
-  (kills, builds, starts with `COBALT_AGENT=1`, pipe `cobalt.agent`). Then
+  (stops any running Cobalt, builds, starts with `COBALT_AGENT=1`, pipe `cobalt.agent`). Then
   `egui-agent-cli --pipe cobalt.agent invoke state --quiet`, `... invoke connect --args '{"profile":"local"}'`, etc.
-  Verbs are listed at the top of `crates/cobalt-workbench/src/agent.rs` (shared by both front ends; the
-  egui-only input verbs are in `crates/cobalt-app/src/agent.rs`).
-- GPUI build: `cargo +1.100.0 build -p cobalt-gpui --features agent` (gpui needs Rust 1.100). Run a test copy beside
-  a working Cobalt with `bash scripts/uia/fresh.sh target/debug/cobalt-gpui.exe` (pipe `cobalt.test`, data in
-  `target/uia-home`); drive it with `COBALT_PIPE=cobalt.test bash scripts/agent-smoke.sh` or `cobalt-uia`.
+  The app speaks egui_agent's wire protocol, so the CLI still works. Verbs are listed at the top of
+  `crates/cobalt-workbench/src/agent.rs`; the front-end input verbs are in `crates/cobalt-gpui/src/agent.rs`.
+- Run a test copy beside a working Cobalt with `bash scripts/uia/fresh.sh` (default `target/debug/cobalt.exe`; pipe
+  `cobalt.test`, data in `target/uia-home`); drive it with `COBALT_PIPE=cobalt.test bash scripts/agent-smoke.sh` or
+  `cobalt-uia`.
 - Test DB: Docker `cobalt-mssql` (SQL Server 2022, localhost:1433, sa / `Cobalt!Dev2026pw`,
   db `cobalt_test` from `tests/seed.sql`). Driver integration tests:
   `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver -- --test-threads=1`.
@@ -62,27 +61,27 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
   db `cobalt_test` from `tests/seed_postgres.sql`; `docker run -d --name cobalt-postgres -p 5433:5432 -e POSTGRES_PASSWORD=… -e POSTGRES_DB=cobalt_test postgres:16-alpine`
   then `docker exec -i cobalt-postgres psql -U postgres -d cobalt_test < tests/seed_postgres.sql`).
   Driver tests: `COBALT_TEST_POSTGRES=1 cargo test -p cobalt-driver --test postgres -- --test-threads=1`.
-- Linux: `docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target-linux rust:1.95-bookworm
-  bash -c "apt-get update && apt-get install -y pkg-config libssl-dev libxkbcommon-dev libwayland-dev
-  libx11-dev libxcb1-dev libgl1-mesa-dev libfontconfig1-dev libdbus-1-dev cmake clang && cargo build --release -p cobalt-app"`.
-- Windows GPU note: `main.rs` forces `WGPU_BACKEND=dx12` (default enumeration crashes on mixed AMD/NVIDIA boxes).
+- Linux: `docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target-linux rust:1.100-bookworm
+  bash -c "apt-get update && apt-get install -y pkg-config libssl-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+  libx11-dev libxcb1-dev libgl1-mesa-dev libfontconfig1-dev libdbus-1-dev cmake clang && cargo build --release -p cobalt-gpui"`.
+- Windows rendering: GPUI draws with Direct3D 11, so no Mesa software-rendering DLL ships any more.
 - Lockfile pin: `buoyant_kernel_derive` must stay at 1.1.0 (1.2.0 breaks the delta kernel build). Never run
   `cargo generate-lockfile`; after any `cargo update`, re-pin with
   `cargo update -p buoyant_kernel_derive --precise 1.1.0` and confirm `cargo metadata --locked` passes.
 
 ## Conventions
 
-- Keep `cobalt-core` free of egui/tokio/driver types. UI never touches driver types; results travel as
+- Keep `cobalt-core` free of UI/tokio/driver types. UI never touches driver types; results travel as
   `Arc<ResultSet>` (created by the session actor), never as events.
 - UI modules return actions or call `ops::*` with `(&mut AppState, &Ctx)`; effects live in `ops.rs`.
-- Every interactive custom widget gets `widget_info` (a11y label) so agents can drive it by label
+- Every interactive custom element gets an accessible label so agents can drive it by label
   (`"server: local"`, `"tab SQLQuery_1"`, `"column id"`, `"filter id"`).
 - Decisions D001–D008 are settled; don't re-litigate. Founder's scope answers are in D002, amended by D014.
 
 ## Scope framing (from the founder, 2026-09-16)
 
 - V1: connection library, object explorer, editor, streaming grid, exports incl. Parquet/Arrow/Delta,
-  plan viewer, history, light/dark, egui_agent. V2: SQL-only notebooks, dashboards, Edit Data, column
+  plan viewer, history, light/dark, the agent channel. V2: SQL-only notebooks, dashboards, Edit Data, column
   profiler, DataFusion local re-query, BYO-model AI, DuckDB/SQLite/PostgreSQL. Out: extension marketplace,
   Jupyter kernels, telemetry. (Source control, SQL Agent, schema compare and dacpac/bacpac came in with D014.)
 - Roadmap: `docs/design/roadmap_sqlly.md` §4 is the slate order.

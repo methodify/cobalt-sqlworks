@@ -1,7 +1,7 @@
 # Cobalt SQL Works
 
 A free, open-source, cross-platform desktop SQL client for SQL Server, Azure SQL, and Microsoft
-Fabric — the spiritual successor to Azure Data Studio. Pure Rust, egui.
+Fabric — the spiritual successor to Azure Data Studio. Pure Rust, GPUI.
 
 **Status:** v0.1.0 released. Downloads and news at [cobaltsql.org](https://cobaltsql.org); installers on the
 [releases page](https://github.com/methodify/cobalt-sqlworks/releases). See `docs/product_design.md` for what it is,
@@ -9,27 +9,29 @@ Fabric — the spiritual successor to Azure Data Studio. Pure Rust, egui.
 
 ## Build
 
-Requires Rust 1.85+ (developed on 1.95). On Windows, Visual Studio Build Tools; on Linux,
-`pkg-config libssl-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev libfontconfig1-dev libdbus-1-dev cmake clang`.
+The app needs Rust 1.100 or later (GPUI requires it; the library crates build with 1.85). On Windows, you also
+need Visual Studio Build Tools. On Linux, install
+`pkg-config libssl-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxcb1-dev libgl1-mesa-dev libfontconfig1-dev libdbus-1-dev cmake clang`.
 
 ```
-cargo run -p cobalt-app                 # dev build with the agent control channel compiled in
-COBALT_AGENT=1 cargo run -p cobalt-app  # ...and serving it (Windows: named pipe `cobalt.agent`)
-cargo build --release -p cobalt-app     # release (agent channel still compiled in but inert)
-cargo build --release -p cobalt-app --no-default-features   # release without the agent channel
+cargo +1.100.0 run -p cobalt-gpui --features agent                  # dev build with the agent control channel
+COBALT_AGENT=1 cargo +1.100.0 run -p cobalt-gpui --features agent   # ...and serving it (Windows: named pipe `cobalt.agent`)
+cargo +1.100.0 build --release -p cobalt-gpui                       # release, without the agent channel
 ```
+
+The binary is `cobalt` (`target/release/cobalt.exe` on Windows).
 
 A Linux binary can be produced from any machine with Docker (see `CLAUDE.md`). The SQL Server
 driver is vendored under `vendor/tiberius-ng` with a small documented patch.
 
 ## Testing
 
-Unit tests run with `cargo test --workspace`. Driver integration tests need a SQL Server; the
-easiest is Docker: `docker run -d --name cobalt-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='Cobalt!Dev2026pw'
+Unit tests run with `cargo +1.100.0 test --workspace`. Driver integration tests need a SQL Server; you
+can run one in Docker: `docker run -d --name cobalt-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='Cobalt!Dev2026pw'
 -p 1433:1433 mcr.microsoft.com/mssql/server:2022-latest`, seed it with `tests/seed.sql`, then
 `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver -- --test-threads=1`.
 
-The app can be driven by an agent (or a script) through [egui_agent](https://github.com/methodify/egui_agent):
+An agent or a script can drive the dev build over the [egui_agent](https://github.com/methodify/egui_agent) wire protocol:
 `bash scripts/launch.sh` then `egui-agent-cli --pipe cobalt.agent invoke state --quiet`.
 
 ## License

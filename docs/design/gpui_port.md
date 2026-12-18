@@ -108,6 +108,15 @@ Recorded here as they are made, with the reason.
   remaining gaps are closed: dragging tree rows into editors and files onto groups, glyphs in
   menus (the font outline as SVG), and chart Copy image / Save PNG / zoom in result sets,
   notebooks and dashboards (the chart drawn again as SVG, rasterized with resvg).
+- **Step H prepared, 2026-12-17.** The branch `slate6-switch-over` holds the switch-over. On it,
+  `cobalt-gpui` builds the `cobalt` binary and takes over the packaging metadata (product name
+  "Cobalt SQL Works", identifier `dev.cobalt.sqlworks`, file associations, the NSIS template),
+  so installs upgrade the egui Cobalt in place. Single instance is on. `release.yml` builds and
+  packages `cobalt-gpui` on all three platforms, and the `gpui-preview` job is gone. The Mesa
+  software-rendering DLL and its zip are gone too, because GPUI renders with Direct3D 11 on
+  Windows. `crates/cobalt-app` is removed from the workspace, along with the egui workspace
+  dependencies. The lockfile only lost packages; no remaining version changed. Merging the
+  branch into `main` is the founder's sign-off for step H.
 - **Checked through UI Automation, 2026-12-18.** The Windows session stayed locked, but UI
   Automation patterns (invoke, expand, select, set value) still work in the RDP session, so
   `scripts/uia/smoke-patterns.txt` ran against the GPUI app. It passes end to end: connect by

@@ -208,6 +208,10 @@ another session reproduces the idle drop against the Docker server.
 
 ## Running without a GPU (VMs, RDP)
 
+This section describes the egui app. The GPUI Cobalt (Slate 6 switch-over) draws with Direct3D
+11 on Windows, ships no Mesa DLL, and has no **Renderer** setting. On a machine without a GPU,
+Windows falls back to WARP; nobody has measured GPUI's frame rate there yet.
+
 Measured 2026-09-22 on a 1600×900 window: Microsoft's WARP software rasterizer (the only Direct3D
 adapter on a GPU-less VM) draws an egui frame in ~280 ms — about 3.5 fps, "dog slow" over RDP.
 Mesa's llvmpipe through OpenGL draws the same frame in ~5 ms on the same machine.
