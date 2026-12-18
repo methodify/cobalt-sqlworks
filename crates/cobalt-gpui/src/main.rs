@@ -10,6 +10,7 @@ mod agent;
 mod app;
 mod completion;
 mod dialogs;
+mod editkeys;
 mod floats;
 mod fonts;
 mod grid;

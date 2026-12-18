@@ -909,100 +909,22 @@ fn goto_bar(ui: &mut Ui, h: &mut EditorHost<'_>, theme: &Theme) {
     }
 }
 
-/// Toggle `--` on every line touched by each selection (or each cursor's line). One undo step.
+/// Toggle `--` (`#` in Python) on every line touched by each selection (or each cursor's line). One undo step.
 pub fn toggle_line_comment(h: &mut EditorHost<'_>) {
-    use self::core::{apply_replacements, line_end, line_start, Replace};
-    let chars: Vec<char> = h.text.chars().collect();
-    // one block of whole lines per selection, merged when they touch
-    let mut blocks: Vec<(usize, usize)> = h
-        .editor
-        .cursors
-        .sels
-        .iter()
-        .map(|s| {
-            let end = if !s.is_empty() && s.max() > 0 && chars.get(s.max() - 1) == Some(&'\n') { s.max() - 1 } else { s.max() };
-            (line_start(&chars, s.min()), line_end(&chars, end))
-        })
-        .collect();
-    blocks.sort();
-    let mut merged: Vec<(usize, usize)> = Vec::new();
-    for b in blocks {
-        match merged.last_mut() {
-            Some(l) if b.0 <= l.1 => l.1 = l.1.max(b.1),
-            _ => merged.push(b),
-        }
-    }
-    let marker = if h.syntax == Syntax::Python { "#" } else { "--" };
-    let all_commented = merged.iter().flat_map(|&(a, b)| chars[a..b].iter().collect::<String>().lines().map(str::to_string).collect::<Vec<_>>()).filter(|l| !l.trim().is_empty()).all(|l| l.trim_start().starts_with(marker));
-    let reps: Vec<Replace> = merged
-        .iter()
-        .map(|&(a, b)| {
-            let block: String = chars[a..b].iter().collect();
-            let text: String = block
-                .split_inclusive('\n')
-                .map(|l| {
-                    let (body, nl) = match l.strip_suffix('\n') {
-                        Some(b) => (b, "\n"),
-                        None => (l, ""),
-                    };
-                    if all_commented {
-                        let trimmed = body.trim_start();
-                        if let Some(rest) = trimmed.strip_prefix(marker) {
-                            let indent = &body[..body.len() - trimmed.len()];
-                            format!("{indent}{}{nl}", rest.strip_prefix(' ').unwrap_or(rest))
-                        } else {
-                            format!("{body}{nl}")
-                        }
-                    } else if body.trim().is_empty() {
-                        format!("{body}{nl}")
-                    } else {
-                        format!("{marker} {body}{nl}")
-                    }
-                })
-                .collect();
-            Replace { start: a, end: b, text }
-        })
-        .collect();
     h.editor.undo.record(EditKind::Other, h.text, &h.editor.cursors);
-    let ends = apply_replacements(&mut *h.text, &reps);
-    let sels: Vec<Sel> = reps.iter().zip(ends).map(|(r, e)| Sel::range(e - r.text.chars().count(), e)).collect();
-    let primary = sels.len() - 1;
-    h.editor.cursors = core::Cursors { sels, primary };
-    h.editor.cursors.normalize();
+    let marker = if h.syntax == Syntax::Python { "#" } else { "--" };
+    core::toggle_line_comment(&mut *h.text, &mut h.editor.cursors, marker);
     h.editor.request_focus = true;
     h.editor.scroll_to_cursor = true;
 }
 
 /// Wrap every non-empty selection in `/* … */` (or unwrap it). One undo step.
 pub fn toggle_block_comment(h: &mut EditorHost<'_>) {
-    use self::core::{apply_replacements, Replace};
     if !h.editor.cursors.has_selection() {
         return;
     }
-    let chars: Vec<char> = h.text.chars().collect();
-    let reps: Vec<Replace> = h
-        .editor
-        .cursors
-        .sels
-        .iter()
-        .filter(|s| !s.is_empty())
-        .map(|s| {
-            let sel: String = chars[s.min()..s.max()].iter().collect();
-            let text = if sel.trim_start().starts_with("/*") && sel.trim_end().ends_with("*/") {
-                let t = sel.trim();
-                t[2..t.len() - 2].trim().to_string()
-            } else {
-                format!("/* {sel} */")
-            };
-            Replace { start: s.min(), end: s.max(), text }
-        })
-        .collect();
     h.editor.undo.record(EditKind::Other, h.text, &h.editor.cursors);
-    let ends = apply_replacements(&mut *h.text, &reps);
-    let sels: Vec<Sel> = reps.iter().zip(ends).map(|(r, e)| Sel::range(e - r.text.chars().count(), e)).collect();
-    let primary = sels.len() - 1;
-    h.editor.cursors = core::Cursors { sels, primary };
-    h.editor.cursors.normalize();
+    core::toggle_block_comment(&mut *h.text, &mut h.editor.cursors);
     h.editor.request_focus = true;
     h.editor.scroll_to_cursor = true;
 }

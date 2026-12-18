@@ -844,6 +844,91 @@ pub fn cursors_at_line_ends(text: &str, cursors: &mut Cursors) {
     }
 }
 
+/// Toggle the line comment `marker` on every line touched by each selection (or each cursor's line).
+pub fn toggle_line_comment(text: &mut String, cursors: &mut Cursors, marker: &str) {
+    let chars: Vec<char> = text.chars().collect();
+    // one block of whole lines per selection, merged when they touch
+    let mut blocks: Vec<(usize, usize)> = cursors
+        .sels
+        .iter()
+        .map(|s| {
+            let end = if !s.is_empty() && s.max() > 0 && chars.get(s.max() - 1) == Some(&'\n') { s.max() - 1 } else { s.max() };
+            (line_start(&chars, s.min()), line_end(&chars, end))
+        })
+        .collect();
+    blocks.sort();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for b in blocks {
+        match merged.last_mut() {
+            Some(l) if b.0 <= l.1 => l.1 = l.1.max(b.1),
+            _ => merged.push(b),
+        }
+    }
+    let all_commented = merged.iter().flat_map(|&(a, b)| chars[a..b].iter().collect::<String>().lines().map(str::to_string).collect::<Vec<_>>()).filter(|l| !l.trim().is_empty()).all(|l| l.trim_start().starts_with(marker));
+    let reps: Vec<Replace> = merged
+        .iter()
+        .map(|&(a, b)| {
+            let block: String = chars[a..b].iter().collect();
+            let text: String = block
+                .split_inclusive('\n')
+                .map(|l| {
+                    let (body, nl) = match l.strip_suffix('\n') {
+                        Some(b) => (b, "\n"),
+                        None => (l, ""),
+                    };
+                    if all_commented {
+                        let trimmed = body.trim_start();
+                        if let Some(rest) = trimmed.strip_prefix(marker) {
+                            let indent = &body[..body.len() - trimmed.len()];
+                            format!("{indent}{}{nl}", rest.strip_prefix(' ').unwrap_or(rest))
+                        } else {
+                            format!("{body}{nl}")
+                        }
+                    } else if body.trim().is_empty() {
+                        format!("{body}{nl}")
+                    } else {
+                        format!("{marker} {body}{nl}")
+                    }
+                })
+                .collect();
+            Replace { start: a, end: b, text }
+        })
+        .collect();
+    let ends = apply_replacements(text, &reps);
+    let sels: Vec<Sel> = reps.iter().zip(ends).map(|(r, e)| Sel::range(e - r.text.chars().count(), e)).collect();
+    let primary = sels.len() - 1;
+    *cursors = Cursors { sels, primary };
+    cursors.normalize();
+}
+
+/// Wrap every non-empty selection in `/* … */` (or unwrap it). Nothing happens without a selection.
+pub fn toggle_block_comment(text: &mut String, cursors: &mut Cursors) {
+    if !cursors.has_selection() {
+        return;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let reps: Vec<Replace> = cursors
+        .sels
+        .iter()
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            let sel: String = chars[s.min()..s.max()].iter().collect();
+            let text = if sel.trim_start().starts_with("/*") && sel.trim_end().ends_with("*/") {
+                let t = sel.trim();
+                t[2..t.len() - 2].trim().to_string()
+            } else {
+                format!("/* {sel} */")
+            };
+            Replace { start: s.min(), end: s.max(), text }
+        })
+        .collect();
+    let ends = apply_replacements(text, &reps);
+    let sels: Vec<Sel> = reps.iter().zip(ends).map(|(r, e)| Sel::range(e - r.text.chars().count(), e)).collect();
+    let primary = sels.len() - 1;
+    *cursors = Cursors { sels, primary };
+    cursors.normalize();
+}
+
 /// An active snippet: the tab stops (char ranges) of an expanded snippet and which one the
 /// caret is on. Edits shift the stops so Tab keeps landing on the right placeholders.
 #[derive(Clone, Debug, PartialEq, Eq)]

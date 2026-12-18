@@ -1,0 +1,161 @@
+//! The query editor's own keys that GPUI's editor lacks, done the way the egui editor does them
+//! (VS Code's keys) over the workbench's editor model (`cobalt_workbench::editor_core`): move,
+//! duplicate and delete lines, Ctrl+D and Ctrl+Shift+L, a cursor at each line end, whole-line
+//! copy, cut and paste, smart Home, Ctrl+Up/Down, and Ctrl+Shift+Z.
+//!
+//! The keys are bound in the editor's "Input" context after GPUI's own bindings, so they win over
+//! it at the same depth and over the app's command keys (Ctrl+Shift+L shows Local tables
+//! elsewhere). Only the query editor handles [`Ed`]: in any other text box the action finds no
+//! handler, and GPUI goes on to the next binding for the key. A handler that leaves a key to the
+//! editor (Ctrl+C with a selection) propagates it the same way.
+
+use crate::app::CobaltView;
+use cobalt_workbench::editor_core::{self as core, MatchMode, Sel};
+use gpui_kit::component::input::{EditorState, TabSize};
+use gpui_kit::*;
+
+/// An editor key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EdOp {
+    MoveLines { down: bool },
+    DuplicateLines { down: bool },
+    DeleteLines,
+    NextOccurrence,
+    AllOccurrences,
+    CursorsAtLineEnds,
+    Copy,
+    Cut,
+    Paste,
+    Home { extend: bool },
+    DocEdge { end: bool, extend: bool },
+}
+
+#[derive(Action, Clone, PartialEq)]
+#[action(namespace = cobalt, no_json)]
+pub struct Ed(pub EdOp);
+
+/// The editor's context (gpui-base's `InputState`).
+const INPUT: &str = "Input";
+
+/// Per-window state of these keys.
+#[derive(Default)]
+pub struct State {
+    /// How Ctrl+D matches, fixed by the first press from a bare caret (whole word, match case).
+    ctrl_d: Option<MatchMode>,
+    /// What the last whole-line copy or cut put on the clipboard: pasting it inserts lines above.
+    line_clip: Option<String>,
+}
+
+pub fn bind(cx: &mut App) {
+    use EdOp::*;
+    let b = |k: &'static str, op: EdOp| KeyBinding::new(k, Ed(op), Some(INPUT));
+    cx.bind_keys([
+        b("alt-up", MoveLines { down: false }),
+        b("alt-down", MoveLines { down: true }),
+        b("shift-alt-up", DuplicateLines { down: false }),
+        b("shift-alt-down", DuplicateLines { down: true }),
+        b("ctrl-shift-k", DeleteLines),
+        b("ctrl-d", NextOccurrence),
+        b("ctrl-shift-l", AllOccurrences),
+        b("shift-alt-i", CursorsAtLineEnds),
+        b("ctrl-c", Copy),
+        b("ctrl-x", Cut),
+        b("ctrl-v", Paste),
+        b("home", Home { extend: false }),
+        b("shift-home", Home { extend: true }),
+        b("ctrl-up", DocEdge { end: false, extend: false }),
+        b("ctrl-down", DocEdge { end: true, extend: false }),
+        b("ctrl-shift-up", DocEdge { end: false, extend: true }),
+        b("ctrl-shift-down", DocEdge { end: true, extend: true }),
+    ]);
+    cx.bind_keys([KeyBinding::new("ctrl-shift-z", gpui_kit::component::input::Redo, Some(INPUT))]);
+}
+
+/// Run an editor key on the active tab's editor.
+pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<CobaltView>) {
+    use EdOp::*;
+    v.pull_editors(cx);
+    let Some(i) = v.active_index() else { return cx.propagate() };
+    let cursors = v.wb.state.tabs[i].editor.cursors.clone();
+    let text = v.wb.state.tabs[i].text.clone();
+    match op {
+        MoveLines { down } => v.edit_active(window, cx, |t, c| core::move_lines(t, c, down)),
+        DuplicateLines { down } => v.edit_active(window, cx, |t, c| core::duplicate_lines(t, c, down)),
+        DeleteLines => v.edit_active(window, cx, core::delete_lines),
+        NextOccurrence => {
+            let had_selection = cursors.has_selection();
+            let mode = if had_selection { v.edit_keys.ctrl_d.unwrap_or(MatchMode { case_sensitive: false, whole_word: false }) } else { MatchMode { case_sensitive: true, whole_word: true } };
+            let mut c = cursors;
+            match core::add_next_occurrence(&text, &mut c, mode) {
+                Some(m) => {
+                    if !had_selection {
+                        v.edit_keys.ctrl_d = Some(m);
+                    }
+                    v.edit_active(window, cx, |_, cur| *cur = c);
+                }
+                None => v.add_toasts(vec![(cobalt_workbench::state::ToastKind::Info, "No more matches".to_string())]),
+            }
+        }
+        AllOccurrences => {
+            let mode = v.edit_keys.ctrl_d.filter(|_| cursors.has_selection()).unwrap_or(MatchMode { case_sensitive: !cursors.has_selection(), whole_word: !cursors.has_selection() });
+            v.edit_active(window, cx, |t, c| core::select_all_occurrences(t, c, mode));
+        }
+        CursorsAtLineEnds => v.edit_active(window, cx, |t, c| core::cursors_at_line_ends(t, c)),
+        Copy | Cut => {
+            // one plain selection: the editor's own copy and cut
+            if cursors.sels.len() == 1 && cursors.has_selection() {
+                v.edit_keys.line_clip = None;
+                return cx.propagate();
+            }
+            let (s, line) = core::copy_text(&text, &cursors);
+            cx.write_to_clipboard(ClipboardItem::new_string(s.clone()));
+            v.edit_keys.line_clip = line.then_some(s);
+            if op == Cut {
+                v.edit_active(window, cx, |t, c| if c.has_selection() { core::delete_at_cursors(t, c, false, false) } else { core::delete_lines(t, c) });
+            }
+        }
+        Paste => {
+            let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) else { return cx.propagate() };
+            let line = v.edit_keys.line_clip.as_deref() == Some(clip.as_str());
+            // one caret and an ordinary clipboard: the editor's own paste
+            if !line && cursors.sels.len() == 1 {
+                return cx.propagate();
+            }
+            let clip = clip.replace("\r\n", "\n");
+            v.edit_active(window, cx, |t, c| core::paste_at_cursors(t, c, &clip, line));
+        }
+        Home { extend } => {
+            let chars: Vec<char> = text.chars().collect();
+            v.edit_active(window, cx, |_, c| {
+                for s in c.sels.iter_mut() {
+                    let start = core::line_start(&chars, s.head);
+                    let first = start + core::line_indent(&chars, s.head).chars().count();
+                    // the first non-blank, then the line start
+                    let to = if s.head == first { start } else { first };
+                    s.move_head(to, extend);
+                }
+                c.normalize();
+            });
+        }
+        DocEdge { end, extend } => {
+            let to = if end { text.chars().count() } else { 0 };
+            v.edit_active(window, cx, |_, c| {
+                let mut p = c.primary();
+                p.move_head(to, extend);
+                c.set_single(if extend { p } else { Sel::cursor(to) });
+            });
+        }
+    }
+}
+
+/// The editor settings (tab size, spaces, word wrap, closing brackets) on a new editor.
+pub fn configure(e: EditorState, s: &cobalt_core::EditorSettings) -> EditorState {
+    e.tab_size(TabSize { tab_size: s.tab_size.max(1) as usize, hard_tabs: !s.insert_spaces }).soft_wrap(s.word_wrap).auto_close(s.auto_close_brackets)
+}
+
+/// The editor settings on an open editor (after a change in Settings).
+pub fn apply(e: &mut EditorState, s: &cobalt_core::EditorSettings, window: &mut Window, cx: &mut Context<EditorState>) {
+    e.set_tab_size(TabSize { tab_size: s.tab_size.max(1) as usize, hard_tabs: !s.insert_spaces }, cx);
+    e.set_soft_wrap(s.word_wrap, window, cx);
+    e.set_auto_close(s.auto_close_brackets, window, cx);
+}

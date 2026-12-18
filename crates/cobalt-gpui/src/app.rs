@@ -36,12 +36,15 @@ actions!(cobalt, [CopyCells]);
 /// Keys the window binds itself (the command keys are in `keymap`).
 pub fn bind_keys(cx: &mut App, settings: &cobalt_core::Settings) {
     crate::keymap::bind(cx, settings);
+    crate::editkeys::bind(cx);
     cx.bind_keys([KeyBinding::new("ctrl-c", CopyCells, Some("DataTable"))]);
 }
 
 /// The widgets of one query tab.
 pub(crate) struct TabUi {
     pub(crate) editor: Entity<EditorState>,
+    /// The editor's selections (UTF-8 byte ranges) last copied into the state's cursors.
+    pub(crate) synced_sels: Vec<(std::ops::Range<usize>, bool)>,
     /// The text last written into the editor from the state (or read back from it).
     pub(crate) synced: String,
     pub(crate) grid: Entity<TableState<Grid>>,
@@ -87,6 +90,47 @@ impl GridKey {
 }
 
 /// Show set `s` in table `grid`, refreshing the table only when what it shows changed.
+/// The GPUI editor's selections (UTF-8 byte ranges, the active one first) as the workbench's
+/// cursor set (characters).
+fn cursors_of(text: &str, sels: &[(std::ops::Range<usize>, bool)]) -> cobalt_workbench::editor_core::Cursors {
+    use cobalt_workbench::editor_core::{Cursors, Sel};
+    use cobalt_workbench::editor_text::byte_to_char;
+    let sels: Vec<Sel> = sels
+        .iter()
+        .map(|(r, reversed)| {
+            let (a, b) = (byte_to_char(text, r.start), byte_to_char(text, r.end));
+            if *reversed { Sel::range(b, a) } else { Sel::range(a, b) }
+        })
+        .collect();
+    let mut c = Cursors { sels, primary: 0 };
+    c.normalize();
+    c
+}
+
+/// The workbench's cursor set as the GPUI editor's selections, the primary first.
+fn selections_of(text: &str, c: &cobalt_workbench::editor_core::Cursors) -> Vec<(std::ops::Range<usize>, bool)> {
+    use cobalt_workbench::editor_text::char_to_byte;
+    let one = |s: &cobalt_workbench::editor_core::Sel| (char_to_byte(text, s.min())..char_to_byte(text, s.max()), !s.is_empty() && !s.is_forward());
+    let p = c.primary.min(c.sels.len().saturating_sub(1));
+    c.sels.get(p).map(one).into_iter().chain(c.sels.iter().enumerate().filter(|(i, _)| *i != p).map(|(_, s)| one(s))).collect()
+}
+
+/// The bytes `old` and `new` share at the start and at the end (on char boundaries, not
+/// overlapping): replacing `old[pre..old.len() - suf]` with `new[pre..new.len() - suf]` turns one
+/// into the other.
+fn changed_span(old: &str, new: &str) -> (usize, usize) {
+    let pre = old.char_indices().zip(new.chars()).find(|((_, a), b)| a != b).map(|((i, _), _)| i).unwrap_or(old.len().min(new.len()));
+    let room = old.len().min(new.len()) - pre;
+    let mut suf = 0;
+    for (a, b) in old[pre..].chars().rev().zip(new[pre..].chars().rev()) {
+        if a != b || suf + a.len_utf8() > room {
+            break;
+        }
+        suf += a.len_utf8();
+    }
+    (pre, suf)
+}
+
 fn show_set(grid: &Entity<TableState<Grid>>, s: Option<&cobalt_workbench::state::ResultSetView>, fmt: &cobalt_results::CellFormatter, last: &mut Option<GridKey>, cx: &mut App) {
     grid.update(cx, |g, cx| {
         let key = match s {
@@ -165,6 +209,7 @@ pub struct CobaltView {
     pub(crate) panes_ui: crate::panes::State,
     pub(crate) dialogs_ui: crate::dialogs::State,
     pub(crate) overlays_ui: crate::overlays::State,
+    pub(crate) edit_keys: crate::editkeys::State,
     pub(crate) pages_ui: crate::pages::State,
     pub(crate) setviews_ui: crate::setviews::State,
     pub(crate) grid_ui: crate::grid::State,
@@ -199,6 +244,7 @@ impl CobaltView {
             panes_ui: Default::default(),
             dialogs_ui: Default::default(),
             overlays_ui: Default::default(),
+            edit_keys: Default::default(),
             pages_ui: Default::default(),
             setviews_ui: Default::default(),
             grid_ui: Default::default(),
@@ -375,17 +421,59 @@ impl CobaltView {
         r
     }
 
-    /// Editor text into the state (the workbench runs, saves and snapshots from `tab.text`).
+    /// Editor text and selections into the state: the workbench runs, saves and snapshots from
+    /// `tab.text`, and runs the selection (or the statement at the caret) from `tab.editor`.
     pub(crate) fn pull_editors(&mut self, cx: &mut Context<Self>) {
         for t in self.wb.state.tabs.iter_mut() {
             if let Some(ui) = self.tabs.get_mut(&t.id) {
-                let text = ui.editor.read(cx).value().to_string();
-                if text != ui.synced {
+                let e = ui.editor.read(cx);
+                let text = e.value().to_string();
+                let sels = e.selections();
+                let changed = text != ui.synced;
+                if changed {
                     ui.synced = text.clone();
                     t.text = text;
+                } else if sels == ui.synced_sels {
+                    continue;
                 }
+                t.editor.cursors = cursors_of(&t.text, &sels);
+                ui.synced_sels = sels;
+                let p = t.editor.cursors.primary();
+                t.editor.cursor = p.head;
+                t.editor.selection = (!p.is_empty()).then_some((p.min(), p.max()));
+                let (line, col) = cobalt_workbench::editor_text::line_col(&t.text, cobalt_workbench::editor_text::char_to_byte(&t.text, p.head));
+                t.editor.line = line;
+                t.editor.col = col;
+                t.editor.line_count = t.text.matches('\n').count() + 1;
             }
         }
+    }
+
+    /// Run an edit of the workbench's editor model (text plus cursor set, in characters) on the
+    /// active tab's editor: the change goes in as one undoable replacement of the span that
+    /// changed (the view keeps its scroll), and the resulting cursors come back.
+    pub(crate) fn edit_active(&mut self, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut String, &mut cobalt_workbench::editor_core::Cursors)) {
+        self.pull_editors(cx);
+        let Some(i) = self.active_index() else { return };
+        let t = &mut self.wb.state.tabs[i];
+        let Some(ui) = self.tabs.get_mut(&t.id) else { return };
+        let old = t.text.clone();
+        let mut text = old.clone();
+        let mut cursors = t.editor.cursors.clone();
+        f(&mut text, &mut cursors);
+        ui.editor.update(cx, |e, cx| {
+            if text != old {
+                let (pre, suf) = changed_span(&old, &text);
+                e.set_selected_range(pre..old.len() - suf, cx);
+                e.replace(text[pre..text.len() - suf].to_string(), window, cx);
+            }
+            e.set_selections(selections_of(&text, &cursors), cx);
+            e.focus(window, cx);
+        });
+        ui.synced = text.clone();
+        t.text = text;
+        t.editor.cursors = cursors;
+        cx.notify();
     }
 
     /// One editor and grid per tab; state text changed elsewhere goes into the editor; the grid
@@ -394,16 +482,17 @@ impl CobaltView {
         let ids: Vec<TabId> = self.wb.state.tabs.iter().map(|t| t.id).collect();
         self.tabs.retain(|id, _| ids.contains(id));
         let fmt = self.wb.state.formatter.clone();
+        let editor_settings = self.wb.settings.editor.clone();
         let mut fresh: Vec<TabId> = Vec::new();
         for t in self.wb.state.tabs.iter() {
             let ui = self.tabs.entry(t.id).or_insert_with(|| {
                 fresh.push(t.id);
                 let text = t.text.clone();
-                let editor = cx.new(|cx| EditorState::new(window, cx).language("sql").line_number(true).default_value(text.clone()));
+                let editor = cx.new(|cx| crate::editkeys::configure(EditorState::new(window, cx).language("sql").line_number(true), &editor_settings).default_value(text.clone()));
                 let g = Grid::default();
                 let queue = g.queue.clone();
                 let grid = cx.new(|cx| TableState::new(g, window, cx).cell_selectable(true).sortable(true));
-                TabUi { editor, synced: text, grid, queue, shown: None, refreshed: None, others: HashMap::new() }
+                TabUi { editor, synced: text, synced_sels: Vec::new(), grid, queue, shown: None, refreshed: None, others: HashMap::new() }
             });
             if t.text != ui.synced {
                 ui.synced = t.text.clone();
@@ -430,6 +519,11 @@ impl CobaltView {
         for id in fresh {
             if let Some(editor) = self.tabs.get(&id).map(|u| u.editor.clone()) {
                 crate::completion::attach(self, id, &editor, cx);
+                // a restored tab's caret
+                if let Some(t) = self.wb.state.tabs.iter().find(|t| t.id == id).filter(|t| t.editor.cursor > 0) {
+                    let b = cobalt_workbench::editor_text::char_to_byte(&t.text, t.editor.cursor);
+                    editor.update(cx, |e, cx| e.set_selected_range(b..b, cx));
+                }
             }
         }
         self.apply_pending_edits(window, cx);
@@ -696,18 +790,19 @@ impl CobaltView {
                 window.remove_window();
             }
             Command::FormatDocument | Command::UppercaseKeywords => {
-                let s = &self.wb.settings.editor;
-                let text = self.wb.state.tabs[i].text.clone();
-                let out = if cmd == Command::FormatDocument {
-                    let opts = cobalt_sql::format::FormatOptions { uppercase_keywords: s.format_uppercase_keywords, indent: s.format_indent as usize, lines_between_queries: s.format_blank_lines as usize };
-                    cobalt_sql::format::format(&text, &opts)
-                } else {
-                    cobalt_sql::casing::uppercase_keywords(&text)
-                };
-                if let Some(e) = editor {
-                    // replace_all keeps the change on the editor's undo stack
-                    e.update(cx, |e, cx| e.replace_all(out, window, cx));
+                // the SQL formatter does not know DAX
+                if cmd == Command::FormatDocument && self.wb.state.tabs[i].tabular.is_some() {
+                    return;
                 }
+                let s = &self.wb.settings.editor;
+                let opts = cobalt_sql::format::FormatOptions { uppercase_keywords: s.format_uppercase_keywords, indent: s.format_indent as usize, lines_between_queries: s.format_blank_lines as usize };
+                // one undoable change; the caret stays on its line
+                self.edit_active(window, cx, |text, cursors| {
+                    let line = text.chars().take(cursors.primary().head).filter(|c| *c == '\n').count();
+                    *text = if cmd == Command::FormatDocument { cobalt_sql::format::format(text, &opts) } else { cobalt_sql::casing::uppercase_keywords(text) };
+                    let at = text.split_inclusive('\n').take(line).map(|l| l.chars().count()).sum::<usize>();
+                    cursors.set_single(cobalt_workbench::editor_core::Sel::cursor(at));
+                });
             }
             Command::Find | Command::Replace => {
                 if let Some(e) = editor {
@@ -726,8 +821,16 @@ impl CobaltView {
             }
             // the editor's own keys do these while it has focus
             Command::TriggerCompletion => crate::completion::trigger(self, window, cx),
-            Command::ToggleLineComment | Command::ToggleBlockComment | Command::GoToLine => {
-                self.focus_editor(window, cx);
+            Command::ToggleLineComment => {
+                let marker = if self.wb.state.tabs[i].syntax() == cobalt_workbench::editor_text::Syntax::Python { "#" } else { "--" };
+                self.edit_active(window, cx, |text, cursors| cobalt_workbench::editor_core::toggle_line_comment(text, cursors, marker));
+            }
+            Command::ToggleBlockComment => self.edit_active(window, cx, cobalt_workbench::editor_core::toggle_block_comment),
+            // the palette in line mode (VS Code's Ctrl+G)
+            Command::GoToLine => {
+                self.wb.state.palette_query = ":".into();
+                self.wb.state.palette_selected = 0;
+                self.wb.state.palette_open = true;
             }
             _ => {}
         }
@@ -1126,6 +1229,7 @@ impl CobaltView {
             .id("editor-drop")
             .size_full()
             .children(editor.map(|e| Editor::new(&e).h_full().aria_label("editor")))
+            .on_action(cx.listener(|v, a: &crate::editkeys::Ed, window, cx| crate::editkeys::run(v, a.0, window, cx)))
             // an object's name dragged from a tree lands at the caret
             .drag_over::<crate::kit::DragText>(move |s, _, _, _| s.bg(hl))
             .on_drop(cx.listener(move |v, d: &crate::kit::DragText, window, cx| {
@@ -1445,7 +1549,8 @@ impl CobaltView {
                     cx.notify();
                 }));
             // each cell its own id scope: the tables inside would otherwise share element ids
-            let mut cell = v_flex().id(("set-cell", set)).flex_1().min_w_0().min_h(px(if across > 1 { 200. } else { 160. })).when(k + 1 < n, |c| c.border_b_1().border_color(theme.border)).child(header);
+            // clipped: a table never draws past its tile onto the next one
+            let mut cell = v_flex().id(("set-cell", set)).flex_1().min_w_0().overflow_hidden().when(k + 1 < n, |c| c.border_b_1().border_color(theme.border)).child(header);
             let alt = crate::setviews::render(self, i, set, window, cx);
             if let Some(el) = alt {
                 cell = cell.child(div().flex_1().min_h_0().child(el));
@@ -1469,7 +1574,9 @@ impl CobaltView {
             if row.is_empty() {
                 break;
             }
-            col = col.child(h_flex().id(("set-row", r)).flex_1().min_h_0().gap_1().items_stretch().children(row));
+            // a row keeps its tiles' height when the pane is short: the pane scrolls instead
+            let min = if across > 1 { 200. } else { 160. };
+            col = col.child(h_flex().id(("set-row", r)).flex_1().flex_shrink_0().min_h(px(min)).gap_1().items_stretch().children(row));
             r += 1;
         }
         col.into_any_element()
@@ -2062,7 +2169,7 @@ impl Render for CobaltView {
         let fallbacks = self.fonts_ui.fallbacks.clone();
         v_flex()
             .id("cobalt")
-            .key_context("Cobalt")
+            .key_context(crate::keymap::CONTEXT)
             .track_focus(&self.focus)
             .size_full()
             // the downloaded font packs draw what the theme's font has no glyphs for
@@ -2073,6 +2180,10 @@ impl Render for CobaltView {
             .bg(theme.background)
             .text_color(theme.foreground)
             .on_action(cx.listener(|v, c: &Cmd, window, cx| v.command(c.0, window, cx)))
+            .on_action(cx.listener(|v, q: &crate::keymap::QueryShortcut, window, cx| {
+                v.op(|s, c| ops::run_query_shortcut(s, c, &q.0), cx);
+                v.sync_tabs(window, cx);
+            }))
             // Escape that nothing else used: close what is open (a dialog whose focus went
             // elsewhere, then the newest floating window)
             .on_action(cx.listener(|v, _: &gpui_kit::component::input::Escape, window, cx| {

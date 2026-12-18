@@ -173,3 +173,28 @@ Recorded here as they are made, with the reason.
   no result set to show (an estimated plan) keeps the history row under its message.
   `scripts/gpui-dialogs.sh` checks all of it (21 checks). The renderer draws a translucent
   pure black as nothing, so the dimming is a near black.
+- **Editor, 2026-12-18 (the founder at work).** Three egui fixes the port had lost, and what an
+  audit of the egui editor found next to them:
+  - Running a selection ran the whole script: the editor's selections never reached the
+    state. `pull_editors` now copies the selections and caret into `tab.editor` (bytes to
+    characters), so F5, Ctrl+Enter, the estimated plan, Run to file and the query shortcuts
+    see them.
+  - Ctrl+Alt+Up/Down moved the tab group instead of adding a cursor: the command keys had no
+    context, and GPUI counts a binding without one as the deepest, so they beat the editor's
+    own keys. They are now bound in the root's `Cobalt` context (`keymap::CONTEXT`).
+  - Ctrl+/ and Shift+Alt+A did nothing. The comment toggles moved from the egui editor into
+    `editor_core`, and both front ends use them.
+  - New in `editkeys.rs`, as in the egui editor: Alt+Up/Down move lines, Shift+Alt+Up/Down
+    duplicate them, Ctrl+Shift+K deletes them, Ctrl+D and Ctrl+Shift+L, Shift+Alt+I, whole-line
+    copy, cut and paste, smart Home, Ctrl+Up/Down, Ctrl+Shift+Z. They are bound in the editor's
+    `Input` context; only the query editor handles them, so other text boxes fall through.
+    `CobaltView::edit_active` runs any `editor_core` edit as one undoable change.
+  - Ctrl+G opens the palette in line mode (`:` and a number). Format and Uppercase keep the
+    caret's line, and Format leaves DAX alone. The query shortcuts (Alt+F1 = `sp_help`) are
+    bound, except on a key a command has. The tab size, spaces, word wrap and closing-bracket
+    settings reach the editor. A restored tab gets its caret back.
+  - Still missing: snippet tab stops after the first, keyboard column select
+    (Ctrl+Shift+Alt+arrows), Alt+click to remove a cursor, the current-statement highlight
+    and gutter timings, Find in results from a focused grid, and dropping a name at the
+    pointer. GPUI's own Up arrow from a selection puts the caret in the wrong place.
+  - `scripts/gpui-editor.sh` checks the keys and the runs (23 checks).

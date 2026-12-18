@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Query editor checks for the GPUI Cobalt: the egui editor's keys (VS Code's) and running a
+# selection, through the agent pipe's `press` and `type_text` verbs.
+# Start a test copy first: bash scripts/uia/fresh.sh target/debug/cobalt-gpui.exe
+# Needs the Docker SQL Server and a `local` profile first in the connection list; pass the
+# password in COBALT_PASSWORD. Prints one line per check and exits non-zero if any fails.
+set -u
+cd "$(dirname "$0")/.."
+pipe="${COBALT_PIPE:-cobalt.test}"
+pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
+fails=0
+
+A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+key() { A press --args "$1" >/dev/null; sleep 0.4; }
+typ() { A type_text --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.4; }
+# a value from the active tab in `state` (a Python expression over `t`, the tab, and `d`, the state)
+tab() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; t=d["tabs"][d["active_tab"]]; print(eval(sys.argv[1]))' "$1"; }
+text() { tab 't["text"]' | python -c 'import sys; print(sys.stdin.read().rstrip("\n").replace("\n", "|"))'; }
+check() { # name, got, want
+  if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi
+}
+
+key '{"key":"N","ctrl":true}'
+typ "select 1 as a"; key '{"key":"Escape"}'; key '{"key":"Enter"}'
+typ "select 2 as b"; key '{"key":"Escape"}'; key '{"key":"Enter"}'
+typ "select 3 as c"; key '{"key":"Escape"}'
+base="select 1 as a|select 2 as b|select 3 as c"
+check "three lines typed" "$(text)" "$base"
+
+key '{"key":"ArrowUp","alt":true}'
+check "Alt+Up moves the line up" "$(text)" "select 1 as a|select 3 as c|select 2 as b"
+key '{"key":"ArrowDown","alt":true}'
+check "Alt+Down moves it back" "$(text)" "$base"
+key '{"key":"/","ctrl":true}'
+check "Ctrl+/ comments the caret's line" "$(text)" "select 1 as a|select 2 as b|-- select 3 as c"
+key '{"key":"/","ctrl":true}'
+check "Ctrl+/ again uncomments it" "$(text)" "$base"
+key '{"key":"Z","ctrl":true}'
+key '{"key":"Z","ctrl":true}'
+check "Ctrl+Z undoes the toggles" "$(text)" "$base"
+key '{"key":"ArrowDown","alt":true,"shift":true}'
+check "Shift+Alt+Down duplicates the line" "$(text)" "$base|select 3 as c"
+key '{"key":"K","ctrl":true,"shift":true}'
+check "Ctrl+Shift+K deletes the line" "$(text)" "$base"
+
+key '{"key":"Home","ctrl":true}'
+key '{"key":"D","ctrl":true}'
+check "Ctrl+D selects the word at the caret" "$(tab 't["cursors"]')" "[[0, 6]]"
+key '{"key":"D","ctrl":true}'
+check "Ctrl+D again adds the next match" "$(tab 'len(t["cursors"])')" "2"
+key '{"key":"L","ctrl":true,"shift":true}'
+check "Ctrl+Shift+L selects every match" "$(tab 'len(t["cursors"])')" "3"
+check "Ctrl+Shift+L in the editor leaves the sidebar alone" "$(tab 'd["sidebar"]')" "Servers"
+key '{"key":"Escape"}'
+check "Escape keeps one cursor" "$(tab 'len(t["cursors"])')" "1"
+groups=$(tab 'json.dumps(d["layout"])')
+key '{"key":"ArrowDown","ctrl":true,"alt":true}'
+check "Ctrl+Alt+Down in the editor adds a cursor" "$(tab 'len(t["cursors"])')" "2"
+check "... and leaves the tab groups alone" "$(tab 'json.dumps(d["layout"])')" "$groups"
+key '{"key":"Escape"}'
+
+key '{"key":"Home","ctrl":true}'
+key '{"key":"C","ctrl":true}'
+key '{"key":"V","ctrl":true}'
+check "Ctrl+C, Ctrl+V with no selection copies the line above" "$(text)" "select 1 as a|$base"
+key '{"key":"Z","ctrl":true}'
+check "Ctrl+Z takes the pasted line back" "$(text)" "$base"
+key '{"key":"End","ctrl":true}'
+key '{"key":"Home"}'
+check "Home goes to the line's first character" "$(tab 't["cursor"]')" "28"
+
+key '{"key":"G","ctrl":true}'
+typ "2"
+key '{"key":"Enter"}'
+check "Ctrl+G, a number and Enter go to that line" "$(tab 't["cursor"]')" "14"
+key '{"key":"End","ctrl":true}'
+A command --args '{"id":"editor.uppercase_keywords"}' >/dev/null; sleep 0.5
+check "Uppercase keywords keeps the caret's line" "$(text) $(tab 't["cursor"]')" "SELECT 1 AS a|SELECT 2 AS b|SELECT 3 AS c 28"
+key '{"key":"Z","ctrl":true}'
+
+# run the last line only
+key '{"key":"End","ctrl":true}'
+key '{"key":"Home","shift":true}'
+key '{"key":"F5"}'
+d=$(tab 'd["dialog"]')
+[ "$d" = "change_connection" ] && key '{"key":"Enter"}' && d=$(tab 'd["dialog"]')
+if [ "$d" = "password" ]; then typ "$pw"; key '{"key":"Enter"}'; fi
+for i in $(seq 40); do
+  s=$(tab '(t["run"] or {}).get("state", "none")')
+  case "$s" in running|cancelling|none) sleep 0.5 ;; *) break ;; esac
+done
+check "F5 with a selection runs only the selection" "$(tab '[c["name"] for r in t["run"]["result_sets"] for c in r["columns"]]')" "['c']"
+key '{"key":"Home"}'
+key '{"key":"ArrowUp"}'
+key '{"key":"Enter","ctrl":true}'
+for i in $(seq 40); do
+  s=$(tab '(t["run"] or {}).get("state", "none")')
+  case "$s" in running|cancelling) sleep 0.5 ;; *) break ;; esac
+done
+check "Ctrl+Enter runs the statement at the caret" "$(tab '[c["name"] for r in t["run"]["result_sets"] for c in r["columns"]]')" "['b']"
+# Alt+F1 runs sp_help on the selection (a query shortcut)
+A set_query --args '{"text":"sys.objects"}' >/dev/null; sleep 0.5
+key '{"key":"A","ctrl":true}'
+key '{"key":"F1","alt":true}'
+for i in $(seq 40); do
+  s=$(tab '(t["run"] or {}).get("state", "none")')
+  case "$s" in running|cancelling) sleep 0.5 ;; *) break ;; esac
+done
+check "Alt+F1 runs sp_help on the selection or word" "$(tab 'len(t["run"]["result_sets"]) > 1')" "True"
+
+echo "$fails failed"
+exit $((fails > 0))

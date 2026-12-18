@@ -31,7 +31,9 @@ pub struct State {
     /// The UI scale last applied to the theme.
     applied_scale: Option<f32>,
     /// The key bindings last bound (the user's overrides).
-    applied_keys: Option<std::collections::BTreeMap<String, String>>,
+    applied_keys: Option<(std::collections::BTreeMap<String, String>, Vec<cobalt_core::QueryShortcut>)>,
+    /// The editor settings the open editors have (tab size, spaces, wrap, closing brackets).
+    applied_editor: Option<(u8, bool, bool, bool)>,
     /// The title bar's dark mode last set, and the system appearance it was set under.
     applied_titlebar: Option<(bool, WindowAppearance)>,
 }
@@ -110,14 +112,23 @@ fn follow_settings(v: &mut CobaltView, window: &mut Window, cx: &mut Context<Cob
         }
     }
     crate::fonts::follow(v, cx);
-    let keys = &v.wb.settings.keybindings;
+    let es = &v.wb.settings.editor;
+    let editor = (es.tab_size, es.insert_spaces, es.word_wrap, es.auto_close_brackets);
+    if v.overlays_ui.applied_editor.is_some_and(|a| a != editor) {
+        let es = es.clone();
+        for ui in v.tabs.values() {
+            ui.editor.update(cx, |e, cx| crate::editkeys::apply(e, &es, window, cx));
+        }
+    }
+    v.overlays_ui.applied_editor = Some(editor);
+    let keys = (v.wb.settings.keybindings.clone(), v.wb.settings.execution.query_shortcuts.clone());
     match &v.overlays_ui.applied_keys {
-        None => v.overlays_ui.applied_keys = Some(keys.clone()),
-        Some(k) if k != keys => {
+        None => v.overlays_ui.applied_keys = Some(keys),
+        Some(k) if *k != keys => {
             // later bindings win, so the new keys work at once; a default the user replaced or
             // cleared stays bound until the next start (GPUI cannot unbind one key)
             crate::app::bind_keys(cx, &v.wb.settings);
-            v.overlays_ui.applied_keys = Some(keys.clone());
+            v.overlays_ui.applied_keys = Some(keys);
         }
         _ => {}
     }
