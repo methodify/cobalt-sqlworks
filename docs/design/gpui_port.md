@@ -134,3 +134,8 @@ Recorded here as they are made, with the reason.
   on a handle nothing draws, so shortcuts were dead until a click; and the password prompt and
   the connection picker had no Enter, Escape or arrow keys. One more upstream gap: the editor's
   find box (`gpui-component`'s search panel) has no accessible name.
+- **Real input checked, 2026-12-18.** With the session unlocked, `scripts/uia/smoke.txt` passed
+  against the GPUI app with OS keyboard and mouse input: a click in the editor, typing, F5, the
+  password typed into the masked box, Connect, and "5 rows". A right-click opened the tab menu,
+  and Escape closed it. Ctrl+, and Escape opened and closed Settings. F1, typing and Enter ran a
+  palette command, and Ctrl+B undid it.
