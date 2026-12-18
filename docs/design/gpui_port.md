@@ -87,3 +87,17 @@ Recorded here as they are made, with the reason.
   - Editor groups and the results split use gpui-kit's resizable panels, so split ratios are not
     saved with the layout yet.
   - Menu items carry the `Cmd` action as well as a click handler, so each shows its key binding.
+- **Every area ported, 2026-12-17.** All modules are filled in, and the GPUI build passes
+  `scripts/agent-smoke.sh` (`COBALT_PASSWORD` answers the password prompt) except screenshots,
+  which GPUI doesn't take. It also passes a tour of every pane, window, page and dialog
+  without a crash. Notes:
+  - The pump runs from the wake channel, not only from `render`, so sessions and timers make
+    progress without painting.
+  - Workbench edits to an editor (`PendingEdit`) go through the GPUI editor, so they are
+    undoable.
+  - Sibling elements that hold tables need ids of their own; otherwise gpui panics on
+    duplicate accessibility ids.
+  - Not yet checked by hand: anything that needs input. UI Automation's invoke and typing are
+    refused while the Windows session is locked.
+  - Known gaps: dragging tree rows into the editor, glyphs in menu items, chart image export,
+    and GPUI text in scripts the OS has no font for (font packs only help egui).
