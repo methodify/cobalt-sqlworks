@@ -698,7 +698,7 @@ pub fn load_distinct(state: &mut AppState, cx: &Ctx, idx: usize, table: &str, co
         }
         ex.distinct.insert(k.clone(), Loadable::Loading);
         let tx = cx.fabric_tx.clone();
-        let egui = cx.egui.clone();
+        let host = cx.host.clone();
         let engine = Arc::clone(cx.local);
         let sql = format!("SELECT DISTINCT CAST({c} AS VARCHAR) AS v FROM {t} WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}", DISTINCT_LIMIT, c = crate::localq::quote(column), t = crate::localq::quote(&local));
         let key = format!("local:{local}");
@@ -715,7 +715,7 @@ pub fn load_distinct(state: &mut AppState, cx: &Ctx, idx: usize, table: &str, co
                 Err(e) => Err(e),
             };
             let _ = tx.send(FabricEvent::ExploreDistinct { key, table, column, result });
-            egui.request_repaint();
+            host.request_repaint();
         });
         return;
     }
@@ -757,7 +757,7 @@ pub fn load_distinct(state: &mut AppState, cx: &Ctx, idx: usize, table: &str, co
         ex.distinct.insert(k.clone(), Loadable::Loading);
     }
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let dax = format!("EVALUATE\n    TOPN({DISTINCT_LIMIT}, DISTINCT({}))\nORDER BY {}", dax_column_ref(table, column), dax_column_ref(table, column));
     let (table, column) = k;
     cx.session.spawn(async move {
@@ -781,7 +781,7 @@ pub fn load_distinct(state: &mut AppState, cx: &Ctx, idx: usize, table: &str, co
             Err(e) => Err(e),
         };
         let _ = tx.send(FabricEvent::ExploreDistinct { key, table, column, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 

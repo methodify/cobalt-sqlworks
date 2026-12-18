@@ -563,7 +563,8 @@ pub struct ChangelogUi {
     pub fetched: Option<Result<String, String>>,
     /// A fetch in flight; the task fills the slot and asks for a repaint.
     pub pending: Option<std::sync::Arc<parking_lot::Mutex<Option<Result<String, String>>>>>,
-    pub cache: egui_commonmark::CommonMarkCache,
+    /// The front end's Markdown renderer cache.
+    pub cache: crate::UiSlot,
 }
 
 /// A notebook tab that is still being fetched (from Fabric).
@@ -599,7 +600,8 @@ pub struct NotebookState {
     pub counter: u64,
     /// Warnings from the Git `.py` reader, shown once.
     pub warnings: Vec<String>,
-    pub md_cache: egui_commonmark::CommonMarkCache,
+    /// The front end's Markdown renderer cache.
+    pub md_cache: crate::UiSlot,
     /// The last deleted cell (Z restores it).
     pub undo_delete: Option<(usize, cobalt_notebook::Cell)>,
 }
@@ -716,40 +718,6 @@ impl EditorTab {
         self.notebook.is_some()
     }
 
-    /// The editor a command should act on: the selected notebook cell, or the query editor.
-    pub fn active_host(&mut self) -> crate::ui::editor::EditorHost<'_> {
-        let tab_id = self.id;
-        let EditorTab { notebook, catalog, databases, text, editor, spark, tabular, model_catalog, dax_functions, local, profile, .. } = self;
-        let tab_syntax = if spark.is_some() {
-            crate::ui::editor::Syntax::SparkSql
-        } else if local.is_some() {
-            crate::ui::editor::Syntax::Local
-        } else if tabular.is_some() {
-            crate::ui::editor::Syntax::Dax
-        } else if profile.as_ref().map(|p| p.engine == cobalt_core::EngineFamily::Postgres).unwrap_or(false) {
-            crate::ui::editor::Syntax::Postgres
-        } else if profile.as_ref().map(|p| p.engine == cobalt_core::EngineFamily::DuckDb).unwrap_or(false) {
-            crate::ui::editor::Syntax::DuckDb
-        } else if profile.as_ref().map(|p| p.is_file()).unwrap_or(false) {
-            crate::ui::editor::Syntax::Sqlite
-        } else {
-            crate::ui::editor::Syntax::Sql
-        };
-        match notebook.as_deref_mut() {
-            Some(nb) if !nb.cells.is_empty() => {
-                let i = nb.selected.min(nb.cells.len() - 1);
-                let cell = &mut nb.cells[i];
-                let syntax = match (nb.nb.cells[i].kind, nb.nb.cell_language(&nb.nb.cells[i])) {
-                    (cobalt_notebook::CellKind::Code, cobalt_notebook::CellLanguage::Sql) => crate::ui::editor::Syntax::Sql,
-                    (cobalt_notebook::CellKind::Code, cobalt_notebook::CellLanguage::Python) => crate::ui::editor::Syntax::Python,
-                    _ => crate::ui::editor::Syntax::Plain,
-                };
-                crate::ui::editor::EditorHost { id: egui::Id::unique(("cobalt-cell", tab_id, cell.id.as_str())), text: &mut nb.nb.cells[i].source, editor: &mut cell.editor, catalog: catalog.as_deref(), databases, syntax , model: None, dax_functions: &[], local_functions: &[] }
-            }
-            _ => crate::ui::editor::EditorHost { id: egui::Id::unique(("cobalt-editor", tab_id)), text, editor, catalog: catalog.as_deref(), databases, syntax: tab_syntax, model: model_catalog.as_deref(), dax_functions: dax_functions.as_deref().map(|v| v.as_slice()).unwrap_or(&[]), local_functions: local.as_ref().map(|l| l.functions.as_slice()).unwrap_or(&[]) },
-        }
-    }
-
     /// The database a reconnect should land in: the live one, else the one the tab last had.
     pub fn reconnect_database(&self) -> Option<String> {
         self.conn.database().map(str::to_string).or_else(|| self.last_database.clone())
@@ -791,16 +759,16 @@ impl EditorTab {
     pub fn display_title(&self) -> String {
         let mut t = self.title.clone();
         if self.notebook.is_some() {
-            t = format!("{} {t}", egui_phosphor::regular::NOTEBOOK);
+            t = format!("{} {t}", crate::icons::NOTEBOOK);
         } else if self.spark.is_some() {
-            t = format!("{} {t}", egui_phosphor::regular::FIRE);
+            t = format!("{} {t}", crate::icons::FIRE);
         } else if self.explore.is_some() {
-            t = format!("{} {t}", egui_phosphor::regular::TABLE);
+            t = format!("{} {t}", crate::icons::TABLE);
         } else if self.tabular.is_some() {
-            t = format!("{} {t}", egui_phosphor::regular::CUBE);
+            t = format!("{} {t}", crate::icons::CUBE);
         }
         if self.profile.as_ref().map(|p| p.read_only_guard).unwrap_or(false) {
-            t = format!("{} {t}", egui_phosphor::regular::LOCK_SIMPLE);
+            t = format!("{} {t}", crate::icons::LOCK_SIMPLE);
         }
         if self.is_dirty() {
             t.push_str(" •");
@@ -823,10 +791,10 @@ pub struct EditorState {
     /// The primary selection as of the last frame (sorted char range), if any.
     pub selection: Option<(usize, usize)>,
     /// The full cursor set (multi-cursor) and the undo stack; owned by the editor widget.
-    pub cursors: crate::ui::editor::core::Cursors,
-    pub undo: crate::ui::editor::core::UndoStack,
+    pub cursors: crate::editor_core::Cursors,
+    pub undo: crate::editor_core::UndoStack,
     /// An expanded snippet whose placeholders Tab cycles through.
-    pub snippet: Option<crate::ui::editor::core::SnippetSession>,
+    pub snippet: Option<crate::editor_core::SnippetSession>,
     /// Tab stops (absolute byte ranges in the text after the pending Replace) of a snippet just accepted.
     pub pending_snippet: Option<Vec<(usize, usize)>>,
     pub scroll_to_cursor: bool,
@@ -851,7 +819,7 @@ pub struct EditorState {
     /// A column whose values completion wants; the app takes it and loads them.
     pub values_request: Option<cobalt_sql::ValueColumn>,
     /// Reopen the suggestions when these values arrive, if the cursor is still at this byte.
-    pub values_wait: Option<(String, usize, egui::Pos2)>,
+    pub values_wait: Option<(String, usize, emath::Pos2)>,
     /// The parameters the text uses (`cobalt_sql::params::find`), for the text with this hash.
     pub params: Vec<String>,
     pub params_hash: u64,
@@ -876,7 +844,7 @@ pub struct CompletionPopup {
     pub selected: usize,
     pub replace_start: usize,
     pub replace_end: usize,
-    pub anchor: egui::Pos2,
+    pub anchor: emath::Pos2,
 }
 
 #[derive(Clone, Debug)]
@@ -1031,7 +999,7 @@ pub struct ResultSetView {
     /// Showplan result sets are captured into `plans` instead of being shown as grids.
     pub is_plan: bool,
     /// Column profile (nulls, distinct, min/max, top values, distribution), computed on demand.
-    pub profile: Option<crate::ui::results::profile::ColumnProfiles>,
+    pub profile: Option<crate::results::profile::ColumnProfiles>,
     /// The chart shown instead of the grid (the Chart toggle); follows the view.
     pub chart: Option<ChartView>,
     /// Edit Data: staged changes (Some while Edit Data is on).
@@ -1114,7 +1082,7 @@ pub fn apply_directives<'d>(v: &mut ResultSetView, directives: impl Iterator<Ite
                 let resolve = |list: &[String]| list.iter().filter_map(|n| column_named(&rs, n)).collect::<Vec<_>>();
                 let mut pv = PivotView::new(resolve(&p.rows), resolve(&p.cols), resolve(&p.values), p.agg);
                 if pv.values.is_empty() {
-                    pv = crate::ui::results::pivotview::default_pivot(v);
+                    pv = crate::results::pivotview::default_pivot(v);
                 }
                 if v.chart.is_none() {
                     v.pivot = Some(pv);
@@ -1161,7 +1129,7 @@ pub struct ChartView {
     /// Milliseconds the last build took.
     pub build_ms: u64,
     /// The plot's rect on screen in the last frame (for the image capture).
-    pub rect: Option<egui::Rect>,
+    pub rect: Option<emath::Rect>,
     /// A notebook cell's chart kept as a picture for the saved outputs (Keep in notebook).
     pub png: Option<Arc<Vec<u8>>>,
 }
@@ -1177,7 +1145,7 @@ impl ChartView {
 pub struct PendingCapture {
     pub tab: TabId,
     pub set: usize,
-    pub rect: egui::Rect,
+    pub rect: emath::Rect,
     pub purpose: CapturePurpose,
     /// The screenshot was requested; the frame after this one carries it.
     pub requested: bool,
@@ -1212,7 +1180,7 @@ pub struct PlanView {
     pub layout: Option<Arc<cobalt_plan::Layout>>,
     pub selected_node: Option<usize>,
     pub zoom: f32,
-    pub pan: egui::Vec2,
+    pub pan: emath::Vec2,
     pub show_properties: bool,
     pub show_top_ops: bool,
     pub top_ops_sort: (usize, bool),
@@ -1247,7 +1215,7 @@ impl PlanView {
             layout: None,
             selected_node: None,
             zoom: 0.0, // 0 = fit on first show
-            pan: egui::Vec2::ZERO,
+            pan: emath::Vec2::ZERO,
             show_properties: true,
             show_top_ops: true,
             top_ops_sort: (2, true),
@@ -1456,7 +1424,7 @@ pub struct FilterBuilder {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FilterCond {
     pub column: usize,
-    pub op: crate::ui::results::filters::CondOp,
+    pub op: crate::results::filters::CondOp,
     pub value: String,
     pub value2: String,
 }
@@ -1504,7 +1472,7 @@ impl Selection {
 pub struct FilterPopup {
     pub column: usize,
     /// Screen position to open at (under the column's funnel); applied on the first frame only.
-    pub pos: egui::Pos2,
+    pub pos: emath::Pos2,
     pub placed: bool,
     pub search: String,
     pub values: Vec<(Arc<str>, usize)>,
@@ -1664,7 +1632,7 @@ pub struct FilesState {
     pub root: Option<PathBuf>,
     pub expanded: HashSet<PathBuf>,
     /// Directory listings (path, is a folder, kind), cleared by Refresh.
-    pub cache: HashMap<PathBuf, Vec<(PathBuf, bool, crate::ui::files::FileKind)>>,
+    pub cache: HashMap<PathBuf, Vec<(PathBuf, bool, crate::actions::FileKind)>>,
     pub filter: String,
     /// List every file, not only the kinds Cobalt opens.
     pub show_all: bool,
@@ -1673,7 +1641,7 @@ pub struct FilesState {
 /// Downloads, suggestions and pending actions of the font manager (Settings › Fonts).
 #[derive(Default)]
 pub struct FontsState {
-    pub downloads: crate::fonts::Downloads,
+    pub downloads: crate::font_packs::Downloads,
     pub actions: Vec<FontAction>,
     /// A pack to offer: text used scripts no font on this computer draws.
     pub suggest: Option<FontSuggest>,
@@ -1692,7 +1660,7 @@ pub enum FontAction {
 
 #[derive(Clone, Debug)]
 pub struct FontSuggest {
-    pub packs: Vec<crate::fonts::Pack>,
+    pub packs: Vec<crate::font_packs::Pack>,
     pub entry_id: String,
 }
 
@@ -1750,7 +1718,7 @@ pub struct AppState {
     /// The editor groups (`layout.rs`): which tabs are in which group, how the area is split.
     pub layout: crate::layout::Layout,
     /// Where each group was drawn last frame (for "move to the group on the left").
-    pub group_rects: std::collections::HashMap<crate::layout::GroupId, egui::Rect>,
+    pub group_rects: std::collections::HashMap<crate::layout::GroupId, emath::Rect>,
     /// The layout generation the snapshot store holds.
     pub layout_saved_generation: u64,
     /// The engine's function names, for completion on Local tabs.
@@ -1800,11 +1768,6 @@ pub struct AppState {
     pub recent_toasts: std::collections::VecDeque<String>,
     /// Commands raised by widgets drawn outside `dispatch`'s reach (status bar); run next frame.
     pub pending_commands: Vec<crate::commands::Command>,
-    /// Synthetic input from the agent (`press` / `type_text` verbs), injected next frame.
-    pub injected_events: Vec<egui::Event>,
-    /// Agent-injected pointer input, one frame per entry. Fed through eframe's `raw_input_hook`
-    /// so egui sees it before `begin_pass` (hover, press, drag all work like a real mouse).
-    pub injected_pointer: std::collections::VecDeque<Vec<egui::Event>>,
 }
 
 #[derive(Debug, Clone)]
@@ -2107,8 +2070,6 @@ impl AppState {
             shadows: ShadowsUi::default(),
             recent_toasts: Default::default(),
             pending_commands: Vec::new(),
-            injected_events: Vec::new(),
-            injected_pointer: std::collections::VecDeque::new(),
         }
     }
 

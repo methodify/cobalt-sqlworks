@@ -370,7 +370,7 @@ impl Layout {
     }
 
     /// The group next to `gid` on `side`, by the rectangles the last frame drew.
-    pub fn neighbour(&self, gid: GroupId, side: Side, rects: &HashMap<GroupId, egui::Rect>) -> Option<GroupId> {
+    pub fn neighbour(&self, gid: GroupId, side: Side, rects: &HashMap<GroupId, emath::Rect>) -> Option<GroupId> {
         let me = *rects.get(&gid)?;
         let mut best: Option<(f32, GroupId)> = None;
         for (other, r) in rects {
@@ -630,9 +630,9 @@ mod tests {
         l.move_tab(id(2), Target::Split { group: GroupId(1), side: Side::Right }, &no_pins);
         l.move_tab(id(3), Target::Split { group: GroupId(1), side: Side::Down }, &no_pins);
         let mut rects = HashMap::new();
-        rects.insert(GroupId(1), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 50.0)));
-        rects.insert(GroupId(3), egui::Rect::from_min_max(egui::pos2(0.0, 56.0), egui::pos2(100.0, 100.0)));
-        rects.insert(GroupId(2), egui::Rect::from_min_max(egui::pos2(106.0, 0.0), egui::pos2(200.0, 100.0)));
+        rects.insert(GroupId(1), emath::Rect::from_min_max(emath::pos2(0.0, 0.0), emath::pos2(100.0, 50.0)));
+        rects.insert(GroupId(3), emath::Rect::from_min_max(emath::pos2(0.0, 56.0), emath::pos2(100.0, 100.0)));
+        rects.insert(GroupId(2), emath::Rect::from_min_max(emath::pos2(106.0, 0.0), emath::pos2(200.0, 100.0)));
         assert_eq!(l.neighbour(GroupId(1), Side::Right, &rects), Some(GroupId(2)));
         assert_eq!(l.neighbour(GroupId(1), Side::Down, &rects), Some(GroupId(3)));
         assert_eq!(l.neighbour(GroupId(2), Side::Left, &rects), Some(GroupId(1)));

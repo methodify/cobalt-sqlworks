@@ -5,7 +5,7 @@
 use crate::ops::{self, Ctx};
 use crate::session::Command;
 use crate::state::*;
-use crate::ui::results::ResultsAction;
+use crate::actions::ResultsAction;
 use arrow::array::{ArrayRef, RecordBatch, StringArray};
 use arrow::datatypes::{Field, Schema};
 use cobalt_core::*;
@@ -419,7 +419,7 @@ pub fn lakehouse_pane_shown(state: &mut AppState, cx: &Ctx) {
         state.shadows.status = None;
         state.lakehouse_pane.note = None;
     } else if state.lakehouse_pane.refresh_at.is_some() {
-        cx.egui.request_repaint_after(std::time::Duration::from_millis(500));
+        cx.host.request_repaint_after(std::time::Duration::from_millis(500));
     }
     if state.kernel.state.is_ready() {
         if state.lakehouse_pane.mirror.is_none() && !state.lakehouse_pane.mirror_pending {
@@ -432,8 +432,8 @@ pub fn lakehouse_pane_shown(state: &mut AppState, cx: &Ctx) {
     let _ = lh_name;
 }
 
-pub fn lakehouse_action(state: &mut AppState, cx: &Ctx, a: crate::ui::lakehouse::LakehouseAction) {
-    use crate::ui::lakehouse::LakehouseAction as A;
+pub fn lakehouse_action(state: &mut AppState, cx: &Ctx, a: crate::actions::LakehouseAction) {
+    use crate::actions::LakehouseAction as A;
     let Some((ws, lh_name, lh_id)) = state.lakehouse_pane.selected.clone() else {
         if let A::Refresh = a {
             lakehouse_pane_shown(state, cx);
@@ -1158,7 +1158,7 @@ pub fn ensure_session(state: &mut AppState, cx: &Ctx, idx: usize) -> Result<bool
         crate::fabric::prepare_onelake(state, cx, slot);
         return Ok(false);
     }
-    if let Err(StartError::NotProvisioned) = kernel::start(&mut state.kernel, cx.settings, cx.paths, cx.egui, None) {
+    if let Err(StartError::NotProvisioned) = kernel::start(&mut state.kernel, cx.settings, cx.paths, cx.host, None) {
         abandon_pending(state, idx);
         cx.toast(ToastKind::Warning, crate::kernel::not_installed_text(cx.settings));
         state.settings_open = true;

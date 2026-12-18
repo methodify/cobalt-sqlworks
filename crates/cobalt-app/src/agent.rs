@@ -33,6 +33,7 @@
 //! - `lakehouse_pane {action: show|state|select|expand|pull|remove_local|mount|discard|refresh|insert, path?, lakehouse?, table?, code?}` → the Lakehouse sidebar
 //! - `kernel {action: status|start|stop|restart|interrupt|log}` → the local Spark session notebooks run PySpark cells on; `notebook {action: set_kernel, kernel: connection|spark}`
 
+use crate::ui::editor::EditorTabExt;
 use crate::app::CobaltApp;
 use crate::commands::{Command, COMMANDS};
 use crate::ops::{self, Ctx};
@@ -161,7 +162,7 @@ impl CobaltApp {
         })
     }
 
-    fn with_ctx<R>(&mut self, egui: &egui::Context, f: impl FnOnce(&mut crate::state::AppState, &Ctx) -> R) -> R {
+    fn with_ctx<R>(&mut self, _egui: &egui::Context, f: impl FnOnce(&mut crate::state::AppState, &Ctx) -> R) -> R {
         let toasts = RefCell::new(Vec::new());
         let r = {
             let cx = Ctx {
@@ -174,7 +175,7 @@ impl CobaltApp {
                 auth_tx: &self.auth_tx_ref(),
                 export_tx: &self.export_tx_ref(),
                 fabric_tx: &self.fabric_tx_ref(),
-                egui,
+                host: &self.host,
                 toasts: &toasts,
                 local: &self.local,
             };
@@ -1363,18 +1364,18 @@ impl AgentApp for CobaltApp {
                 let Some(key) = egui::Key::from_name(&name) else { return ActionResult::BadArgs(format!("unknown key {name}")) };
                 let flag = |k: &str| args.and_then(|a| a.get(k)).and_then(|v| v.as_bool()).unwrap_or(false);
                 let modifiers = egui::Modifiers { alt: flag("alt"), ctrl: flag("ctrl"), shift: flag("shift"), mac_cmd: false, command: flag("ctrl") };
-                self.state.injected_events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+                self.injected_events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
                 // `text`: the character the platform would also deliver for this keystroke (Windows
                 // sends "F" for Alt+Shift+F); lets a script reproduce a shortcut that types
                 if let Some(t) = arg_str(args, "text") {
-                    self.state.injected_events.push(egui::Event::Text(t));
+                    self.injected_events.push(egui::Event::Text(t));
                 }
-                self.state.injected_events.push(egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers });
+                self.injected_events.push(egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers });
                 // the platform turns Ctrl+C/X/V into dedicated events; mirror that for injected keys
                 if modifiers.ctrl && !modifiers.shift {
                     match key {
-                        egui::Key::C => self.state.injected_events.push(egui::Event::Copy),
-                        egui::Key::X => self.state.injected_events.push(egui::Event::Cut),
+                        egui::Key::C => self.injected_events.push(egui::Event::Copy),
+                        egui::Key::X => self.injected_events.push(egui::Event::Cut),
                         _ => {}
                     }
                 }
@@ -1444,7 +1445,7 @@ impl AgentApp for CobaltApp {
                         s.insert(0, egui::Event::ModifiersChanged(modifiers));
                     }
                 }
-                self.state.injected_pointer.extend(steps);
+                self.injected_pointer.extend(steps);
                 egui.request_repaint();
                 ActionResult::ok()
             }
@@ -2074,14 +2075,14 @@ impl AgentApp for CobaltApp {
             }
             "type_text" => {
                 let text = arg_str(args, "text").unwrap_or_default();
-                self.state.injected_events.push(egui::Event::Text(text));
+                self.injected_events.push(egui::Event::Text(text));
                 egui.request_repaint();
                 ActionResult::ok()
             }
             "paste" => {
                 // {text}: a paste event with this text (the OS clipboard is not involved)
                 let text = arg_str(args, "text").unwrap_or_default();
-                self.state.injected_events.push(egui::Event::Paste(text));
+                self.injected_events.push(egui::Event::Paste(text));
                 egui.request_repaint();
                 ActionResult::ok()
             }
@@ -2552,7 +2553,7 @@ impl AgentApp for CobaltApp {
                 match action.as_str() {
                     "status" => {}
                     "start" => {
-                        if crate::kernel::start(&mut self.state.kernel, &self.settings, &self.paths, egui, None).is_err() {
+                        if crate::kernel::start(&mut self.state.kernel, &self.settings, &self.paths, &self.host, None).is_err() {
                             return ActionResult::Rejected("runtime not provisioned".into());
                         }
                     }
@@ -2596,11 +2597,11 @@ impl AgentApp for CobaltApp {
                     other => return ActionResult::BadArgs(format!("unknown runtime action {other}")),
                 };
                 if let Some(a) = a {
-                    if let Some(err) = crate::runtime::action(&mut self.state.runtime, &self.settings, &self.paths, egui, a) {
+                    if let Some(err) = crate::runtime::action(&mut self.state.runtime, &self.settings, &self.paths, &self.host, a) {
                         return ActionResult::Rejected(err);
                     }
                 } else if self.state.runtime.status.is_none() {
-                    crate::runtime::refresh_status(&mut self.state.runtime, &self.settings, &self.paths, egui);
+                    crate::runtime::refresh_status(&mut self.state.runtime, &self.settings, &self.paths, &self.host);
                 }
                 let r = &self.state.runtime;
                 let comp = |c: &cobalt_runtime::ComponentState| match c {
@@ -2659,11 +2660,11 @@ impl CobaltApp {
                 auth_tx: &self.auth_tx_ref(),
                 export_tx: &self.export_tx_ref(),
                 fabric_tx: &self.fabric_tx_ref(),
-                egui,
+                host: &self.host,
                 toasts: &toasts,
                 local: &self.local,
             };
-            let mut f = crate::ui::shell::Frame { state: &mut self.state, cx: &cx, theme: &theme, keymap: &self.keymap };
+            let mut f = crate::ui::shell::Frame { state: &mut self.state, cx: &cx, theme: &theme, keymap: &self.keymap, egui };
             crate::ui::shell::dispatch(&mut f, c);
         }
         for (_, m) in toasts.into_inner() {

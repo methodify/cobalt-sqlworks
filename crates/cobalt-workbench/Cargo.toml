@@ -1,0 +1,62 @@
+[package]
+name = "cobalt-workbench"
+description = "Cobalt's UI-free core: app state, operations, session actors, Fabric, Spark, notebooks (shared by the egui and GPUI front ends)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Dev only: diagnostics the egui_agent channel reads (turned on by cobalt-app's `agent`).
+agent = []
+
+[dependencies]
+sha2.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+cobalt-core.workspace = true
+cobalt-driver.workspace = true
+cobalt-auth.workspace = true
+cobalt-store.workspace = true
+cobalt-sql.workspace = true
+cobalt-results.workspace = true
+cobalt-local.workspace = true
+cobalt-export.workspace = true
+cobalt-export-delta.workspace = true
+cobalt-import.workspace = true
+cobalt-sqlite.workspace = true
+cobalt-duckdb.workspace = true
+cobalt-plan.workspace = true
+cobalt-fabric.workspace = true
+cobalt-tabular.workspace = true
+cobalt-notebook.workspace = true
+cobalt-runtime.workspace = true
+tiny_http.workspace = true
+base64.workspace = true
+# geometry only (egui's math crate, no UI): group rectangles, anchors, pan offsets
+emath = "0.37"
+
+arrow.workspace = true
+parquet.workspace = true
+bytes = "1"
+interprocess = "2"
+tokio.workspace = true
+crossbeam-channel.workspace = true
+reqwest.workspace = true
+futures-util.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+directories.workspace = true
+rfd.workspace = true
+open.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+humansize.workspace = true
+once_cell.workspace = true

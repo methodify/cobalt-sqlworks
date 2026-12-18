@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 /// Build a `Ctx` borrowing only the service fields (never `state`), so callers can hold
 /// `&mut self.state` at the same time.
 macro_rules! make_ctx {
-    ($app:expr, $egui:expr, $toasts:expr) => {
+    ($app:expr, $toasts:expr) => {
         Ctx {
             session: &$app.session,
             store: &$app.store,
@@ -32,7 +32,7 @@ macro_rules! make_ctx {
             auth_tx: &$app.auth_tx,
             export_tx: &$app.export_tx,
             fabric_tx: &$app.fabric_tx,
-            egui: $egui,
+            host: &$app.host,
             toasts: $toasts,
             local: &$app.local,
         }
@@ -41,6 +41,13 @@ macro_rules! make_ctx {
 
 pub struct CobaltApp {
     pub state: AppState,
+    /// The workbench's handle back to this window (repaint, clipboard).
+    pub host: cobalt_workbench::Host,
+    /// Synthetic input from the agent (`press` / `type_text` verbs), injected next frame.
+    pub injected_events: Vec<egui::Event>,
+    /// Agent-injected pointer input, one frame per entry. Fed through eframe's `raw_input_hook`
+    /// so egui sees it before `begin_pass` (hover, press, drag all work like a real mouse).
+    pub injected_pointer: std::collections::VecDeque<Vec<egui::Event>>,
     pub session: SessionManager,
     /// The local query engine (DataFusion) over result sets and files.
     pub local: Arc<cobalt_local::Engine>,
@@ -205,6 +212,9 @@ impl CobaltApp {
         state.formatter = CellFormatter::from_settings(&settings.results);
         let toasts = egui_notify::Toasts::default().with_anchor(egui_notify::Anchor::BottomRight).with_margin(egui::vec2(12.0, 32.0));
         let mut app = Self {
+            host: egui_host(&cc.egui_ctx),
+            injected_events: Vec::new(),
+            injected_pointer: std::collections::VecDeque::new(),
             state,
             session,
             store,
@@ -254,7 +264,7 @@ impl CobaltApp {
         }
         {
             let toasts = RefCell::new(Vec::new());
-            let cx = make_ctx!(app, &cc.egui_ctx, &toasts);
+            let cx = make_ctx!(app, &toasts);
             ops::load_library(&mut app.state, &cx);
             ops::ensure_scratch_profile(&mut app.state, &cx);
             ops::restore_tabs(&mut app.state, &cx);
@@ -419,7 +429,7 @@ impl CobaltApp {
         let mut update_outcomes: Vec<crate::update::UpdateOutcome> = Vec::new();
         let skip_request: Option<String>;
         {
-            let cx = make_ctx!(self, ctx, &toasts);
+            let cx = make_ctx!(self, &toasts);
             // command-line launch (files to open, -S server -d database), once the UI exists
             if let Some(launch) = self.launch.take() {
                 ops::apply_launch(&mut self.state, &cx, launch);
@@ -439,7 +449,7 @@ impl CobaltApp {
                 crate::drop::drop_files(&mut self.state, &cx, &dropped);
             }
             // Spark runtime jobs (Settings → Spark runtime) and the Spark kernel
-            crate::runtime::poll(&mut self.state.runtime, &self.settings, &self.paths, ctx);
+            crate::runtime::poll(&mut self.state.runtime, &self.settings, &self.paths, &self.host);
             crate::notebook::poll_kernel(&mut self.state, &cx);
             crate::dashboard::tick(&mut self.state, &cx);
             let fmt = self.state.formatter.clone();
@@ -500,7 +510,7 @@ impl CobaltApp {
             if !self.spark_early_started && self.frames > 60 {
                 self.spark_early_started = true;
                 if self.settings.spark.early_start == "app_start" {
-                    let _ = crate::kernel::start(&mut self.state.kernel, &self.settings, &self.paths, cx.egui, None);
+                    let _ = crate::kernel::start(&mut self.state.kernel, &self.settings, &self.paths, cx.host, None);
                 }
             }
             // update check: once shortly after start-up (if enabled), or on request from Help
@@ -630,7 +640,7 @@ impl CobaltApp {
         }
         self.apply_settings(ctx, s);
         if std::mem::take(&mut self.state.install_libraries_requested) {
-            if let Some(err) = crate::runtime::action(&mut self.state.runtime, &self.settings, &self.paths, ctx, crate::runtime::RuntimeAction::InstallLibraries) {
+            if let Some(err) = crate::runtime::action(&mut self.state.runtime, &self.settings, &self.paths, &self.host, crate::runtime::RuntimeAction::InstallLibraries) {
                 self.toasts.warning(err);
             }
         }
@@ -702,7 +712,7 @@ impl eframe::App for CobaltApp {
                 }
             }
         }
-        if let Some(step) = self.state.injected_pointer.pop_front() {
+        if let Some(step) = self.injected_pointer.pop_front() {
             // widgets read Shift/Ctrl from the frame's modifier state, which egui derives from
             // ModifiersChanged events rather than from the button event itself
             let (mods, released) = match step.iter().find(|e| matches!(e, egui::Event::PointerButton { .. })) {
@@ -731,8 +741,8 @@ impl eframe::App for CobaltApp {
             }
         }
         self.logic(&ctx);
-        if !self.state.injected_events.is_empty() {
-            let evs = std::mem::take(&mut self.state.injected_events);
+        if !self.injected_events.is_empty() {
+            let evs = std::mem::take(&mut self.injected_events);
             ctx.input_mut(|i| {
                 for e in evs {
                     if let egui::Event::Key { key, pressed: true, modifiers, .. } = &e {
@@ -791,11 +801,11 @@ impl eframe::App for CobaltApp {
                 auth_tx: &self.auth_tx,
                 export_tx: &self.export_tx,
                 fabric_tx: &self.fabric_tx,
-                egui: &ctx,
+                host: &self.host,
                 toasts: &toasts,
                 local: &self.local,
             };
-            let mut f = Frame { state: &mut self.state, cx: &cx, theme: &theme, keymap };
+            let mut f = Frame { state: &mut self.state, cx: &cx, theme: &theme, keymap, egui: &ctx };
             for c in cmds {
                 shell::dispatch(&mut f, c);
             }
@@ -811,7 +821,7 @@ impl eframe::App for CobaltApp {
             if self.state.settings_draft.is_none() {
                 self.state.settings_draft = Some(self.settings.clone());
                 if self.state.runtime.status.is_none() {
-                    crate::runtime::refresh_status(&mut self.state.runtime, &self.settings, &self.paths, &ctx);
+                    crate::runtime::refresh_status(&mut self.state.runtime, &self.settings, &self.paths, &self.host);
                 }
             }
             let info = format!("Settings: {}\nData: {}\nSpill: {}\nSpark runtime: {}", self.paths.settings_file().display(), self.paths.db_file().display(), self.paths.spill_dir().display(), crate::runtime::dirs(&self.settings, &self.paths).root.display());
@@ -831,13 +841,13 @@ impl eframe::App for CobaltApp {
                 }
                 Some(crate::ui::settings::SettingsAction::Runtime(a, s)) => {
                     self.apply_settings(&ctx, s);
-                    if let Some(err) = crate::runtime::action(&mut self.state.runtime, &self.settings, &self.paths, &ctx, a) {
+                    if let Some(err) = crate::runtime::action(&mut self.state.runtime, &self.settings, &self.paths, &self.host, a) {
                         self.toasts.warning(err);
                     }
                     self.state.settings_draft = Some(draft);
                 }
                 Some(crate::ui::settings::SettingsAction::RuntimeStatusFor(s)) => {
-                    crate::runtime::refresh_status(&mut self.state.runtime, &s, &self.paths, &ctx);
+                    crate::runtime::refresh_status(&mut self.state.runtime, &s, &self.paths, &self.host);
                     self.state.settings_draft = Some(draft);
                 }
                 None => self.state.settings_draft = Some(draft),
@@ -866,9 +876,8 @@ impl eframe::App for CobaltApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        let egui = egui::Context::default();
         let toasts = RefCell::new(Vec::new());
-        let cx = make_ctx!(self, &egui, &toasts);
+        let cx = make_ctx!(self, &toasts);
         ops::snapshot_tabs(&mut self.state, &cx, true);
         self.session.send(crate::session::Command::Shutdown);
         // "Install when I close Cobalt" / "Download and install": the verified installer starts now
@@ -892,4 +901,23 @@ impl CobaltApp {
     pub(crate) fn fabric_tx_ref(&self) -> Sender<crate::fabric::FabricEvent> {
         self.fabric_tx.clone()
     }
+}
+
+/// The workbench's view of an egui window.
+struct EguiHost(egui::Context);
+
+impl cobalt_workbench::host::HostImpl for EguiHost {
+    fn request_repaint(&self) {
+        self.0.request_repaint();
+    }
+    fn request_repaint_after(&self, after: std::time::Duration) {
+        self.0.request_repaint_after(after);
+    }
+    fn copy_text(&self, text: String) {
+        self.0.copy_text(text);
+    }
+}
+
+pub fn egui_host(ctx: &egui::Context) -> cobalt_workbench::Host {
+    cobalt_workbench::Host::new(EguiHost(ctx.clone()))
 }

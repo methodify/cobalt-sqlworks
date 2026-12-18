@@ -1,5 +1,6 @@
 //! The Servers view: groups → profiles → databases → folders → objects → columns/keys/indexes.
 
+pub use cobalt_workbench::actions::TreeAction;
 use crate::state::{fmt_count, DbNode, Folder, Library, Loadable, SubFolder};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::{icon_for_object, tree_row, TreeRow};
@@ -7,82 +8,6 @@ use cobalt_core::*;
 use cobalt_driver::ScriptKind;
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icons;
-
-#[derive(Debug, Clone)]
-pub enum TreeAction {
-    /// Local root (the engine's tables): a query tab (over one table, or empty), reveal the
-    /// producing tab, rename a table, open / close the root or a table's columns.
-    LocalQuery(Option<String>),
-    LocalReveal(String),
-    LocalRename(String),
-    LocalExplore(String),
-    LocalDiff(String),
-    LocalDeleteScratch(String),
-    LocalToggleRoot,
-    LocalToggle(String),
-    /// Analysis Services root: add / edit / remove a saved endpoint, open its catalogs, a model.
-    TabularAdd,
-    TabularEdit(uuid::Uuid),
-    TabularRemove(uuid::Uuid),
-    TabularToggleRoot,
-    TabularToggle(uuid::Uuid),
-    TabularRefresh(uuid::Uuid),
-    TabularToggleModel(uuid::Uuid, String),
-    TabularQuery(uuid::Uuid, String),
-    TabularExplore(uuid::Uuid, String),
-    /// A model explorer row under an Analysis Services model.
-    Model(crate::ui::model_tree::ModelAction),
-    NewConnection { group: Option<GroupId> },
-    /// Open a SQLite database file as a connection (a file picker).
-    OpenSqlite,
-    NewGroup,
-    EditGroup(GroupId),
-    /// The server's dashboard (home page of tiles).
-    Dashboard(ProfileId),
-    DeleteGroup(GroupId),
-    EditProfile(ProfileId),
-    DeleteProfile(ProfileId),
-    ConnectServer(ProfileId),
-    DisconnectServer(ProfileId),
-    RefreshServer(ProfileId),
-    ExpandDatabase { profile: ProfileId, database: String },
-    RefreshDatabase { profile: ProfileId, database: String },
-    LoadObjectChildren { profile: ProfileId, obj: ObjectRef, sub: SubFolder },
-    NewQuery { profile: ProfileId, database: Option<String> },
-    SelectTop { profile: ProfileId, obj: ObjectRef },
-    /// The pivot builder over a table or view (T-SQL generated and run on the connection).
-    Explore { profile: ProfileId, obj: ObjectRef },
-    /// A server table into a SQLite file (Run to File with the SQLite format).
-    CopyToSqlite { profile: ProfileId, obj: ObjectRef },
-    /// A server table into a DuckDB file.
-    CopyToDuckDb { profile: ProfileId, obj: ObjectRef },
-    /// A table of a SQLite file connection as a local table, with a Local tab over it.
-    LocalQuerySqlite { profile: ProfileId, obj: ObjectRef },
-    /// Edit Data: a query over the table with its key, the grid editable.
-    EditData { profile: ProfileId, obj: ObjectRef },
-    /// Delete and recreate the built-in scratch database.
-    EmptyScratch,
-    Script { profile: ProfileId, obj: ObjectRef, kind: ScriptKind },
-    CopyText(String),
-    InsertIntoEditor(String),
-    MoveProfile { profile: ProfileId, group: Option<GroupId> },
-    /// Drag and drop: the profile lands just before `before` (its group and its place in it).
-    PlaceProfile { profile: ProfileId, before: ProfileId },
-    /// Drag and drop: the group lands just before `before` among that group's siblings.
-    PlaceGroup { group: GroupId, before: GroupId },
-    ToggleSystemDbs(ProfileId),
-    ToggleGroupBySchema(ProfileId),
-    /// Row count and size for the Describe hover.
-    LoadTableStats { profile: ProfileId, obj: ObjectRef },
-    /// Import a flat file into a new or existing table of this database.
-    ImportFile { profile: ProfileId, database: String },
-    /// A Spark SQL query tab on this lakehouse (None = plain local Spark, no lakehouse).
-    SparkQuery(Option<crate::sparkq::SparkEntry>),
-    /// A Spark SQL tab whose lakehouse is picked from its toolbar.
-    SparkChoose,
-    /// Start (true) or stop (false) the local Spark session.
-    SparkSession(bool),
-}
 
 /// What the Analysis Services root draws from.
 pub struct LocalRootView<'a> {

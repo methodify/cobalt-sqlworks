@@ -1,6 +1,7 @@
 //! The window chrome: menu bar, sidebar strip + sidebar, editor tabs, editor toolbar, the
 //! editor/results split, status bar — and the command dispatcher.
 
+use crate::ui::editor::EditorTabExt;
 use crate::commands::{Command, Keymap};
 use crate::copy::CopyKind;
 use crate::ops::{self, Ctx};
@@ -20,6 +21,7 @@ pub struct Frame<'a> {
     pub cx: &'a Ctx<'a>,
     pub theme: &'a Theme,
     pub keymap: &'a Keymap,
+    pub egui: &'a egui::Context,
 }
 
 pub fn show(ui: &mut Ui, f: &mut Frame<'_>) {
@@ -49,7 +51,7 @@ pub fn show(ui: &mut Ui, f: &mut Frame<'_>) {
         if let Some(i) = active_nb {
             // the normal path: binding resolution, OneLake token, start (no cell needed)
             let _ = crate::notebook::ensure_session(f.state, f.cx, i);
-        } else if let Err(crate::kernel::StartError::NotProvisioned) = crate::kernel::start(&mut f.state.kernel, f.cx.settings, f.cx.paths, f.cx.egui, None) {
+        } else if let Err(crate::kernel::StartError::NotProvisioned) = crate::kernel::start(&mut f.state.kernel, f.cx.settings, f.cx.paths, f.cx.host, None) {
             f.cx.toast(ToastKind::Warning, crate::kernel::not_installed_text(f.cx.settings));
         }
     }
@@ -397,7 +399,7 @@ fn history_action(f: &mut Frame<'_>, a: history::HistoryAction) {
             f.state.history.loaded = false;
         }
         H::Copy(s) => {
-            f.cx.egui.copy_text(s);
+            f.cx.host.copy_text(s);
             f.state.flash("Copied");
         }
     }
@@ -1243,7 +1245,7 @@ fn changelog_window(ctx: &egui::Context, f: &mut Frame<'_>) {
             ui.set_width(ui.available_width() - 8.0);
             // the UI font has no U+2192 (the arrow in "Settings → Editor"); the Markdown viewer cannot fall back for it
             let text = text.replace('\u{2192}', "\u{203a}");
-            egui_commonmark::CommonMarkViewer::new().max_image_width(Some(700)).show(ui, &mut cl.cache, &text);
+            egui_commonmark::CommonMarkViewer::new().max_image_width(Some(700)).show(ui, cl.cache.get::<egui_commonmark::CommonMarkCache>(), &text);
         });
     });
     if refetch {
@@ -2597,6 +2599,7 @@ impl<T> Pipe for T {}
 pub fn dispatch(f: &mut Frame<'_>, cmd: Command) {
     let state = &mut *f.state;
     let cx = f.cx;
+    let ectx = f.egui;
     let idx = state.active_tab;
     match cmd {
         Command::NewQuery => {
@@ -2842,7 +2845,7 @@ pub fn dispatch(f: &mut Frame<'_>, cmd: Command) {
                 ops::open_import_dialog(state, cx, i, None);
             }
         }
-        Command::Quit => cx.egui.send_viewport_cmd(egui::ViewportCommand::Close),
+        Command::Quit => ectx.send_viewport_cmd(egui::ViewportCommand::Close),
         Command::NewConnection => ops::open_connection_dialog(state, cx, None, None, None),
         Command::OpenSqliteDatabase => ops::pick_file_database(state, cx, false, None),
         Command::NewSqliteDatabase => ops::pick_file_database(state, cx, true, Some(cobalt_core::EngineFamily::Sqlite)),
@@ -3002,7 +3005,7 @@ pub fn dispatch(f: &mut Frame<'_>, cmd: Command) {
                     }
                 }
                 let fid = h.id.with("find");
-                cx.egui.memory_mut(|m| m.request_focus(fid));
+                ectx.memory_mut(|m| m.request_focus(fid));
             }
         }
         Command::Replace => {
@@ -3029,7 +3032,7 @@ pub fn dispatch(f: &mut Frame<'_>, cmd: Command) {
         }
         Command::TriggerCompletion => {
             if let Some(t) = state.active_mut() {
-                let anchor = cx.egui.input(|i| i.pointer.hover_pos()).unwrap_or(egui::pos2(300.0, 200.0));
+                let anchor = ectx.input(|i| i.pointer.hover_pos()).unwrap_or(egui::pos2(300.0, 200.0));
                 let mut h = t.active_host();
                 let cursor = editor::char_to_byte(h.text, h.editor.cursor);
                 editor::open_completion(&mut h, cursor, anchor, true);
@@ -3061,7 +3064,7 @@ pub fn dispatch(f: &mut Frame<'_>, cmd: Command) {
                         s.grid.anchor = Some((0, 0));
                         s.grid.selection = Selection::Cells { r0: 0, c0: 0, r1: 0, c1: 0 };
                     }
-                    cx.egui.memory_mut(|m| m.stop_text_input());
+                    ectx.memory_mut(|m| m.stop_text_input());
                 }
             }
         }

@@ -41,3 +41,18 @@ Recorded here as they are made, with the reason.
   the egui app end to end. Fixed on the way: the editor now publishes its text, tabs report the
   Tab role, the password box is labelled. The egui grid's cells are not in the accessibility tree
   (it paints them), so egui checks read the row-count text; the GPUI grid exposes cells.
+- **Step B done 2026-12-17.** `crates/cobalt-workbench` holds state, ops, the session actors,
+  Fabric, Spark, notebooks, Explore, the update check and the logic halves of the results UI
+  (filters, row links, pivots, conditional formats, profiles), the editor model, the action enums
+  and `Command`. `cobalt-app` re-exports those modules at its root, so `crate::state::…` reads the
+  same in both crates. How the core reaches a front end:
+  - `host::Host` (repaint, repaint after, copy text) replaces `egui::Context`; the egui app wraps
+    its context in `EguiHost`.
+  - Geometry in state (`Rect`, `Pos2`, `Vec2`) is `emath`, egui's math crate, which has no UI.
+  - Per-item renderer caches (Markdown) live in a `UiSlot` the core never reads.
+  - Agent-injected egui events moved to `CobaltApp`; tab-title glyphs are Phosphor codepoints in
+    `icons`, a font both front ends load.
+  - UI-only methods on core types are extension traits in the front end (`EditorTabExt`).
+  Checked by `scripts/uia/smoke.txt` and `scripts/agent-smoke.sh` on the egui app. For running a
+  test copy beside a working one, dev builds take `COBALT_HOME` (one folder for everything) and
+  `scripts/uia/fresh.sh` seeds it with the connection library only.

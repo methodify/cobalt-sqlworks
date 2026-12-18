@@ -28,7 +28,8 @@ crates/cobalt-plan      showplan XML -> model, layout, icons (fixtures from real
 crates/cobalt-store     SQLite: connection library, history (FTS5), tab snapshots, settings TOML, ADS import
 crates/cobalt-auth      Entra PKCE loopback / device code / az CLI / service principal, keyring
 crates/cobalt-export    CSV/TSV/JSON/JSONL/XML/Markdown/Excel/Parquet/Arrow; cobalt-export-delta = delta-rs
-crates/cobalt-app       the binary: session actors (tokio), state, ui/, ops, agent verbs
+crates/cobalt-workbench the UI-free core: state, ops, session actors (tokio), Fabric, Spark, notebooks; front ends reach it through host::Host
+crates/cobalt-app       the egui binary: ui/, app.rs (egui host), commands/keymap, fonts, agent verbs; re-exports the workbench modules
 tools/cobalt-uia        drives any AccessKit app through Windows UI Automation (Slate 6 parity checks); scripts/uia/
 vendor/tiberius-ng      vendored TDS driver + COBALT-PATCH.md
 vendor/egui-phosphor    egui-phosphor 0.14 with its egui pin bumped to 0.37 (D012)

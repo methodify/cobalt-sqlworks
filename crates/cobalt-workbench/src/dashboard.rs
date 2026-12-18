@@ -359,7 +359,7 @@ pub fn tick(state: &mut AppState, cx: &Ctx) {
         connect_tile(state, cx, i, k);
     }
     if any_clock {
-        cx.egui.request_repaint_after(std::time::Duration::from_secs(1));
+        cx.host.request_repaint_after(std::time::Duration::from_secs(1));
     }
 }
 

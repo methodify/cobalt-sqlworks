@@ -31,6 +31,14 @@ impl AppPaths {
     /// Linux: `~/.config/cobalt sql works`, `~/.local/share/...`, `~/.cache/...`.
     /// macOS: `~/Library/Application Support/dev.Cobalt.Cobalt-SQL-Works`.
     pub fn new() -> Result<Self> {
+        // dev builds only: `COBALT_HOME` puts everything under one folder, so a test instance
+        // runs beside a working one without sharing its tabs, history or settings
+        #[cfg(debug_assertions)]
+        if let Some(root) = std::env::var_os("COBALT_HOME") {
+            let paths = Self::for_test(root);
+            paths.ensure_dirs()?;
+            return Ok(paths);
+        }
         let dirs = directories::ProjectDirs::from(
             cobalt_core::APP_QUALIFIER,
             cobalt_core::APP_ORG,

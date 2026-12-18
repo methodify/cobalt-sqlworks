@@ -4,28 +4,13 @@
 
 use super::fabric::{tree_leaf, tree_row};
 use super::theme::Theme;
+pub use cobalt_workbench::actions::ModelAction;
 use crate::state::Loadable;
 use cobalt_core::tabular::{dax_column_ref, dax_measure_ref, dax_table_ref, Column, Measure, ModelCatalog, Table, TabularTarget};
 use egui::{RichText, Ui};
 use egui_phosphor::regular as ph;
 use std::collections::HashSet;
 use std::sync::Arc;
-
-/// What a model tree row asks for.
-#[derive(Clone, Debug)]
-pub enum ModelAction {
-    /// Open (or reuse) a DAX tab with this text; run it when `run`.
-    Query { target: TabularTarget, text: String, run: bool },
-    /// Insert at the caret of the active DAX tab on the model, else open one.
-    Insert { target: TabularTarget, text: String },
-    Copy(String),
-    Refresh { target: TabularTarget },
-    ToggleHidden,
-    /// Open or close a tree node (`<key>/tables`, `<key>/t/<table>` …).
-    ToggleNode(String),
-    /// An Explore tab, seeded with a spec (a measure in Values, a column in Rows…).
-    Explore { target: TabularTarget, spec: Option<Box<cobalt_core::explore::ExploreSpec>> },
-}
 
 const MAX_HOVER_EXPR: usize = 600;
 

@@ -2,7 +2,7 @@
 # Drive the running Cobalt app through egui-agent-cli. Usage: scripts/agent-smoke.sh <shots_dir_windows_path>
 set -u
 SHOTS="${1:-C:/temp}"
-A() { egui-agent-cli --pipe cobalt.agent "$@"; }
+A() { egui-agent-cli --pipe "${COBALT_PIPE:-cobalt.agent}" "$@"; }
 J() { # invoke verb with args from a heredoc on stdin
   local verb="$1"; local args; args="$(cat)"; A invoke "$verb" --quiet --args "$args"; }
 shot() { A screenshot | python -c "

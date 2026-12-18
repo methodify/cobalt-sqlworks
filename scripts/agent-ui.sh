@@ -3,7 +3,7 @@
 # Usage: scripts/agent-ui.sh <shots windows path like C:/temp>
 set -u
 SHOTS="${1:-C:/temp}"
-A() { egui-agent-cli --pipe cobalt.agent "$@"; }
+A() { egui-agent-cli --pipe "${COBALT_PIPE:-cobalt.agent}" "$@"; }
 J() { local verb="$1"; local args; args="$(cat)"; A invoke "$verb" --quiet --args "$args"; }
 shot() { A screenshot | python "$(dirname "$0")/save_shot.py" "$SHOTS/$1.png"; }
 labels() { A snapshot | python "$(dirname "$0")/labels.py"; }

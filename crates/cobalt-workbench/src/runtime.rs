@@ -130,7 +130,7 @@ pub fn jdk_vendor(settings: &Settings) -> JdkVendor {
 }
 
 /// Inspect the runtime folder and the machine on a thread; the result lands in `status`.
-pub fn refresh_status(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &egui::Context) {
+pub fn refresh_status(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, host: &crate::host::Host) {
     if ui.status_pending {
         return;
     }
@@ -145,7 +145,7 @@ pub fn refresh_status(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths,
     }
     let jdk = settings.spark.java_home.clone().filter(|s| !s.trim().is_empty()).map(PathBuf::from);
     let (tx, rx) = crossbeam_channel::bounded(1);
-    let ctx = egui.clone();
+    let ctx = host.clone();
     ui.status_pending = true;
     ui.status_rx = Some(rx);
     std::thread::Builder::new()
@@ -159,7 +159,7 @@ pub fn refresh_status(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths,
         .ok();
 }
 
-fn spawn_job(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &egui::Context, kind: JobKind, steps: Vec<Step>) {
+fn spawn_job(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, host: &crate::host::Host, kind: JobKind, steps: Vec<Step>) {
     if ui.job.is_some() {
         return;
     }
@@ -176,7 +176,7 @@ fn spawn_job(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &e
     };
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = crossbeam_channel::unbounded::<JobEvent>();
-    let ctx = egui.clone();
+    let ctx = host.clone();
     let c2 = cancel.clone();
     std::thread::Builder::new()
         .name("runtime-install".into())
@@ -199,7 +199,7 @@ fn spawn_job(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &e
     ui.log_open = true;
 }
 
-fn spawn_libraries_job(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &egui::Context) {
+fn spawn_libraries_job(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, host: &crate::host::Host) {
     if ui.job.is_some() {
         return;
     }
@@ -212,7 +212,7 @@ fn spawn_libraries_job(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths
     let profile_roster = settings.spark.profile_packages;
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = crossbeam_channel::unbounded::<JobEvent>();
-    let ctx = egui.clone();
+    let ctx = host.clone();
     let c2 = cancel.clone();
     std::thread::Builder::new()
         .name("runtime-libraries".into())
@@ -275,12 +275,12 @@ fn spawn_libraries_job(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths
     ui.lib_cache = None;
 }
 
-pub fn action(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &egui::Context, a: RuntimeAction) -> Option<String> {
+pub fn action(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, host: &crate::host::Host, a: RuntimeAction) -> Option<String> {
     match a {
-        RuntimeAction::InstallLibraries => spawn_libraries_job(ui, settings, paths, egui),
-        RuntimeAction::Refresh => refresh_status(ui, settings, paths, egui),
-        RuntimeAction::Install => spawn_job(ui, settings, paths, egui, JobKind::Install, Step::ALL.to_vec()),
-        RuntimeAction::SmokeTest => spawn_job(ui, settings, paths, egui, JobKind::SmokeTest, vec![Step::Warm]),
+        RuntimeAction::InstallLibraries => spawn_libraries_job(ui, settings, paths, host),
+        RuntimeAction::Refresh => refresh_status(ui, settings, paths, host),
+        RuntimeAction::Install => spawn_job(ui, settings, paths, host, JobKind::Install, Step::ALL.to_vec()),
+        RuntimeAction::SmokeTest => spawn_job(ui, settings, paths, host, JobKind::SmokeTest, vec![Step::Warm]),
         RuntimeAction::Cancel => {
             if let Some(j) = &ui.job {
                 j.cancel.store(true, Ordering::Relaxed);
@@ -296,7 +296,7 @@ pub fn action(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &
                 Ok(()) => {
                     ui.last_result = Some(Ok(if engine(settings).is_sail() { format!("Removed the LakeSail environment under {}", d.root.display()) } else { format!("Removed {}", d.root.display()) }));
                     ui.last_smoke = None;
-                    refresh_status(ui, settings, paths, egui);
+                    refresh_status(ui, settings, paths, host);
                 }
                 Err(e) => return Some(format!("Could not remove the runtime: {e}")),
             }
@@ -310,7 +310,7 @@ pub fn action(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &
                 }
             }
             ui.last_result = Some(Ok("Lakehouse Files mirror cleared".into()));
-            refresh_status(ui, settings, paths, egui);
+            refresh_status(ui, settings, paths, host);
         }
         RuntimeAction::OpenFolder => {
             let d = dirs(settings, paths);
@@ -330,7 +330,7 @@ pub fn action(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &
 }
 
 /// Drain job and status events. Call once per frame.
-pub fn poll(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &egui::Context) {
+pub fn poll(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, host: &crate::host::Host) {
     if let Some(rx) = &ui.status_rx {
         if let Ok(st) = rx.try_recv() {
             ui.status = Some(st);
@@ -379,11 +379,11 @@ pub fn poll(ui: &mut RuntimeUi, settings: &Settings, paths: &AppPaths, egui: &eg
             }
         }
         if !finished {
-            egui.request_repaint_after(std::time::Duration::from_millis(250));
+            host.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
     if finished {
         ui.job = None;
-        refresh_status(ui, settings, paths, egui);
+        refresh_status(ui, settings, paths, host);
     }
 }

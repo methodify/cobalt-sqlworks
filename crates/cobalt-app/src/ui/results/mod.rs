@@ -11,6 +11,7 @@ pub mod grid;
 pub mod profile;
 pub mod viewer;
 
+pub use cobalt_workbench::actions::ResultsAction;
 use crate::copy::CopyKind;
 use crate::state::{EditorTab, ResultsTab, RunViewState, Selection};
 use crate::ui::theme::Theme;
@@ -21,66 +22,6 @@ use cobalt_results::CellFormatter;
 use egui::{Pos2, RichText, Ui, Vec2};
 use egui_phosphor::regular as icons;
 use grid::GridAction;
-
-/// Requests bubbled up to the app layer.
-#[derive(Debug, Clone)]
-pub enum ResultsAction {
-    FetchMore { rows: Option<u64> },
-    /// Edit Data: transform the selected cells.
-    TransformCells { set: usize, transform: crate::editq::Transform },
-    /// Load the result's table links (foreign keys both ways) if not loaded yet.
-    LoadLinks { set: usize },
-    /// Open a referenced or related row in a new tab.
-    OpenLink { set: usize, row: usize, link: rowform::LinkKind },
-    /// Top values: keep only (or hide) rows with this display value in `column`.
-    TopValueFilter { set: usize, column: usize, value: String, exclude: bool },
-    /// The filter builder: filter the grid, or write the conditions into the query and run it.
-    ApplyBuilder { set: usize, to_query: bool },
-    /// The run history strip: show an earlier run, star or forget one (`None` = the current run).
-    ShowPastRun(usize),
-    StarRun(Option<usize>),
-    ForgetPastRun(usize),
-    /// The number format of columns (by name) of a result set; `None` = the engine's text.
-    SetFormat { set: usize, columns: Vec<String>, format: Option<cobalt_core::NumberFormat> },
-    /// A capped Spark result: run the same text again without the row cap.
-    RerunUncapped,
-    Cancel,
-    Copy { set: usize, kind: CopyKind },
-    Export { set: usize, selection_only: bool },
-    ApplyView { set: usize, spec: cobalt_results::ViewSpec },
-    OpenViewer { set: usize, row: usize, col: usize },
-    /// The viewer in record mode for one row (every column, one per line).
-    OpenRecord { set: usize, row: usize, col: usize },
-    JumpToLine(u32),
-    PopOut { set: usize },
-    /// Totals row under the headers (None removes it).
-    SetTotals { set: usize, kind: Option<crate::state::TotalKind> },
-    /// Column profile window for the set.
-    Profile { set: usize },
-    /// Read the chart's pixels on the next frame: to the clipboard, a PNG file, or a cell's outputs.
-    CaptureChart { set: usize, purpose: crate::state::CapturePurpose },
-    /// Pin the result set (its query, connection and chart) as a dashboard tile.
-    PinToDashboard { set: usize },
-    /// Write the set (or selection) to a temporary .xlsx and open it with the system's app.
-    OpenInExcel { set: usize, selection_only: bool },
-    /// Load the set (or selection) into a table on a connected tab's database.
-    SaveAsTable { set: usize, selection_only: bool },
-    /// Open a Local query tab over this result set (`SELECT * FROM <its table> LIMIT 100`).
-    QueryLocally { set: usize },
-    /// The Explore builder over this result set's local table.
-    ExploreLocally { set: usize },
-    /// The Diff setup with this result set's table as A.
-    DiffLocally { set: usize },
-    /// Edit Data on the set (a single-table SELECT on a file connection).
-    EditBegin { set: usize },
-    EditSave { set: usize },
-    /// Drop the staged changes; `off` also leaves Edit Data.
-    EditDiscard { set: usize, off: bool },
-    /// Persist this result set as `scratch.<name>` (back next session).
-    SaveLocally { set: usize },
-    /// A text cell (a query's command text) in a new query tab on the same connection.
-    OpenCellAsQuery { set: usize, row: usize, col: usize },
-}
 
 pub struct ResultsArgs<'a> {
     pub tab: &'a mut EditorTab,

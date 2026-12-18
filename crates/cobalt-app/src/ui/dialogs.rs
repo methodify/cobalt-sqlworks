@@ -1327,7 +1327,7 @@ pub fn show(ctx: &egui::Context, f: &mut Frame<'_>) {
                         let name = info.asset.as_ref().map(|a| a.name.clone()).unwrap_or_default();
                         f.state.update_download = Some(crate::update::UpdateDownload { version: version.clone(), name, when, progress: progress.clone() });
                         f.state.pending_installer = None;
-                        crate::update::spawn_download(f.cx.session, f.cx.egui.clone(), &info, f.cx.paths.local_data_dir.join("updates"), progress);
+                        crate::update::spawn_download(f.cx.session, f.cx.host.clone(), &info, f.cx.paths.local_data_dir.join("updates"), progress);
                         if when == InstallWhen::OnExit {
                             f.cx.toast(ToastKind::Info, format!("Downloading Cobalt {version}; the installer starts when you close Cobalt."));
                         }

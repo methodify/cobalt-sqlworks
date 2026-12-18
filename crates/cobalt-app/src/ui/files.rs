@@ -4,6 +4,7 @@
 //! notebook editor, a query in a preview tab); the context menu offers the kind's verbs. The
 //! folder is remembered between sessions.
 
+pub use cobalt_workbench::actions::{FileKind, FilesAction};
 use crate::drop::DropAction;
 use crate::state::{AppState, FilesState};
 use crate::ui::theme::Theme;
@@ -15,116 +16,6 @@ use std::path::{Path, PathBuf};
 /// A file dragged out of the sidebar (dropped on an editor group, it opens there).
 #[derive(Clone, Debug)]
 pub struct DragFile(pub PathBuf);
-
-pub enum FilesAction {
-    PickRoot,
-    /// This folder becomes the root (a subfolder, or the parent through the Up button).
-    SetRoot(PathBuf),
-    /// Forget the root: back to the empty sidebar with Open folder….
-    CloseRoot,
-    Refresh,
-    /// Open the file as what it is; `preview` = reuse / mark a preview tab (a single click).
-    Open(PathBuf, bool),
-    /// Open the file's text in a query tab whatever its kind.
-    OpenText(PathBuf),
-    NewFile(PathBuf),
-    NewNotebook(PathBuf),
-    Reveal(PathBuf),
-    /// A data file or a Delta folder as a local table (a Local tab over it).
-    Query(PathBuf),
-    /// The import dialog on the active connection with this file.
-    Import(PathBuf),
-}
-
-/// What a row is, from its name, extension and (database files) header: the kind the drop
-/// path would act on, plus the text kinds the sidebar opens as plain text.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FileKind {
-    Folder,
-    Drop(DropAction),
-    /// `.md`, `.toml`, `.xml` and the like: opened as text.
-    Text,
-    /// Listed only with "every file" on; opens as text.
-    Other,
-}
-
-const TEXT_EXTENSIONS: &[&str] = &["md", "toml", "xml", "yaml", "yml", "ini", "log", "cfg"];
-
-impl FileKind {
-    pub fn of(path: &Path, is_dir: bool) -> FileKind {
-        if is_dir {
-            return if path.join("_delta_log").is_dir() { FileKind::Drop(DropAction::DeltaFolder) } else { FileKind::Folder };
-        }
-        match crate::drop::classify_shallow(path) {
-            DropAction::Unsupported => {
-                let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
-                if TEXT_EXTENSIONS.contains(&ext.as_str()) { FileKind::Text } else { FileKind::Other }
-            }
-            other => FileKind::Drop(other),
-        }
-    }
-
-    /// The row's detail text.
-    pub fn label(&self, path: &Path) -> &'static str {
-        let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
-        match self {
-            FileKind::Folder => "",
-            FileKind::Text => "text",
-            FileKind::Other => "",
-            FileKind::Drop(d) => match d {
-                DropAction::Query { kind, .. } => match kind {
-                    crate::drop::QueryKind::Spark => "Spark SQL",
-                    crate::drop::QueryKind::Dax => "DAX",
-                    crate::drop::QueryKind::Local => "local SQL",
-                    _ => if ext == "txt" { "text" } else { "SQL" },
-                },
-                DropAction::Plan => "plan",
-                DropAction::Notebook => "notebook",
-                DropAction::PythonNotebook => "Python",
-                DropAction::Dashboard => "dashboard",
-                DropAction::Explore => "Explore",
-                DropAction::Import => "Excel",
-                DropAction::LocalTable => crate::drop::data_label(&ext),
-                DropAction::SqliteDb => "SQLite database",
-                DropAction::DuckDb => "DuckDB database",
-                DropAction::Connections => "connections",
-                DropAction::AdsSettings => "ADS settings",
-                DropAction::DeltaFolder => "Delta table",
-                DropAction::Folder => "",
-                DropAction::Unsupported => "",
-            },
-        }
-    }
-
-    pub fn icon(&self) -> &'static str {
-        match self {
-            FileKind::Folder => icons::FOLDER_SIMPLE,
-            FileKind::Text | FileKind::Other => icons::FILE_TEXT,
-            FileKind::Drop(d) => match d {
-                DropAction::Query { .. } => icons::FILE_SQL,
-                DropAction::Plan => icons::TREE_STRUCTURE,
-                DropAction::Notebook => icons::NOTEBOOK,
-                DropAction::PythonNotebook => icons::FILE_PY,
-                DropAction::Dashboard => icons::SQUARES_FOUR,
-                DropAction::Explore => icons::ROWS,
-                DropAction::Import => icons::MICROSOFT_EXCEL_LOGO,
-                DropAction::LocalTable => icons::TABLE,
-                DropAction::SqliteDb | DropAction::DuckDb => icons::DATABASE,
-                DropAction::Connections | DropAction::AdsSettings => icons::PLUGS,
-                DropAction::DeltaFolder => icons::FOLDER_OPEN,
-                DropAction::Folder => icons::FOLDER_SIMPLE,
-                DropAction::Unsupported => icons::FILE,
-            },
-        }
-    }
-
-    fn is_data(&self) -> bool {
-        matches!(self, FileKind::Drop(DropAction::LocalTable | DropAction::DeltaFolder))
-    }
-    fn is_text(&self) -> bool {
-        matches!(self, FileKind::Text | FileKind::Other | FileKind::Drop(DropAction::Query { .. }))
-    }
-}
 
 pub fn show(ui: &mut Ui, state: &mut AppState, theme: &Theme) -> Vec<FilesAction> {
     let mut actions = Vec::new();

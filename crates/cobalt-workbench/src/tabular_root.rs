@@ -95,7 +95,7 @@ pub fn load_catalogs(state: &mut AppState, cx: &Ctx, id: uuid::Uuid, force: bool
     };
     state.tabular.catalogs.insert(id, Loadable::Loading);
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let target = profile.target.clone();
     cx.session.spawn(async move {
         let result = match crate::session::tabular::connect(&auth, &target).await {
@@ -106,7 +106,7 @@ pub fn load_catalogs(state: &mut AppState, cx: &Ctx, id: uuid::Uuid, force: bool
             Err(e) => Err(e),
         };
         let _ = tx.send(FabricEvent::TabularCatalogs { profile: id, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -132,7 +132,7 @@ pub fn test_profile(state: &mut AppState, cx: &Ctx, profile: TabularProfile, pas
         *test = Some(Loadable::Loading);
     }
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let target = profile.target.clone();
     let id = profile.id;
     cx.session.spawn(async move {
@@ -148,7 +148,7 @@ pub fn test_profile(state: &mut AppState, cx: &Ctx, profile: TabularProfile, pas
             Err(e) => Err(e),
         };
         let _ = tx.send(FabricEvent::TabularTest { profile: id, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 

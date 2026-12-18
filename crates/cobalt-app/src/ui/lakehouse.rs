@@ -3,33 +3,12 @@
 //! and Files (listed live from OneLake with sizes; pull a folder to the local mirror, drop the
 //! local copy, insert a read cell). Nothing is synced unless asked.
 
+pub use cobalt_workbench::actions::LakehouseAction;
 use crate::state::{AppState, LakehousePane};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::{icon_button, section_title, tree_row, TreeRow};
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icons;
-
-pub enum LakehouseAction {
-    /// Show another lakehouse of the notebook's workspace in the pane.
-    Select(String),
-    /// Make the shown lakehouse the active notebook's default.
-    MakeDefault(String),
-    Refresh,
-    ExpandFiles(String),
-    /// `(lakehouse name, table entry `t` or `schema/t`)`
-    Mount(String, String),
-    /// The table read from OneLake by the local engine (no Spark): `(lakehouse name, entry)`.
-    QueryLocally(String, String),
-    /// Session-catalog spelling of the shadow (`lh.t` or `lh__schema.t`).
-    Discard(String),
-    Restore(String),
-    /// `sync_files(paths=[rel])` on the shown lakehouse.
-    Pull(String),
-    /// `clear_mirror(paths=[rel])` on the shown lakehouse.
-    RemoveLocal(String),
-    /// A new code cell with this source in the active notebook.
-    InsertCell(String),
-}
 
 pub fn fmt_bytes(n: u64) -> String {
     let f = n as f64;

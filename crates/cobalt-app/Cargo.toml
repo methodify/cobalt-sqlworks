@@ -15,7 +15,7 @@ path = "src/main.rs"
 default = []
 # Dev only: compile the egui_agent control channel in (`--features agent`; inert unless
 # COBALT_AGENT=1). Release builds never include it.
-agent = ["dep:egui_agent", "dep:egui_agent_macros"]
+agent = ["dep:egui_agent", "dep:egui_agent_macros", "cobalt-workbench/agent"]
 
 [dependencies]
 sha2.workspace = true
@@ -37,6 +37,7 @@ cobalt-fabric.workspace = true
 cobalt-tabular.workspace = true
 cobalt-notebook.workspace = true
 cobalt-runtime.workspace = true
+cobalt-workbench.workspace = true
 egui_commonmark = { version = "0.26", default-features = false, features = ["pulldown_cmark"] }
 tiny_http.workspace = true
 base64.workspace = true

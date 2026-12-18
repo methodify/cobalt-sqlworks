@@ -6,32 +6,11 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 mod app;
+// the UI-free core, re-exported so `crate::state::…` paths read the same in both crates
+pub use cobalt_workbench::{actions, copy, dashboard, delta_schema, drop, editor_core, editor_text, editq, exploreq, fabric, font_packs, host, instance, kernel, layout, localq, notebook, onelake_tokens, ops, runtime, sail_catalog, session, sparkq, state, studio, tabular_root, tabularq, update};
 mod commands;
-mod copy;
-mod fabric;
-mod studio;
 mod gpu;
-mod instance;
-mod kernel;
-mod layout;
-mod delta_schema;
-mod onelake_tokens;
-mod sail_catalog;
-mod notebook;
-mod ops;
-mod runtime;
-mod session;
-mod sparkq;
-mod tabularq;
-mod exploreq;
-mod editq;
-mod tabular_root;
-mod dashboard;
-mod drop;
 mod fonts;
-mod localq;
-mod state;
-mod update;
 mod ui;
 #[cfg(feature = "agent")]
 mod agent;
@@ -131,7 +110,7 @@ fn main() -> eframe::Result {
         native_options,
         Box::new(move |cc| {
             let mut app = app::CobaltApp::new(cc);
-            instance.bind(cc.egui_ctx.clone());
+            instance.bind(app.host.clone());
             app.instance = Some(instance);
             #[cfg(feature = "agent")]
             {

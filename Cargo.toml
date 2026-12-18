@@ -18,6 +18,7 @@ members = [
     "crates/cobalt-tabular",
     "crates/cobalt-notebook",
     "crates/cobalt-runtime",
+    "crates/cobalt-workbench",
     "crates/cobalt-app",
     "tools/cobalt-uia",
 ]
@@ -49,6 +50,7 @@ cobalt-tabular = { path = "crates/cobalt-tabular" }
 cobalt-plan = { path = "crates/cobalt-plan" }
 cobalt-notebook = { path = "crates/cobalt-notebook" }
 cobalt-runtime = { path = "crates/cobalt-runtime" }
+cobalt-workbench = { path = "crates/cobalt-workbench" }
 
 # --- UI (all must track the same egui) ---
 egui = "0.37"

@@ -8,7 +8,7 @@ use cobalt_auth::provider::{admin_consent_url, missing_fabric_scopes, FABRIC_API
 use cobalt_auth::EntraAccount;
 use cobalt_core::*;
 use cobalt_fabric::{Capacity, FabricClient, FabricError, SqlItem, SqlItemKind, SqlTarget, Workspace};
-use crate::ui::servers::TreeAction;
+use crate::actions::TreeAction;
 use cobalt_store::FabricPin;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
@@ -220,7 +220,7 @@ pub enum FabricAction {
     /// An Explore (pivot builder) tab on a semantic model.
     Explore { item_id: String },
     /// An action from a model explorer row.
-    Model(crate::ui::model_tree::ModelAction),
+    Model(crate::actions::ModelAction),
     /// Fabric Studio: every item of a workspace (None = every workspace) as a result set.
     Inventory { workspace: Option<String> },
     /// Fabric Studio: what the workspace's items use, from their definitions.
@@ -367,7 +367,7 @@ pub fn action(state: &mut AppState, cx: &Ctx, a: FabricAction) {
         },
         FabricAction::CopyConnectionString { item_id } => match state.fabric.details.get(&item_id).and_then(|d| d.get()) {
             Some(t) => {
-                cx.egui.copy_text(format!("Server={};Database={};Authentication=Active Directory Interactive;Encrypt=True", t.server, t.database));
+                cx.host.copy_text(format!("Server={};Database={};Authentication=Active Directory Interactive;Encrypt=True", t.server, t.database));
                 cx.toast(ToastKind::Success, "Connection string copied.");
             }
             None => {
@@ -435,8 +435,8 @@ pub fn action(state: &mut AppState, cx: &Ctx, a: FabricAction) {
 }
 
 /// A model explorer row's request.
-pub fn model_action(state: &mut AppState, cx: &Ctx, a: crate::ui::model_tree::ModelAction) {
-    use crate::ui::model_tree::ModelAction as M;
+pub fn model_action(state: &mut AppState, cx: &Ctx, a: crate::actions::ModelAction) {
+    use crate::actions::ModelAction as M;
     match a {
         M::Query { target, text, run } => {
             crate::tabularq::open_query(state, cx, target, text, run);
@@ -446,7 +446,7 @@ pub fn model_action(state: &mut AppState, cx: &Ctx, a: crate::ui::model_tree::Mo
         }
         M::Insert { target, text } => crate::tabularq::insert_or_open(state, cx, target, &text),
         M::Copy(s) => {
-            cx.egui.copy_text(s);
+            cx.host.copy_text(s);
             cx.toast(ToastKind::Success, "Copied.");
         }
         M::Refresh { target } => crate::tabularq::load_catalog(state, cx, &target, true),
@@ -525,18 +525,18 @@ fn try_silent_adopt(state: &mut AppState, cx: &Ctx) {
     }
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     cx.session.spawn(async move {
         for id in candidates {
             if let Ok(Some(ts)) = resolver.resource_token_silent(id, FABRIC_API_RESOURCE, tenant.as_deref()).await {
                 let _ = tx.send(FabricEvent::SignedIn { slot: id, account: ts.account, scope: ts.access.scope });
-                egui.request_repaint();
+                host.request_repaint();
                 return;
             }
         }
         let _ = tx.send(FabricEvent::NeedSignIn);
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -568,10 +568,10 @@ pub fn sign_in(state: &mut AppState, cx: &Ctx) {
         cancel: cancel.clone(),
         started: Instant::now(),
     };
-    let prompter = UiPrompter { cancel, device, url, egui: cx.egui.clone() };
+    let prompter = UiPrompter { cancel, device, url, host: cx.host.clone() };
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     let force = std::mem::take(&mut state.fabric.force_interactive);
     cx.session.spawn(async move {
@@ -585,7 +585,7 @@ pub fn sign_in(state: &mut AppState, cx: &Ctx) {
             Err(e) => FabricEvent::SignInFailed(format!("{e}")),
         };
         let _ = tx.send(ev);
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -615,10 +615,10 @@ pub fn grant_permissions(state: &mut AppState, cx: &Ctx) {
         cancel: cancel.clone(),
         started: Instant::now(),
     };
-    let prompter = UiPrompter { cancel, device, url, egui: cx.egui.clone() };
+    let prompter = UiPrompter { cancel, device, url, host: cx.host.clone() };
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     cx.session.spawn(async move {
         let r = resolver.interactive_token(slot, FABRIC_API_RESOURCE, tenant.as_deref(), hint.as_deref(), true, &prompter).await;
@@ -627,7 +627,7 @@ pub fn grant_permissions(state: &mut AppState, cx: &Ctx) {
             Err(e) => FabricEvent::SignInFailed(format!("{e}")),
         };
         let _ = tx.send(ev);
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -673,7 +673,7 @@ pub fn load_workspaces(state: &mut AppState, cx: &Ctx) {
     }
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     cx.session.spawn(async move {
         let ev = match token(&resolver, slot, tenant.as_deref()).await {
@@ -685,7 +685,7 @@ pub fn load_workspaces(state: &mut AppState, cx: &Ctx) {
             Err(Some(e)) => FabricEvent::Workspaces(Err(e)),
         };
         let _ = tx.send(ev);
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -719,7 +719,7 @@ pub fn inventory(state: &mut AppState, cx: &Ctx, workspace: Option<String>) {
     cx.toast(ToastKind::Info, format!("{title}: listing items…"));
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     cx.session.spawn(async move {
         let result = async {
@@ -745,7 +745,7 @@ pub fn inventory(state: &mut AppState, cx: &Ctx, workspace: Option<String>) {
             Err(e) => (Err(e), String::new()),
         };
         let _ = tx.send(FabricEvent::Report { title, note, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -777,7 +777,7 @@ pub fn lineage(state: &mut AppState, cx: &Ctx, workspace: String) {
     cx.toast(ToastKind::Info, format!("{title}: reading item definitions…"));
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     cx.session.spawn(async move {
         let result = async {
@@ -793,13 +793,13 @@ pub fn lineage(state: &mut AppState, cx: &Ctx, workspace: String) {
             let total = readable.len();
             let mut done = 0usize;
             let _ = tx.send(FabricEvent::StudioProgress { title: title.clone(), done, total });
-            egui.request_repaint();
+            host.request_repaint();
             for chunk in readable.chunks(8) {
                 // a definition is a long-running operation; one that hangs doesn't hold the rest
                 let defs = futures_util::future::join_all(chunk.iter().map(|i| tokio::time::timeout(std::time::Duration::from_secs(90), client.get_item_definition(&ws.id, &i.id, None)))).await;
                 done += chunk.len();
                 let _ = tx.send(FabricEvent::StudioProgress { title: title.clone(), done, total });
-                egui.request_repaint();
+                host.request_repaint();
                 for (i, d) in chunk.iter().zip(defs) {
                     let d = d.unwrap_or_else(|_| Err(FabricError::Decode("no answer within 90 seconds".into())));
                     match d {
@@ -825,7 +825,7 @@ pub fn lineage(state: &mut AppState, cx: &Ctx, workspace: String) {
             Err(e) => (Err(e), String::new()),
         };
         let _ = tx.send(FabricEvent::Report { title, note, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -846,13 +846,13 @@ fn drift(state: &mut AppState, cx: &Ctx, item_id: &str, target: SqlTarget) {
     state.fabric.drift.insert(item_id.to_string(), DriftJob { title, profile: pid, database, delta: None, sql: None, requested: false, started: Instant::now() });
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     let (ws, lh, name, id) = (item.workspace_id.clone(), item.id.clone(), item.display_name.clone(), item_id.to_string());
     cx.session.spawn(async move {
         let result = delta_catalog(&resolver, slot, tenant.as_deref(), &ws, &lh, &name).await.map(|(c, _)| Arc::new(c));
         let _ = tx.send(FabricEvent::DriftDelta { item_id: id, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
     studio_tick(state, cx);
 }
@@ -912,14 +912,14 @@ pub fn load_capacities(state: &mut AppState, cx: &Ctx) {
     let Some(slot) = state.fabric.slot else { return };
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     cx.session.spawn(async move {
         if let Ok((tok, _)) = token(&resolver, slot, tenant.as_deref()).await {
             match FabricClient::new(tok).list_capacities().await {
                 Ok(caps) => {
                     let _ = tx.send(FabricEvent::Capacities(caps));
-                    egui.request_repaint();
+                    host.request_repaint();
                 }
                 Err(e) => tracing::info!(error = %e, "capacity names unavailable (Capacity.Read.All not granted?)"),
             }
@@ -932,7 +932,7 @@ pub fn load_items(state: &mut AppState, cx: &Ctx, workspace_id: &str) {
     state.fabric.items.insert(workspace_id.to_string(), Loadable::Loading);
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     let ws = workspace_id.to_string();
     state.fabric.notebooks.insert(workspace_id.to_string(), Loadable::Loading);
@@ -975,7 +975,7 @@ pub fn load_items(state: &mut AppState, cx: &Ctx, workspace_id: &str) {
         let _ = tx.send(FabricEvent::Items { workspace_id: ws.clone(), result });
         let _ = tx.send(FabricEvent::Notebooks { workspace_id: ws.clone(), result: notebooks });
         let _ = tx.send(FabricEvent::SemanticModels { workspace_id: ws, result: models });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -1015,7 +1015,7 @@ pub fn open_notebook(state: &mut AppState, cx: &Ctx, item_id: &str, copy: bool) 
     state.fabric.opening.insert(item.id.clone());
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     cx.session.spawn(async move {
         let result = match token(&resolver, slot, tenant.as_deref()).await {
@@ -1030,7 +1030,7 @@ pub fn open_notebook(state: &mut AppState, cx: &Ctx, item_id: &str, copy: bool) 
             Err(Some(e)) => Err(e),
         };
         let _ = tx.send(FabricEvent::NotebookDefinition { item, copy, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -1051,7 +1051,7 @@ pub fn load_pane_tables(state: &mut AppState, cx: &Ctx, workspace_id: &str, lake
     let Some(slot) = state.fabric.slot else { return };
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     let (ws, lh) = (workspace_id.to_string(), lakehouse_id.to_string());
     cx.session.spawn(async move {
@@ -1064,7 +1064,7 @@ pub fn load_pane_tables(state: &mut AppState, cx: &Ctx, workspace_id: &str, lake
             Err(e) => (Err(e), ""),
         };
         let _ = tx.send(FabricEvent::PaneTables { lakehouse_id: lh, result, source, elapsed_ms: started.elapsed().as_millis() as u64 });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -1114,7 +1114,7 @@ pub fn load_spark_catalog(state: &mut AppState, cx: &Ctx, workspace_id: &str, la
     }
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     let (ws, lh, name) = (workspace_id.to_string(), lakehouse_id.to_string(), lakehouse_name.to_string());
     cx.session.spawn(async move {
@@ -1123,7 +1123,7 @@ pub fn load_spark_catalog(state: &mut AppState, cx: &Ctx, workspace_id: &str, la
         let source = result.as_ref().map(|(_, s)| *s).unwrap_or("");
         let result = result.map(|(c, _)| std::sync::Arc::new(c));
         let _ = tx.send(FabricEvent::SparkCatalog { lakehouse_id: lh, result, source, elapsed_ms: started.elapsed().as_millis() as u64 });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -1132,7 +1132,7 @@ pub fn load_pane_files(state: &mut AppState, cx: &Ctx, workspace_id: &str, lakeh
     let Some(slot) = state.fabric.slot else { return };
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     let (ws, lh, rel) = (workspace_id.to_string(), lakehouse_id.to_string(), rel.trim_matches('/').to_string());
     cx.session.spawn(async move {
@@ -1142,7 +1142,7 @@ pub fn load_pane_files(state: &mut AppState, cx: &Ctx, workspace_id: &str, lakeh
             Err(e) => Err(e),
         };
         let _ = tx.send(FabricEvent::PaneFiles { lakehouse_id: lh, path: rel, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -1159,7 +1159,7 @@ pub fn open_notebook_again(state: &mut AppState, cx: &Ctx, item_id: &str, copy: 
     state.fabric.opening.insert(item.id.clone());
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     cx.session.spawn(async move {
         let result = match token(&resolver, slot, tenant.as_deref()).await {
@@ -1174,7 +1174,7 @@ pub fn open_notebook_again(state: &mut AppState, cx: &Ctx, item_id: &str, copy: 
             Err(Some(e)) => Err(e),
         };
         let _ = tx.send(FabricEvent::NotebookDefinition { item, copy, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -1204,7 +1204,7 @@ pub fn save_notebook(state: &mut AppState, cx: &Ctx, idx: usize) {
     let tab = t.id;
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     let (ws, id) = (fi.item.workspace_id.clone(), fi.item.id.clone());
     cx.session.spawn(async move {
@@ -1214,24 +1214,24 @@ pub fn save_notebook(state: &mut AppState, cx: &Ctx, idx: usize) {
             Err(Some(e)) => Err(e),
         };
         let _ = tx.send(FabricEvent::NotebookSaved { tab, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
 /// Get (interactively if needed) the OneLake token a Fabric-bound Spark session relies on, then
 /// report through `FabricEvent::OneLakeToken` so the kernel can start.
 pub fn prepare_onelake(state: &mut AppState, cx: &Ctx, slot: ProfileId) {
-    let prompter = ops::UiPrompter { cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)), device: Arc::new(parking_lot::Mutex::new(None)), url: Arc::new(parking_lot::Mutex::new(None)), egui: cx.egui.clone() };
+    let prompter = ops::UiPrompter { cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)), device: Arc::new(parking_lot::Mutex::new(None)), url: Arc::new(parking_lot::Mutex::new(None)), host: cx.host.clone() };
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     let hint = state.fabric.account.as_ref().map(|a| a.username.clone());
     state.flash("Checking OneLake access…");
     cx.session.spawn(async move {
         let result = ops::onelake_storage_token(resolver, slot, tenant, hint, prompter).await.map(|_| ());
         let _ = tx.send(FabricEvent::OneLakeToken(result));
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -1265,7 +1265,7 @@ pub fn load_detail(state: &mut AppState, cx: &Ctx, item_id: &str) {
     state.fabric.details.insert(item_id.to_string(), Loadable::Loading);
     let resolver = cx.resolver.clone();
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let tenant = tenant_hint(cx);
     let id = item_id.to_string();
     cx.session.spawn(async move {
@@ -1275,7 +1275,7 @@ pub fn load_detail(state: &mut AppState, cx: &Ctx, item_id: &str) {
             Err(Some(e)) => Err(e),
         };
         let _ = tx.send(FabricEvent::Detail { item_id: id, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -1548,7 +1548,7 @@ pub fn on_event(state: &mut AppState, cx: &Ctx, ev: FabricEvent) {
             match result {
                 Ok(()) => {
                     let fs = crate::kernel::FabricStart { fabric, resolver: cx.resolver.clone(), handle: cx.session.handle() };
-                    match crate::kernel::start(&mut state.kernel, cx.settings, cx.paths, cx.egui, Some(fs)) {
+                    match crate::kernel::start(&mut state.kernel, cx.settings, cx.paths, cx.host, Some(fs)) {
                         Ok(()) => {}
                         Err(crate::kernel::StartError::NotProvisioned) => cx.toast(ToastKind::Warning, "The local Spark runtime is not installed (Settings › Spark runtime)."),
                         Err(crate::kernel::StartError::NoJar) => cx.toast(ToastKind::Error, "The OneLake catalog jar is missing from the runtime environment; reinstall under Settings › Spark runtime."),

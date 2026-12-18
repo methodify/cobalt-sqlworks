@@ -356,7 +356,7 @@ pub fn import_file_into_connection(state: &mut AppState, cx: &Ctx, idx: usize) {
 pub fn save_scratch(state: &mut AppState, cx: &Ctx, from: crate::state::ScratchFrom, name: String) {
     let engine = Arc::clone(cx.local);
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     match from {
         crate::state::ScratchFrom::Result { tab_index, set } => {
             let Some(rs) = state.tabs.get(tab_index).and_then(|t| t.run.as_ref()).and_then(|r| r.result_sets.get(set)).map(|v| Arc::clone(&v.rs)) else { return };
@@ -367,7 +367,7 @@ pub fn save_scratch(state: &mut AppState, cx: &Ctx, from: crate::state::ScratchF
             cx.session.spawn(async move {
                 let result = engine.save_scratch(&name, rs).await.map(|i| i.name);
                 let _ = tx.send(crate::fabric::FabricEvent::LocalScratch { result });
-                egui.request_repaint();
+                host.request_repaint();
             });
         }
         crate::state::ScratchFrom::Table(table) => {
@@ -378,7 +378,7 @@ pub fn save_scratch(state: &mut AppState, cx: &Ctx, from: crate::state::ScratchF
             cx.session.spawn(async move {
                 let result = engine.copy_to_scratch(&name, &table).await.map(|i| i.name);
                 let _ = tx.send(crate::fabric::FabricEvent::LocalScratch { result });
-                egui.request_repaint();
+                host.request_repaint();
             });
         }
     }
@@ -404,11 +404,11 @@ pub fn register_onelake(state: &mut AppState, cx: &Ctx, workspace_id: &str, lake
     };
     let engine = Arc::clone(cx.local);
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let resolver = Arc::clone(cx.resolver);
     let tenant = cx.settings.connections.entra_default_tenant.clone();
     let hint = state.fabric.account.as_ref().map(|a| a.username.clone());
-    let prompter = ops::UiPrompter { cancel: Arc::new(AtomicBool::new(false)), device: Arc::new(parking_lot::Mutex::new(None)), url: Arc::new(parking_lot::Mutex::new(None)), egui: egui.clone() };
+    let prompter = ops::UiPrompter { cancel: Arc::new(AtomicBool::new(false)), device: Arc::new(parking_lot::Mutex::new(None)), url: Arc::new(parking_lot::Mutex::new(None)), host: host.clone() };
     cx.toast(ToastKind::Info, format!("Opening {label} from OneLake…"));
     cx.session.spawn(async move {
         let result = match ops::onelake_token(resolver, slot, tenant, hint, prompter).await {
@@ -416,7 +416,7 @@ pub fn register_onelake(state: &mut AppState, cx: &Ctx, workspace_id: &str, lake
             Err(e) => Err(e),
         };
         let _ = tx.send(crate::fabric::FabricEvent::LocalOneLake { result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -533,7 +533,7 @@ pub fn run_on(t: &mut EditorTab, cx: &Ctx, mode: RunMode) {
     let engine = Arc::clone(cx.local);
     let session = cx.session.emitter();
     let cap = if uncapped { u64::MAX } else { cx.settings.execution.row_cap.max(1) };
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     cx.session.emit(Event::RunStarted { tab, run: run_id, batches: statements.len() });
     if plan {
         // the engine's logical and physical plan, as text in Messages
@@ -557,7 +557,7 @@ pub fn run_on(t: &mut EditorTab, cx: &Ctx, mode: RunMode) {
             };
             session.emit(Event::BatchDone { tab, run: run_id, batch: 0, error, elapsed: started.elapsed() });
             session.emit(Event::RunDone { tab, run: run_id, cancelled: false, failed, elapsed: started.elapsed(), total_rows: 0 });
-            egui.request_repaint();
+            host.request_repaint();
         });
         return;
     }
@@ -639,7 +639,7 @@ pub fn run_on(t: &mut EditorTab, cx: &Ctx, mode: RunMode) {
                             break;
                         }
                         rows += n;
-                        egui.request_repaint();
+                        host.request_repaint();
                         if rows >= cap {
                             // the row cap: pause until "fetch more" or cancel
                             rs.set_state(RunState::Paused);
@@ -684,7 +684,7 @@ pub fn run_on(t: &mut EditorTab, cx: &Ctx, mode: RunMode) {
         }
         engine.sync_from_context().await;
         session.emit(Event::RunDone { tab, run: run_id, cancelled, failed, elapsed: started.elapsed(), total_rows });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 

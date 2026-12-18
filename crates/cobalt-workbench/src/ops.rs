@@ -4,9 +4,9 @@
 use crate::copy::{self, CopyKind};
 use crate::session::{Command, MetadataRequest, SessionManager};
 use crate::state::*;
-use crate::ui::editor::{byte_to_char, char_to_byte};
-use crate::ui::results::ResultsAction;
-use crate::ui::servers::TreeAction;
+use crate::editor_text::{byte_to_char, char_to_byte};
+use crate::actions::ResultsAction;
+use crate::actions::TreeAction;
 use cobalt_auth::{CredentialResolver, Prompter, SecretStore};
 use cobalt_core::*;
 use cobalt_store::{AppPaths, HistoryQuery, HistoryStatus, NewHistoryEntry, Store, TabSnapshot};
@@ -31,7 +31,7 @@ pub struct Ctx<'a> {
     pub auth_tx: &'a Sender<AuthDone>,
     pub export_tx: &'a Sender<ExportDone>,
     pub fabric_tx: &'a Sender<crate::fabric::FabricEvent>,
-    pub egui: &'a egui::Context,
+    pub host: &'a crate::host::Host,
     pub toasts: &'a RefCell<Vec<(ToastKind, String)>>,
     /// The local query engine.
     pub local: &'a Arc<cobalt_local::Engine>,
@@ -248,7 +248,7 @@ pub(crate) struct UiPrompter {
     pub(crate) cancel: Arc<AtomicBool>,
     pub(crate) device: Arc<parking_lot::Mutex<Option<(String, String)>>>,
     pub(crate) url: Arc<parking_lot::Mutex<Option<String>>>,
-    pub(crate) egui: egui::Context,
+    pub(crate) host: crate::host::Host,
 }
 
 impl Prompter for UiPrompter {
@@ -258,11 +258,11 @@ impl Prompter for UiPrompter {
     fn open_browser(&self, url: &str) {
         *self.url.lock() = Some(url.to_string());
         cobalt_auth::entra::open_in_browser(url);
-        self.egui.request_repaint();
+        self.host.request_repaint();
     }
     fn device_code(&self, prompt: &cobalt_auth::entra::DeviceCodePrompt) {
         *self.device.lock() = Some((prompt.user_code.clone(), prompt.verification_uri.clone()));
-        self.egui.request_repaint();
+        self.host.request_repaint();
     }
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
@@ -525,7 +525,7 @@ pub fn empty_scratch(state: &mut AppState, cx: &Ctx) {
     cx.session.send(Command::CloseMetadata { profile: id });
     state.library.servers.remove(&id);
     // the connections close on their own threads: give them a moment before the file goes
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let toast_path = path.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -541,7 +541,7 @@ pub fn empty_scratch(state: &mut AppState, cx: &Ctx) {
         if let Some(e) = err {
             tracing::warn!(error = %e, "emptying the scratch database");
         }
-        egui.request_repaint();
+        host.request_repaint();
     });
     cx.toast(ToastKind::Success, "Scratch database emptied.");
 }
@@ -782,8 +782,8 @@ pub fn begin_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile,
             state.dialog = Dialog::AuthWaiting { profile: profile.clone(), purpose: purpose.clone(), message, device: device.clone(), url: url.clone(), cancel: cancel.clone(), started: Instant::now() };
             let resolver = cx.resolver.clone();
             let tx = cx.auth_tx.clone();
-            let egui = cx.egui.clone();
-            let prompter = UiPrompter { cancel, device, url, egui: egui.clone() };
+            let host = cx.host.clone();
+            let prompter = UiPrompter { cancel, device, url, host: host.clone() };
             let p2 = profile.clone();
             cx.session.spawn(async move {
                 let result = resolver.resolve(&p2, &prompter).await.map_err(|e| {
@@ -791,7 +791,7 @@ pub fn begin_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile,
                     format!("{e}{hint}")
                 });
                 let _ = tx.send(AuthDone { purpose, profile: p2, result });
-                egui.request_repaint();
+                host.request_repaint();
             });
         }
     }
@@ -913,7 +913,7 @@ pub fn finish_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile
         ConnectPurpose::TestOnly => {
             let driver = cx.session.driver();
             let tx = cx.auth_tx.clone();
-            let egui = cx.egui.clone();
+            let host = cx.host.clone();
             cx.session.spawn(async move {
                 let res = driver.connect(&profile, &creds, ConnectionRole::Metadata).await;
                 let result = match res {
@@ -925,7 +925,7 @@ pub fn finish_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile
                     Err(e) => Err(format!("{e}{}", e.hint().map(|h| format!("\n{h}")).unwrap_or_default())),
                 };
                 let _ = tx.send(AuthDone { purpose: ConnectPurpose::TestOnly, profile, result });
-                egui.request_repaint();
+                host.request_repaint();
             });
         }
     }
@@ -1044,8 +1044,8 @@ pub fn completion_values(state: &mut AppState, cx: &Ctx) {
 }
 
 /// The Local sidebar's actions.
-pub fn local_action(state: &mut AppState, cx: &Ctx, a: crate::ui::local::LocalAction) {
-    use crate::ui::local::LocalAction as A;
+pub fn local_action(state: &mut AppState, cx: &Ctx, a: crate::actions::LocalAction) {
+    use crate::actions::LocalAction as A;
     match a {
         A::Query(name) => tree_action(state, cx, TreeAction::LocalQuery(name)),
         A::Explore(name) => tree_action(state, cx, TreeAction::LocalExplore(name)),
@@ -1274,7 +1274,7 @@ pub fn tree_action(state: &mut AppState, cx: &Ctx, action: TreeAction) {
                     if matches!(crate::notebook::ensure_session(state, cx, i), Ok(false)) {
                         state.spark_start_tab = Some(state.tabs[i].id); // retried by sparkq::tick
                     }
-                } else if let Err(crate::kernel::StartError::NotProvisioned) = crate::kernel::start(&mut state.kernel, cx.settings, cx.paths, cx.egui, None) {
+                } else if let Err(crate::kernel::StartError::NotProvisioned) = crate::kernel::start(&mut state.kernel, cx.settings, cx.paths, cx.host, None) {
                     cx.toast(ToastKind::Warning, crate::kernel::not_installed_text(cx.settings));
                     state.settings_open = true;
                     state.settings_scroll_to = Some("Spark runtime");
@@ -1308,7 +1308,7 @@ pub fn tree_action(state: &mut AppState, cx: &Ctx, action: TreeAction) {
             request_meta(state, cx, profile, MetadataRequest::Script { obj: obj.clone(), kind }, MetaPurpose::ScriptToTab { title, profile, database: obj.database.clone(), run: false });
         }
         TreeAction::CopyText(s) => {
-            cx.egui.copy_text(s);
+            cx.host.copy_text(s);
             state.flash("Copied");
         }
         TreeAction::InsertIntoEditor(s) => insert_at_cursor(state, &s),
@@ -1713,8 +1713,8 @@ pub fn load_links(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) {
 
 /// Open the referenced row behind a foreign key, or the related rows of another table, in a
 /// new query tab on the same connection and database (run).
-pub fn open_link(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, row: usize, link: crate::ui::results::rowform::LinkKind) {
-    use crate::ui::results::filters::SqlFlavor;
+pub fn open_link(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, row: usize, link: crate::results::rowform::LinkKind) {
+    use crate::results::filters::SqlFlavor;
     let fmt = state.formatter.clone();
     let Some(t) = state.tabs.get(idx) else { return };
     let Some(v) = t.run.as_ref().and_then(|r| r.result_sets.get(set)) else { return };
@@ -1734,7 +1734,7 @@ pub fn open_link(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, row: us
         let c = rs.columns.iter().position(|c| c.name.eq_ignore_ascii_case(name))?;
         Some(if rs.is_null(row, c) { None } else { Some(rs.cell_text(row, c, &plain).to_string()) })
     };
-    match crate::ui::results::rowform::link_sql(&links, &link, &value, &rs.columns, flavor, p.engine == cobalt_core::EngineFamily::Tds) {
+    match crate::results::rowform::link_sql(&links, &link, &value, &rs.columns, flavor, p.engine == cobalt_core::EngineFamily::Tds) {
         Ok((target, sql)) => {
             let database = if p.is_file() { None } else { t.conn.database().map(str::to_string) };
             new_query_tab(state, cx, Some(p.id), database, Some((target.name.clone(), sql)), true);
@@ -1752,12 +1752,12 @@ pub fn top_value_filter(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, 
         spec.filters.retain(|f| f.column != column);
     }
     spec.filters.push(cobalt_results::ColumnFilter { column, op: if exclude { cobalt_results::FilterOp::NotEquals(value) } else { cobalt_results::FilterOp::Equals(value) } });
-    results_action(state, cx, idx, crate::ui::results::ResultsAction::ApplyView { set, spec });
+    results_action(state, cx, idx, crate::actions::ResultsAction::ApplyView { set, spec });
     // the counts follow the new view
     let fmt = state.formatter.clone();
     if let Some(v) = state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
         if v.grid.top_values.is_some() {
-            crate::ui::results::filters::open_top_values(v, column, &fmt);
+            crate::results::filters::open_top_values(v, column, &fmt);
         }
     }
 }
@@ -1765,13 +1765,13 @@ pub fn top_value_filter(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, 
 /// The filter builder: its conditions as the grid's view, or written into the query's WHERE
 /// clause and run (the grid's own filters are cleared then: the server did the work).
 pub fn apply_builder(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, to_query: bool) {
-    use crate::ui::results::filters::{add_where, where_condition, SqlFlavor};
+    use crate::results::filters::{add_where, where_condition, SqlFlavor};
     let Some(t) = state.tabs.get(idx) else { return };
     let Some(v) = t.run.as_ref().and_then(|r| r.result_sets.get(set)) else { return };
     let Some(b) = v.grid.builder.clone() else { return };
     if !to_query {
         let spec = b.to_view(&v.grid.view);
-        results_action(state, cx, idx, crate::ui::results::ResultsAction::ApplyView { set, spec });
+        results_action(state, cx, idx, crate::actions::ResultsAction::ApplyView { set, spec });
         return;
     }
     let flavor = match t.profile.as_ref().map(|p| p.engine) {
@@ -1970,9 +1970,9 @@ pub fn read_only_violation(script: &str) -> Option<String> {
 /// text when none, or the statement under the caret; with the editor line it starts on.
 pub(crate) fn script_for(t: &EditorTab, mode: RunMode) -> Option<(String, u32)> {
     let (script, start_line) = match mode {
-        RunMode::All | RunMode::EstimatedPlan | RunMode::Selection => crate::ui::editor::selected_script(t).unwrap_or_else(|| (t.text.clone(), 1)),
+        RunMode::All | RunMode::EstimatedPlan | RunMode::Selection => crate::editor_text::selected_script(t).unwrap_or_else(|| (t.text.clone(), 1)),
         // Ctrl+Enter: the selection when there is one (as F5), else the statement under the caret
-        RunMode::Current => match crate::ui::editor::selected_script(t) {
+        RunMode::Current => match crate::editor_text::selected_script(t) {
             Some(sel) => sel,
             None => {
                 let cursor = char_to_byte(&t.text, t.editor.cursor);
@@ -2027,7 +2027,7 @@ fn views_base(text: &str, start: usize) -> usize {
 
 /// The `-- cobalt` directives a run of `t` applies: (views, base offset in the editor text).
 fn run_views(t: &EditorTab, mode: RunMode) -> Option<(Arc<cobalt_sql::directives::ScriptViews>, usize, usize)> {
-    if t.syntax() == crate::ui::editor::Syntax::Dax || !t.text.contains("cobalt") {
+    if t.syntax() == crate::editor_text::Syntax::Dax || !t.text.contains("cobalt") {
         return None;
     }
     let (start, end) = run_range(t, mode)?;
@@ -2076,7 +2076,7 @@ pub fn write_views(state: &mut AppState, cx: &Ctx) {
     }
     let since = *r.views_dirty.get_or_insert_with(Instant::now);
     if since.elapsed() < VIEWS_DEBOUNCE {
-        cx.egui.request_repaint_after(VIEWS_DEBOUNCE);
+        cx.host.request_repaint_after(VIEWS_DEBOUNCE);
         return;
     }
     r.views_dirty = None;
@@ -2101,16 +2101,16 @@ pub fn write_views(state: &mut AppState, cx: &Ctx) {
     // the caret stays on the same text
     let caret = char_to_byte(&t.text, t.editor.cursors.primary().head);
     let caret = if caret >= stop { (caret as isize + delta) as usize } else if caret > start { start } else { caret };
-    t.editor.undo.record(crate::ui::editor::core::EditKind::Other, &t.text, &t.editor.cursors);
+    t.editor.undo.record(crate::editor_core::EditKind::Other, &t.text, &t.editor.cursors);
     t.text.replace_range(start..stop, &edit.text);
-    let c = crate::ui::editor::byte_to_char(&t.text, caret);
-    t.editor.cursors.set_single(crate::ui::editor::core::Sel::cursor(c));
+    let c = crate::editor_text::byte_to_char(&t.text, caret);
+    t.editor.cursors.set_single(crate::editor_core::Sel::cursor(c));
     t.editor.cursor = c;
     let new_end = (end as isize + delta) as usize;
     r.views = Some(Arc::new(scan(&t.text[base..new_end], dialect)));
     r.views_end = new_end;
     r.views_hash = hash_text(&t.text);
-    cx.egui.request_repaint();
+    cx.host.request_repaint();
 }
 
 pub fn run(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
@@ -2871,7 +2871,7 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
         }
         ResultsAction::SetTotals { set, kind } => {
             if let Some(v) = state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
-                v.grid.totals = kind.map(|k| crate::state::TotalsRow { kind: k, generation: v.rs.generation(), values: crate::ui::results::profile::totals(&v.rs, k) });
+                v.grid.totals = kind.map(|k| crate::state::TotalsRow { kind: k, generation: v.rs.generation(), values: crate::results::profile::totals(&v.rs, k) });
             }
         }
         ResultsAction::Profile { set } => {
@@ -2879,7 +2879,7 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
             if let Some(v) = state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
                 let stale = v.profile.as_ref().map(|p| p.generation != v.rs.generation()).unwrap_or(true);
                 if stale {
-                    v.profile = Some(crate::ui::results::profile::profile(&v.rs, &fmt));
+                    v.profile = Some(crate::results::profile::profile(&v.rs, &fmt));
                 } else if let Some(p) = v.profile.as_mut() {
                     p.open = true;
                 }
@@ -2910,7 +2910,7 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
             match rect {
                 Some(rect) => {
                     state.pending_capture = Some(crate::state::PendingCapture { tab, set, rect, purpose, requested: false });
-                    cx.egui.request_repaint();
+                    cx.host.request_repaint();
                 }
                 None => cx.toast(ToastKind::Warning, "The chart has not been drawn yet."),
             }
@@ -2979,8 +2979,8 @@ pub fn open_results_to_table(state: &mut AppState, cx: &Ctx, idx: usize, set: us
 pub const FILES_ROOT_KEY: &str = "pref:files_root";
 
 /// Files sidebar actions.
-pub fn files_action(state: &mut AppState, cx: &Ctx, a: crate::ui::files::FilesAction) {
-    use crate::ui::files::FilesAction as A;
+pub fn files_action(state: &mut AppState, cx: &Ctx, a: crate::actions::FilesAction) {
+    use crate::actions::FilesAction as A;
     match a {
         A::PickRoot => {
             let mut dlg = rfd::FileDialog::new();
@@ -3066,11 +3066,11 @@ pub fn run_query_shortcut(state: &mut AppState, cx: &Ctx, template: &str) {
         cx.toast(ToastKind::Warning, "A query is already running in this tab.");
         return;
     }
-    let sel = match crate::ui::editor::selected_script(t) {
+    let sel = match crate::editor_text::selected_script(t) {
         Some((s, _)) => s.trim().to_string(),
         None => {
             let chars: Vec<char> = t.text.chars().collect();
-            let (a, b) = crate::ui::editor::core::word_at(&chars, t.editor.cursors.primary().head);
+            let (a, b) = crate::editor_core::word_at(&chars, t.editor.cursors.primary().head);
             chars[a..b].iter().collect::<String>()
         }
     };
@@ -3137,7 +3137,7 @@ pub fn open_in_excel(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, sel
     let opts = cobalt_export::ExportOptions::from_settings(&cx.settings.export);
     let fmt = state.formatter.clone().with_max_chars(0);
     let tx = cx.export_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     cx.toast(ToastKind::Info, format!("Opening {} rows in Excel…", fmt_count(rs.visible_count() as u64)));
     std::thread::Builder::new()
         .name("cobalt-open-excel".into())
@@ -3153,7 +3153,7 @@ pub fn open_in_excel(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, sel
                     open::that(&path).map(|_| format!("Opened {} rows in Excel ({})", fmt_count(s.rows as u64), path.display())).map_err(|e| format!("Could not open {}: {e}", path.display()))
                 });
             let _ = tx.send(ExportDone { result, tab: None, path: None });
-            egui.request_repaint();
+            host.request_repaint();
         })
         .ok();
 }
@@ -3170,12 +3170,12 @@ pub fn apply_view(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, spec: 
         }
     } else {
         v.grid.applying_view = true;
-        let egui = cx.egui.clone();
+        let host = cx.host.clone();
         cx.session.handle().spawn_blocking(move || {
             if let Err(e) = rs.apply_view(spec) {
                 tracing::error!(error = %e, "apply_view failed");
             }
-            egui.request_repaint();
+            host.request_repaint();
         });
     }
 }
@@ -3192,7 +3192,7 @@ pub fn copy_cells(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, kind: 
     let table = guess_table_name(&t.text).unwrap_or_default();
     let opts = copy::CopyOptions { fmt: &state.formatter.clone().with_max_chars(0), null_as: &cx.settings.results.copy_null_as, table_name: &table };
     if let Some(text) = copy::build(&v.rs, &sel, kind, &opts) {
-        cx.egui.copy_text(text);
+        cx.host.copy_text(text);
         state.flash(format!("Copied {} cell{}", fmt_count(count as u64), if count == 1 { "" } else { "s" }));
     }
 }
@@ -3442,12 +3442,12 @@ pub(crate) fn spawn_run_export(state: &mut AppState, cx: &Ctx, tab: Option<TabId
     let mut rx = rx;
     let progress_cell = Arc::new(parking_lot::Mutex::new((0usize, 0usize)));
     state.export_progress = Some(progress_cell.clone());
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let done_tx = cx.export_tx.clone();
     // OneLake needs a token: fetch it on the session runtime while the query starts
     let token_rx = job.onelake.as_ref().map(|o| {
         let (ttx, trx) = tokio::sync::oneshot::channel::<Result<String, String>>();
-        let prompter = UiPrompter { cancel: Arc::new(AtomicBool::new(false)), device: Arc::new(parking_lot::Mutex::new(None)), url: Arc::new(parking_lot::Mutex::new(None)), egui: egui.clone() };
+        let prompter = UiPrompter { cancel: Arc::new(AtomicBool::new(false)), device: Arc::new(parking_lot::Mutex::new(None)), url: Arc::new(parking_lot::Mutex::new(None)), host: host.clone() };
         let resolver = cx.resolver.clone();
         let (slot, tenant, hint) = (o.slot, o.tenant.clone(), o.hint.clone());
         cx.session.spawn(async move {
@@ -3462,7 +3462,7 @@ pub(crate) fn spawn_run_export(state: &mut AppState, cx: &Ctx, tab: Option<TabId
             struct DoneGuard {
                 tx: Sender<ExportDone>,
                 tab: Option<TabId>,
-                egui: egui::Context,
+                host: crate::host::Host,
                 result: Option<Result<String, String>>,
                 path: Option<PathBuf>,
             }
@@ -3470,11 +3470,11 @@ pub(crate) fn spawn_run_export(state: &mut AppState, cx: &Ctx, tab: Option<TabId
                 fn drop(&mut self) {
                     let result = self.result.take().unwrap_or_else(|| Err("the export thread stopped unexpectedly".into()));
                     let _ = self.tx.send(ExportDone { result, tab: self.tab, path: self.path.take() });
-                    self.egui.request_repaint();
+                    self.host.request_repaint();
                 }
             }
             let local_path = if job.onelake.is_none() { Some(job.local_path(0)) } else { None };
-            let mut guard = DoneGuard { tx: done_tx, tab, egui: egui.clone(), result: None, path: local_path };
+            let mut guard = DoneGuard { tx: done_tx, tab, host: host.clone(), result: None, path: local_path };
             let started = Instant::now();
             let token = match token_rx {
                 Some(trx) => match trx.blocking_recv() {
@@ -3490,11 +3490,11 @@ pub(crate) fn spawn_run_export(state: &mut AppState, cx: &Ctx, tab: Option<TabId
                 },
                 None => None,
             };
-            let egui2 = egui.clone();
+            let host2 = host.clone();
             let pc = progress_cell.clone();
             let mut progress = move |p: cobalt_export::Progress| -> bool {
                 *pc.lock() = (p.rows_done, p.rows_total);
-                egui2.request_repaint();
+                host2.request_repaint();
                 true
             };
             let mut lines: Vec<String> = Vec::new();
@@ -3675,7 +3675,7 @@ pub fn start_export(state: &mut AppState, cx: &Ctx) {
     let duck2 = duck.clone();
     let fmt = state.formatter.clone().with_max_chars(0);
     let tx = cx.export_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let ext = ext.to_string();
     let progress_cell = Arc::new(parking_lot::Mutex::new((0usize, rs.visible_count())));
     let pc = progress_cell.clone();
@@ -3697,7 +3697,7 @@ pub fn start_export(state: &mut AppState, cx: &Ctx) {
         let resolver = cx.resolver.clone();
         let tenant = cx.settings.connections.entra_default_tenant.clone();
         let hint = state.fabric.account.as_ref().map(|a| a.username.clone());
-        let egui2 = egui.clone();
+        let host2 = host.clone();
         let tx2 = tx.clone();
         let (ws_id, lh_id, lh_name) = (item.workspace_id.clone(), item.id.clone(), item.display_name.clone());
         let fmt2 = fmt.clone();
@@ -3707,7 +3707,7 @@ pub fn start_export(state: &mut AppState, cx: &Ctx) {
         let pc2 = pc.clone();
         let cancel2 = cancel.clone();
         let cancel_flag = Arc::new(AtomicBool::new(false));
-        let prompter = UiPrompter { cancel: cancel_flag, device: Arc::new(parking_lot::Mutex::new(None)), url: Arc::new(parking_lot::Mutex::new(None)), egui: egui.clone() };
+        let prompter = UiPrompter { cancel: cancel_flag, device: Arc::new(parking_lot::Mutex::new(None)), url: Arc::new(parking_lot::Mutex::new(None)), host: host.clone() };
         cx.session.spawn(async move {
             // OneLake accepts an Azure Storage token; when the registration lacks that permission
             // the Fabric API token (with OneLake.ReadWrite.All) works too. Silent first, then the
@@ -3727,7 +3727,7 @@ pub fn start_export(state: &mut AppState, cx: &Ctx) {
                     Ok(ts) => ts.access.token.expose().to_string(),
                     Err(e) => {
                         let _ = tx2.send(ExportDone { result: Err(format!("OneLake sign-in failed: {e}. Add the delegated permission Azure Storage › user_impersonation (or Power BI Service › OneLake.ReadWrite.All) to the app registration and sign in again.")), tab: None, path: None });
-                        egui2.request_repaint();
+                        host2.request_repaint();
                         return;
                     }
                 },
@@ -3743,16 +3743,16 @@ pub fn start_export(state: &mut AppState, cx: &Ctx) {
                 Ok(t) => t,
                 Err(e) => {
                     let _ = tx2.send(ExportDone { result: Err(e.to_string()), tab: None, path: None });
-                    egui2.request_repaint();
+                    host2.request_repaint();
                     return;
                 }
             };
-            let egui3 = egui2.clone();
+            let host3 = host2.clone();
             let result = tokio::task::spawn_blocking(move || {
                 let started = Instant::now();
                 let mut progress = |p: cobalt_export::Progress| -> bool {
                     *pc2.lock() = (p.rows_done, p.rows_total);
-                    egui3.request_repaint();
+                    host3.request_repaint();
                     !cancel2.load(Ordering::Relaxed)
                 };
                 if ext2 == "delta" {
@@ -3780,7 +3780,7 @@ pub fn start_export(state: &mut AppState, cx: &Ctx) {
             .await
             .unwrap_or_else(|e| Err(format!("export thread failed: {e}")));
             let _ = tx2.send(ExportDone { result, tab: None, path: None });
-            egui2.request_repaint();
+            host2.request_repaint();
         });
         return;
     }
@@ -3790,7 +3790,7 @@ pub fn start_export(state: &mut AppState, cx: &Ctx) {
             let started = Instant::now();
             let mut progress = |p: cobalt_export::Progress| -> bool {
                 *pc.lock() = (p.rows_done, p.rows_total);
-                egui.request_repaint();
+                host.request_repaint();
                 !cancel.load(Ordering::Relaxed)
             };
             let result: Result<String, String> = if ext == "delta" {
@@ -3810,7 +3810,7 @@ pub fn start_export(state: &mut AppState, cx: &Ctx) {
                 cobalt_export::export_to_file(&rs, format, &path, &opts, &fmt, &mut progress).map(|s| format!("Wrote {} rows ({}) to {shown} in {:.1}s", fmt_count(s.rows as u64), humansize::format_size(s.bytes, humansize::DECIMAL), started.elapsed().as_secs_f32())).map_err(|e| e.to_string())
             };
             let _ = tx.send(ExportDone { result, tab: None, path: None });
-            egui.request_repaint();
+            host.request_repaint();
         })
         .ok();
 }

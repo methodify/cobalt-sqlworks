@@ -598,13 +598,13 @@ pub struct FabricStart {
 }
 
 /// Start the worker on its thread (no-op when starting or ready).
-pub fn start(k: &mut KernelUi, settings: &Settings, paths: &AppPaths, egui: &egui::Context, fabric: Option<FabricStart>) -> Result<(), StartError> {
+pub fn start(k: &mut KernelUi, settings: &Settings, paths: &AppPaths, host: &crate::host::Host, fabric: Option<FabricStart>) -> Result<(), StartError> {
     if k.state.is_starting() || k.state.is_ready() {
         return Ok(());
     }
     let dirs = crate::runtime::dirs(settings, paths);
     if Engine::parse(&settings.spark.engine).is_sail() {
-        return start_sail(k, settings, egui, fabric, dirs);
+        return start_sail(k, settings, host, fabric, dirs);
     }
     let profile = settings.spark.profile.clone();
     if !dirs.env_python(&profile).is_file() {
@@ -678,14 +678,14 @@ pub fn start(k: &mut KernelUi, settings: &Settings, paths: &AppPaths, egui: &egu
     let bootstrap = if native { BOOTSTRAP_SQL.to_string() } else { python_bootstrap(&out_dir, limit) };
     k.engine = Engine::PySpark;
     k.engine_version = String::new();
-    launch(k, cfg, bootstrap, native, out_dir, profile, egui);
+    launch(k, cfg, bootstrap, native, out_dir, profile, host);
     Ok(())
 }
 
 /// The LakeSail path of `start`: Cobalt's own worker from the Sail environment, no JDK, no
 /// jar; the lakehouse binding and the token endpoint go to the worker as on the JVM engine.
 /// There is no sandbox: `sandbox` becomes `readonly` and the log says so.
-fn start_sail(k: &mut KernelUi, settings: &Settings, egui: &egui::Context, fabric: Option<FabricStart>, dirs: cobalt_runtime::RuntimeDirs) -> Result<(), StartError> {
+fn start_sail(k: &mut KernelUi, settings: &Settings, host: &crate::host::Host, fabric: Option<FabricStart>, dirs: cobalt_runtime::RuntimeDirs) -> Result<(), StartError> {
     if !dirs.sail_env_python().is_file() {
         return Err(StartError::NotProvisioned);
     }
@@ -742,7 +742,7 @@ fn start_sail(k: &mut KernelUi, settings: &Settings, egui: &egui::Context, fabri
     k.native_arrow = true;
     k.engine = Engine::Sail;
     k.engine_version = String::new();
-    launch(k, cfg, BOOTSTRAP_SQL.to_string(), true, out_dir, "sail".into(), egui);
+    launch(k, cfg, BOOTSTRAP_SQL.to_string(), true, out_dir, "sail".into(), host);
     for n in notes {
         k.log.push_back(n);
     }
@@ -750,7 +750,7 @@ fn start_sail(k: &mut KernelUi, settings: &Settings, egui: &egui::Context, fabri
 }
 
 /// Spawn the kernel thread and send it the start command (shared by both engines).
-fn launch(k: &mut KernelUi, cfg: cobalt_runtime::worker::WorkerConfig, bootstrap: String, native: bool, out_dir: PathBuf, profile: String, egui: &egui::Context) {
+fn launch(k: &mut KernelUi, cfg: cobalt_runtime::worker::WorkerConfig, bootstrap: String, native: bool, out_dir: PathBuf, profile: String, host: &crate::host::Host) {
     let (ctx_tx, ctx_rx) = crossbeam_channel::unbounded::<Cmd>();
     let (ev_tx, ev_rx) = crossbeam_channel::unbounded::<KernelEvent>();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -764,15 +764,15 @@ fn launch(k: &mut KernelUi, cfg: cobalt_runtime::worker::WorkerConfig, bootstrap
     k.profile = profile;
     k.state = KernelState::Starting { since: Instant::now() };
     k.log.clear();
-    let egui2 = egui.clone();
+    let host2 = host.clone();
     std::thread::Builder::new()
         .name("spark-kernel".into())
-        .spawn(move || kernel_thread(ctx_rx, ev_tx, cancel, egui2))
+        .spawn(move || kernel_thread(ctx_rx, ev_tx, cancel, host2))
         .ok();
     let _ = ctx_tx.send(Cmd::Start { cfg, bootstrap, capture: native });
 }
 
-fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicBool>, egui: egui::Context) {
+fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicBool>, host: crate::host::Host) {
     let mut worker: Option<Worker> = None;
     let mut capture = false;
     // contexts created in this worker (0.5.0), by id
@@ -781,10 +781,10 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
     // creates: a context is its own namespace (local-spark-mcp 0.5.0)
     let mut bootstrap_code = String::new();
     let log_tx = tx.clone();
-    let log_egui = egui.clone();
+    let log_host = host.clone();
     let log: cobalt_runtime::worker::LogFn = Arc::new(move |s: String| {
         let _ = log_tx.send(KernelEvent::Log(s));
-        log_egui.request_repaint_after(Duration::from_millis(100));
+        log_host.request_repaint_after(Duration::from_millis(100));
     });
     while let Ok(cmd) = rx.recv() {
         match cmd {
@@ -804,7 +804,7 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
                             Err(e) => {
                                 let _ = tx.send(KernelEvent::Failed(format!("kernel bootstrap failed: {e}")));
                                 w.kill();
-                                egui.request_repaint();
+                                host.request_repaint();
                                 continue;
                             }
                         }
@@ -823,12 +823,12 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
                         let _ = tx.send(KernelEvent::Failed(e.to_string()));
                     }
                 }
-                egui.request_repaint();
+                host.request_repaint();
             }
             Cmd::Run(req) => {
                 let Some(w) = worker.as_mut() else {
                     let _ = tx.send(KernelEvent::Done { req, result: Err("the Spark kernel is not running".into()), blobs: Vec::new() });
-                    egui.request_repaint();
+                    host.request_repaint();
                     continue;
                 };
                 cancel.store(false, Ordering::Relaxed);
@@ -836,10 +836,10 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
                 let stream = w.protocol_version >= 2 && std::env::var("COBALT_SPARK_STREAM").map(|v| v != "0").unwrap_or(true);
                 let (tab, cell_id) = (req.tab, req.cell_id.clone());
                 let ev_tx = tx.clone();
-                let ev_egui = egui.clone();
+                let ev_host = host.clone();
                 let mut on_event = |ev: &str, text: &str| {
                     let _ = ev_tx.send(KernelEvent::CellOutput { tab, cell_id: cell_id.clone(), stream: ev.to_string(), text: text.to_string() });
-                    ev_egui.request_repaint_after(Duration::from_millis(100));
+                    ev_host.request_repaint_after(Duration::from_millis(100));
                 };
                 // lakehouses from a workspace the session did not start with
                 for lh in &req.register {
@@ -913,18 +913,18 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
                         if let Some(d) = &req.job_description {
                             p.insert("job_description".into(), Value::String(d.clone()));
                         }
-                        let (btx, begui) = (tx.clone(), egui.clone());
+                        let (btx, bhost) = (tx.clone(), host.clone());
                         let mut on_frame = |v: &Value, blobs: Vec<Vec<u8>>| {
                             if v.get("event").and_then(Value::as_str) == Some("batch") {
                                 if let Some(bytes) = blobs.into_iter().next() {
                                     let _ = btx.send(KernelEvent::SqlBatch { tab, cell_id: cell_id.clone(), statement: i, bytes });
-                                    begui.request_repaint();
+                                    bhost.request_repaint();
                                 }
                             } else {
                                 let ev = v.get("event").and_then(Value::as_str).unwrap_or("").to_string();
                                 let text = v.get("text").and_then(Value::as_str).unwrap_or("").to_string();
                                 let _ = btx.send(KernelEvent::CellOutput { tab, cell_id: cell_id.clone(), stream: ev, text });
-                                begui.request_repaint_after(Duration::from_millis(100));
+                                bhost.request_repaint_after(Duration::from_millis(100));
                             }
                         };
                         match w.call_streaming_frames("run_sql", Value::Object(p), Duration::from_secs(60 * 60 * 24), &cancel, &mut on_frame) {
@@ -953,7 +953,7 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
                                 break;
                             }
                         }
-                        egui.request_repaint();
+                        host.request_repaint();
                     }
                     match fatal {
                         Some(Fatal::Cancelled) => {
@@ -974,7 +974,7 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
                             let _ = tx.send(KernelEvent::Done { req, result: Ok(json!({"sql": true, "ok": failed.is_none() && !interrupted, "interrupted": interrupted, "error": failed})), blobs: Vec::new() });
                         }
                     }
-                    egui.request_repaint();
+                    host.request_repaint();
                     continue;
                 }
                 let mut params = serde_json::Map::new();
@@ -1019,7 +1019,7 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
                         }
                     }
                 }
-                egui.request_repaint();
+                host.request_repaint();
             }
             Cmd::DropContext { tab, id, forced } => {
                 if let Some(w) = worker.as_mut() {
@@ -1035,7 +1035,7 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
                     }
                 }
                 let _ = tx.send(KernelEvent::ContextDropped(tab));
-                egui.request_repaint();
+                host.request_repaint();
             }
             Cmd::Call { tag, method, params } => {
                 let result = match worker.as_mut() {
@@ -1043,14 +1043,14 @@ fn kernel_thread(rx: Receiver<Cmd>, tx: Sender<KernelEvent>, cancel: Arc<AtomicB
                     None => Err("the Spark kernel is not running".into()),
                 };
                 let _ = tx.send(KernelEvent::CallResult { tag, result });
-                egui.request_repaint();
+                host.request_repaint();
             }
             Cmd::Shutdown => {
                 if let Some(w) = worker.take() {
                     w.shutdown();
                 }
                 let _ = tx.send(KernelEvent::Stopped);
-                egui.request_repaint();
+                host.request_repaint();
                 break;
             }
         }

@@ -652,7 +652,7 @@ pub fn show(ui: &mut Ui, f: &mut Frame<'_>, idx: usize) {
                                 if source.trim().is_empty() {
                                     ui.label(RichText::new("Empty Markdown cell — double-click to edit").italics().color(theme.text_faint));
                                 } else {
-                                    egui_commonmark::CommonMarkViewer::new().max_image_width(Some(900)).show(ui, &mut nb.md_cache, &source);
+                                    egui_commonmark::CommonMarkViewer::new().max_image_width(Some(900)).show(ui, nb.md_cache.get::<egui_commonmark::CommonMarkCache>(), &source);
                                 }
                             });
                             let rect = r.response.rect.expand2(Vec2::new(4.0, 2.0));

@@ -228,7 +228,7 @@ pub fn load_catalog(state: &mut AppState, cx: &Ctx, target: &TabularTarget, forc
     state.model_catalogs.insert(key.clone(), Loadable::Loading);
     let want_functions = !state.dax_functions.contains_key(&key);
     let tx = cx.fabric_tx.clone();
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     let target = target.clone();
     cx.session.spawn(async move {
         let result = match crate::session::tabular::connect(&auth, &target).await {
@@ -251,7 +251,7 @@ pub fn load_catalog(state: &mut AppState, cx: &Ctx, target: &TabularTarget, forc
             }
         };
         let _ = tx.send(FabricEvent::ModelCatalog { key, result });
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
@@ -291,10 +291,10 @@ pub fn ensure_catalog(state: &mut AppState, cx: &Ctx, target: &TabularTarget) {
 /// under the caret with the DEFINE block.
 fn script_for(t: &EditorTab, mode: RunMode) -> Option<String> {
     let script = match mode {
-        RunMode::Current => match crate::ui::editor::selected_script(t) {
+        RunMode::Current => match crate::editor_text::selected_script(t) {
             Some((s, _)) => s,
             None => {
-                let cursor = crate::ui::editor::char_to_byte(&t.text, t.editor.cursor);
+                let cursor = crate::editor_text::char_to_byte(&t.text, t.editor.cursor);
                 let parts = cobalt_sql::dax::dax_statement_at(&t.text, cursor);
                 if parts.is_empty() {
                     t.text.clone()
@@ -303,7 +303,7 @@ fn script_for(t: &EditorTab, mode: RunMode) -> Option<String> {
                 }
             }
         },
-        _ => crate::ui::editor::selected_script(t).map(|(s, _)| s).unwrap_or_else(|| t.text.clone()),
+        _ => crate::editor_text::selected_script(t).map(|(s, _)| s).unwrap_or_else(|| t.text.clone()),
     };
     if script.trim().is_empty() {
         return None;

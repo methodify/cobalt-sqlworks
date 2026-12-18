@@ -1,15 +1,20 @@
 # cobalt-uia smoke: connect to the Docker SQL Server, run a query, read the result.
 # Front-end neutral: the egui and the GPUI Cobalt use the same accessible names.
-click "name=server: local"
+# Works from a fresh data folder (COBALT_HOME) or a working one with tabs already open.
 keys {ctrl}n
+click "role=edit;name=editor"
+keys {ctrl}a
+type SELECT TOP (5) name, object_id FROM sys.objects ORDER BY object_id
+value "role=edit;name=editor"
+keys {F5}
+# a new tab with no connection to inherit asks which one to use
+try click "role=button;name~=local   cobalt_test"
 # the password prompt appears when the profile has no saved password (Docker test password, see CLAUDE.md)
 try wait "name^=Password for local;role=edit" 2000
 try set "name^=Password for local;role=edit" Cobalt!Dev2026pw
 try invoke "role=button;name=Connect"
 wait "role=tabitem;name~=cobalt_test" 10000
-click "role=edit;name=editor"
-keys {ctrl}a
-type SELECT TOP (5) name, object_id FROM sys.objects ORDER BY object_id
-value "role=edit;name=editor"
+# a tab that connected because of F5 runs once connected; F5 again is harmless if it already ran
+try wait "name~=5 rows" 3000
 keys {F5}
 wait "name~=5 rows" 20000

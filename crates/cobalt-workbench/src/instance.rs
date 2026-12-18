@@ -16,10 +16,10 @@ pub enum Claim {
     Forwarded,
 }
 
-/// The primary's end: the handed-over command lines, and the egui context to wake for them.
+/// The primary's end: the handed-over command lines, and the host context to wake for them.
 pub struct Receiver {
     pub rx: mpsc::Receiver<Vec<String>>,
-    wake: Arc<Mutex<Option<egui::Context>>>,
+    wake: Arc<Mutex<Option<crate::host::Host>>>,
 }
 
 impl Receiver {
@@ -29,7 +29,7 @@ impl Receiver {
         Self { rx, wake: Arc::new(Mutex::new(None)) }
     }
     /// The listener thread repaints this context when a launch arrives.
-    pub fn bind(&self, ctx: egui::Context) {
+    pub fn bind(&self, ctx: crate::host::Host) {
         *self.wake.lock().unwrap() = Some(ctx);
     }
 }
@@ -80,7 +80,7 @@ pub fn claim(args: Vec<String>) -> Claim {
         }
     };
     let (tx, rx) = mpsc::channel::<Vec<String>>();
-    let wake: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
+    let wake: Arc<Mutex<Option<crate::host::Host>>> = Arc::new(Mutex::new(None));
     let wake2 = Arc::clone(&wake);
     std::thread::Builder::new()
         .name("cobalt-instance".into())

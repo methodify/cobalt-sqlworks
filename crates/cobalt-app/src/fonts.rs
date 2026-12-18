@@ -20,62 +20,10 @@
 
 use egui::epaint::text::{FontData, FontInsert, FontPriority, InsertFontFamily};
 use egui::{Context, FontDefinitions, FontFamily};
+pub use cobalt_workbench::font_packs::*;
 use parking_lot::Mutex;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-
-/// A set of scripts one font covers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
-pub enum Pack {
-    Japanese,
-    ChineseSimplified,
-    ChineseTraditional,
-    Korean,
-    /// Arabic, Hebrew, Syriac, Thaana, Armenian, Georgian… (Segoe UI on Windows).
-    MiddleEast,
-    /// Devanagari … Sinhala.
-    Indic,
-    /// Thai, Lao, Khmer.
-    Thai,
-    Ethiopic,
-    Myanmar,
-    Tibetan,
-    Mongolian,
-    /// Cherokee, Canadian syllabics.
-    Cherokee,
-    /// Arrows, math, mathematical alphanumerics, dingbats, box drawing, emoji beyond Noto Emoji.
-    Symbols,
-}
-
-pub const ALL: [Pack; 13] = [Pack::Japanese, Pack::ChineseSimplified, Pack::ChineseTraditional, Pack::Korean, Pack::MiddleEast, Pack::Indic, Pack::Thai, Pack::Ethiopic, Pack::Myanmar, Pack::Tibetan, Pack::Mongolian, Pack::Cherokee, Pack::Symbols];
-
-impl Pack {
-    pub fn name(self) -> &'static str {
-        match self {
-            Pack::Japanese => "Japanese",
-            Pack::ChineseSimplified => "Chinese (Simplified)",
-            Pack::ChineseTraditional => "Chinese (Traditional)",
-            Pack::Korean => "Korean",
-            Pack::MiddleEast => "Arabic, Hebrew and neighbours",
-            Pack::Indic => "Indic scripts",
-            Pack::Thai => "Thai, Lao, Khmer",
-            Pack::Ethiopic => "Ethiopic",
-            Pack::Myanmar => "Myanmar",
-            Pack::Tibetan => "Tibetan",
-            Pack::Mongolian => "Mongolian",
-            Pack::Cherokee => "Cherokee and Canadian syllabics",
-            Pack::Symbols => "Symbols and mathematical letters",
-        }
-    }
-    fn bit(self) -> u32 {
-        1 << (ALL.iter().position(|p| *p == self).unwrap_or(0) as u32)
-    }
-    /// The registry's spelling (`"Japanese"`, `"ChineseSimplified"`…).
-    pub fn parse(s: &str) -> Option<Pack> {
-        ALL.iter().copied().find(|p| format!("{p:?}") == s)
-    }
-}
 
 /// What a byte scan found.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -329,6 +277,7 @@ pub fn registry() -> Registry {
     serde_json::from_str(BUNDLED_REGISTRY).unwrap_or_default()
 }
 
+#[cfg_attr(not(feature = "agent"), allow(dead_code))]
 pub fn remote_fetched() -> bool {
     REMOTE.get_or_init(|| Mutex::new(None)).lock().is_some()
 }
@@ -596,6 +545,7 @@ pub fn requested() -> Vec<&'static str> {
 }
 
 /// For the agent: what is loaded from where.
+#[cfg_attr(not(feature = "agent"), allow(dead_code))]
 pub fn status_json(settings: &cobalt_core::Settings, paths: &cobalt_store::AppPaths) -> serde_json::Value {
     let dir = fonts_dir(paths);
     let reg = registry();
@@ -768,10 +718,6 @@ pub fn human_size(bytes: u64) -> String {
         format!("{} KB", bytes.div_ceil(1000))
     }
 }
-
-/// Download progress of packs in flight, keyed by entry id (shared between Settings and the
-/// suggestion window).
-pub type Downloads = HashMap<String, Arc<Mutex<crate::update::DownloadProgress>>>;
 
 #[cfg(test)]
 mod tests {

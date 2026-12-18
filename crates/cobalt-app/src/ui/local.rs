@@ -3,34 +3,13 @@
 //! tables made by statements — with what each costs, and the things to do with one: query it,
 //! explore it, diff it, keep it as a scratch table, forget it.
 
+pub use cobalt_workbench::actions::LocalAction;
 use crate::state::AppState;
 use crate::ui::theme::Theme;
 use crate::ui::widgets::{icon_button, section_title, tree_row, TreeRow};
 use cobalt_local::{TableInfo, TableSource};
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icons;
-
-pub enum LocalAction {
-    /// A Local query tab (over one table, or empty).
-    Query(Option<String>),
-    Explore(String),
-    Diff(String),
-    /// Reveal the tab a result table comes from.
-    Reveal(String),
-    Rename(String),
-    /// Forget a table (a scratch table's file is deleted; asks first).
-    Forget(String),
-    /// Keep a table as `scratch.<name>`.
-    SaveScratch(String),
-    /// Pick a file (Parquet, CSV, JSON lines, Arrow) to register.
-    RegisterFile,
-    /// Pick a Delta folder to register.
-    RegisterDelta,
-    Refresh,
-    Toggle(String),
-    InsertName(String),
-    CopyName(String),
-}
 
 /// Groups in display order.
 fn group_of(t: &TableInfo) -> usize {

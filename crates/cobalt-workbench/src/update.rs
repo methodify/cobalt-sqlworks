@@ -72,17 +72,17 @@ pub struct UpdateDownload {
 
 /// Download the installer into `dir` (replacing older downloads), verify it against the
 /// release's SHA256SUMS when present, and report through `progress`.
-pub fn spawn_download(session: &crate::session::SessionManager, egui: egui::Context, info: &UpdateInfo, dir: std::path::PathBuf, progress: std::sync::Arc<parking_lot::Mutex<DownloadProgress>>) {
+pub fn spawn_download(session: &crate::session::SessionManager, host: crate::host::Host, info: &UpdateInfo, dir: std::path::PathBuf, progress: std::sync::Arc<parking_lot::Mutex<DownloadProgress>>) {
     let Some(asset) = info.asset.clone() else { return };
     let sums_url = info.sums_url.clone();
     session.spawn(async move {
-        let result = download(&asset, sums_url.as_deref(), &dir, &progress, &egui).await;
+        let result = download(&asset, sums_url.as_deref(), &dir, &progress, &host).await;
         progress.lock().finished = Some(result);
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
-async fn download(asset: &Asset, sums_url: Option<&str>, dir: &std::path::Path, progress: &std::sync::Arc<parking_lot::Mutex<DownloadProgress>>, egui: &egui::Context) -> Result<std::path::PathBuf, String> {
+async fn download(asset: &Asset, sums_url: Option<&str>, dir: &std::path::Path, progress: &std::sync::Arc<parking_lot::Mutex<DownloadProgress>>, host: &crate::host::Host) -> Result<std::path::PathBuf, String> {
     use sha2::Digest;
     use std::io::Write;
 
@@ -134,7 +134,7 @@ async fn download(asset: &Asset, sums_url: Option<&str>, dir: &std::path::Path, 
         done += chunk.len() as u64;
         progress.lock().done = done;
         if last_paint.elapsed() > std::time::Duration::from_millis(150) {
-            egui.request_repaint();
+            host.request_repaint();
             last_paint = std::time::Instant::now();
         }
     }
@@ -238,7 +238,7 @@ pub fn fetch_changelog(state: &mut crate::state::AppState, cx: &crate::ops::Ctx)
     }
     let slot = std::sync::Arc::new(parking_lot::Mutex::new(None));
     state.changelog.pending = Some(slot.clone());
-    let egui = cx.egui.clone();
+    let host = cx.host.clone();
     cx.session.spawn(async move {
         let result = async {
             let client = reqwest::Client::builder().user_agent(format!("cobalt-sqlworks/{CURRENT_VERSION}")).timeout(std::time::Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
@@ -250,7 +250,7 @@ pub fn fetch_changelog(state: &mut crate::state::AppState, cx: &crate::ops::Ctx)
         }
         .await;
         *slot.lock() = Some(result);
-        egui.request_repaint();
+        host.request_repaint();
     });
 }
 
