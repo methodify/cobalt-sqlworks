@@ -1332,19 +1332,6 @@ impl P<'_, '_> {
             self.d.advanced.memory_budget_bytes = mb * 1024 * 1024;
         }
         let log_level = self.dropdown("log-level", "Log level", ["error", "warn", "info", "debug", "trace"].into_iter().map(|c| (c.to_string(), c.to_string())).collect(), |s| &mut s.advanced.log_level);
-        if self.d.advanced.renderer == "wgpu" {
-            self.d.advanced.renderer = "auto".into();
-        }
-        let renderer = self.dropdown(
-            "renderer",
-            "Renderer",
-            vec![
-                ("auto".to_string(), "Auto (GPU; Mesa OpenGL when there is no GPU)".to_string()),
-                ("wgpu-only".to_string(), "GPU only (wgpu, WARP without a GPU)".to_string()),
-                ("opengl".to_string(), "OpenGL (Mesa llvmpipe if present next to the exe)".to_string()),
-            ],
-            |s| &mut s.advanced.renderer,
-        );
         let paths = &self.wb.paths;
         let info = format!(
             "Settings: {}\nData: {}\nSpill: {}\nSpark runtime: {}",
@@ -1373,8 +1360,6 @@ impl P<'_, '_> {
             .child(section("Advanced", self.cx))
             .child(self.row("Result memory budget (MB)").child(div().w(px(100.)).child(Input::new(&mb_input).small().aria_label("Result memory budget (MB)"))))
             .child(self.row("Log level").child(log_level))
-            .child(self.row("Renderer").child(renderer))
-            .child(self.muted("Renderer changes apply at the next start of the egui build."))
             .child(self.muted(info))
             .into_any_element()
     }

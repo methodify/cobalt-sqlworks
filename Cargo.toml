@@ -19,7 +19,6 @@ members = [
     "crates/cobalt-notebook",
     "crates/cobalt-runtime",
     "crates/cobalt-workbench",
-    "crates/cobalt-app",
     "crates/cobalt-gpui",
     "tools/cobalt-uia",
 ]
@@ -52,18 +51,6 @@ cobalt-plan = { path = "crates/cobalt-plan" }
 cobalt-notebook = { path = "crates/cobalt-notebook" }
 cobalt-runtime = { path = "crates/cobalt-runtime" }
 cobalt-workbench = { path = "crates/cobalt-workbench" }
-
-# --- UI (all must track the same egui) ---
-egui = "0.37"
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "system_fonts", "wgpu", "glow", "persistence", "accesskit", "clipboard", "links", "wayland", "x11"] }
-egui_extras = { version = "0.37", features = ["svg", "image"] }
-egui_table = "0.11"
-egui_plot = "0.38"
-egui-notify = "0.24"
-egui-phosphor = "0.14"
-egui_kittest = "0.37"
-egui_agent = { git = "https://github.com/methodify/egui_agent", tag = "v0.4.0", default-features = false, features = ["eframe", "glow", "uds", "pipe", "accesskit-introspection", "screenshot"] }
-egui_agent_macros = { git = "https://github.com/methodify/egui_agent", tag = "v0.4.0" }
 
 # --- data: arrow pinned to what deltalake 0.32 requires ---
 arrow = { version = "58", features = ["ipc", "prettyprint", "csv"] }
@@ -153,7 +140,6 @@ panic = "abort"
 # money decoding). See vendor/tiberius-ng/COBALT-PATCH.md.
 [patch.crates-io]
 tiberius-ng = { path = "vendor/tiberius-ng" }
-# egui-phosphor 0.14 pins egui 0.36; the vendored copy only bumps that pin to 0.37
-egui-phosphor = { path = "vendor/egui-phosphor" }
-# gpui's wasm platform pins unicode-properties =0.1.3, egui needs ^0.1.4 (see its COBALT-PATCH.md)
+# gpui's wasm platform pins unicode-properties =0.1.3; the lock holds 0.1.4, which egui needed
+# (see its COBALT-PATCH.md). Kept so retiring the egui app leaves the other locked versions alone.
 gpui_platform_web = { path = "vendor/gpui_platform_web" }

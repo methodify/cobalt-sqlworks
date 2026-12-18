@@ -1797,8 +1797,7 @@ impl CobaltView {
             other => {
                 // not ported yet: say so instead of leaving a dialog nobody can see
                 let name = dialog_name(other);
-                card(format!("{name}: not in the GPUI build yet"))
-                    .child(div().text_sm().child("Use the egui build for this for now."))
+                card(format!("{name}: not available yet"))
                     .child(Button::new("cancel-dialog").label("Close").on_click(cx.listener(|v, _, _, cx| v.cancel_dialog(cx))))
                     .into_any_element()
             }

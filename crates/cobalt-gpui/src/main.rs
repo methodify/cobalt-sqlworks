@@ -1,5 +1,5 @@
 //! Cobalt SQL Works on GPUI (Slate 6, docs/design/gpui_port.md): the GPUI front end over
-//! `cobalt-workbench`, the same core the egui app runs on.
+//! `cobalt-workbench`. This is the shipped Cobalt binary (`cobalt`).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -26,10 +26,9 @@ mod tabbody;
 
 use gpui_kit::*;
 
-/// One Cobalt per user (a second launch hands its files to the running one). Off while this app
-/// ships beside the egui Cobalt as a preview, so its launches never land in the other app; the
-/// switch-over (step H) turns it on.
-const SINGLE_INSTANCE: bool = false;
+/// One Cobalt per user: a second launch hands its files to the running one. The dev build with
+/// the agent feature takes part only when COBALT_INSTANCE is set.
+const SINGLE_INSTANCE: bool = true;
 
 fn main() {
     init_tracing();
