@@ -45,6 +45,9 @@ agent = ["dep:interprocess", "cobalt-workbench/agent"]
 
 # The GPUI build as an installable preview: its own product name and identifier, so it installs
 # beside the egui app until the switch-over (docs/design/gpui_port.md step H).
+[build-dependencies]
+winresource = "0.1"
+
 [package.metadata.packager]
 product-name = "Cobalt SQL Works (GPUI preview)"
 identifier = "dev.cobalt.sqlworks.gpui"

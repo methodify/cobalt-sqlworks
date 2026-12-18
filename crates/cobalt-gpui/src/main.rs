@@ -26,10 +26,25 @@ mod tabbody;
 
 use gpui_kit::*;
 
+/// One Cobalt per user (a second launch hands its files to the running one). Off while this app
+/// ships beside the egui Cobalt as a preview, so its launches never land in the other app; the
+/// switch-over (step H) turns it on.
+const SINGLE_INSTANCE: bool = false;
+
 fn main() {
     init_tracing();
+    use cobalt_workbench::instance;
+    // the dev build takes part only when COBALT_INSTANCE is set
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let instance = if !SINGLE_INSTANCE || (cfg!(feature = "agent") && std::env::var("COBALT_INSTANCE").is_err()) { instance::Claim::Primary(instance::Receiver::none()) } else { instance::claim(args) };
+    let instance = match instance {
+        instance::Claim::Forwarded => return,
+        instance::Claim::Primary(r) => r,
+    };
     let (host, wakes) = host::channel();
-    let (wb, toasts) = cobalt_workbench::Workbench::start(host);
+    let (mut wb, toasts) = cobalt_workbench::Workbench::start(host);
+    instance.bind(wb.host.clone());
+    wb.instance = Some(instance);
     let settings = wb.settings.clone();
     let size = std::env::var("COBALT_WINDOW").ok().and_then(|s| {
         let (w, h) = s.split_once('x')?;
