@@ -182,6 +182,9 @@ Recorded here as they are made, with the reason.
   no result set to show (an estimated plan) keeps the history row under its message.
   `scripts/gpui-dialogs.sh` checks all of it (21 checks). The renderer draws a translucent
   pure black as nothing, so the dimming is a near black.
+  Later the same day the founder ruled on the long forms (Connection, Import, Export, Analysis
+  Services endpoint): a click outside does nothing, and Escape on a changed form asks "Discard
+  your changes?" first (`dialogs/guard.rs`); Cancel closes at once.
 - **Editor, 2026-12-18 (the founder at work).** Three egui fixes the port had lost, and what an
   audit of the egui editor found next to them:
   - Running a selection ran the whole script: the editor's selections never reached the

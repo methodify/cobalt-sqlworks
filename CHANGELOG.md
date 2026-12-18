@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.1 — 2026-12-18
+
+- **Long forms keep what you typed.** In New connection (and Edit), Import, Export, and the
+  Analysis Services endpoint, a click outside the form does nothing. **Escape** closes an
+  untouched form, but once you've changed something it asks **Discard your changes?** first, with
+  **Keep editing** as the default (**Escape** or **Enter** keeps you in the form). **Cancel** still
+  closes at once. Short dialogs close on **Escape** or a click outside, as before.
+
 ## 0.19.0 — 2026-12-18
 
 - **A new face.** Cobalt now draws with GPUI, the GPU-first UI toolkit, instead of egui. Every

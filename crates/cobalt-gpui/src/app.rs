@@ -2064,7 +2064,7 @@ impl CobaltView {
             if matches!(self.wb.state.dialog, Dialog::Password { .. } | Dialog::ChangeConnection { .. }) {
                 self.dialog_key("escape", window, cx);
             } else {
-                crate::dialogs::cancel(self, window, cx);
+                crate::dialogs::escape(self, window, cx);
             }
         } else {
             return crate::floats::close_top(self, window, cx);
@@ -2239,8 +2239,11 @@ pub(crate) fn modal(body: AnyElement, cx: &mut Context<CobaltView>) -> AnyElemen
         .justify_center()
         // near black: the renderer draws a translucent pure black (lightness 0) as nothing
         .bg(gpui::hsla(0., 0., 0.02, 0.3))
-        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, window, cx| {
-            window.dispatch_action(Box::new(gpui_kit::component::input::Escape), cx);
+        // a click outside closes it, except a long form (it would lose what you typed)
+        .on_mouse_down(MouseButton::Left, cx.listener(|v, _, window, cx| {
+            if !crate::dialogs::is_long_form(v) {
+                window.dispatch_action(Box::new(gpui_kit::component::input::Escape), cx);
+            }
             cx.stop_propagation();
         }))
         // the card takes its own clicks (and keeps them from the backdrop)

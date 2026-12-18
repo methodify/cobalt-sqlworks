@@ -68,7 +68,7 @@ impl State {
     }
 
     /// The card's focus handle (made on first use).
-    fn card_focus(&mut self, cx: &mut App) -> FocusHandle {
+    pub(super) fn card_focus(&mut self, cx: &mut App) -> FocusHandle {
         self.focus.get_or_insert_with(|| cx.focus_handle()).clone()
     }
 
@@ -168,7 +168,7 @@ fn quiet_op<R>(v: &mut CobaltView, f: impl FnOnce(&mut cobalt_workbench::state::
 }
 
 /// What Enter and Escape do in a dialog.
-type KeyHandler = Rc<dyn Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>)>;
+pub(super) type KeyHandler = Rc<dyn Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>)>;
 
 /// Enter runs the dialog's primary action (when it has one that can run now); Escape its Cancel.
 struct Keys {
@@ -217,7 +217,8 @@ fn card(v: &mut CobaltView, id: &'static str, title: impl Into<SharedString>, wi
                 f(v, window, cx);
             }
         }))
-        .on_action(cx.listener(move |v, _: &Escape, window, cx| escape(v, window, cx)))
+        // a form you changed asks before Escape loses it (guard.rs)
+        .on_action(cx.listener(move |v, _: &Escape, window, cx| super::guard::escape(v, escape.clone(), window, cx)))
         .on_key_down(cx.listener(move |v, e: &KeyDownEvent, window, cx| {
             let m = &e.keystroke.modifiers;
             if m.control || m.alt || m.platform || m.shift {
@@ -228,7 +229,7 @@ fn card(v: &mut CobaltView, id: &'static str, title: impl Into<SharedString>, wi
                     Some(f) => f(v, window, cx),
                     None => return,
                 },
-                "escape" => escape2(v, window, cx),
+                "escape" => super::guard::escape(v, escape2.clone(), window, cx),
                 _ => return,
             }
             cx.stop_propagation();

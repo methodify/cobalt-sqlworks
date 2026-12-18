@@ -98,5 +98,32 @@ check "…and the history is still there" "$(count 'name=run past 0')" "1"
 click "name=run past 0"
 check "A click goes back to the other run" "$(count 'name=5 rows;role=statusbar')" "1"
 
+# a long form keeps what you typed: a click outside does nothing; Escape asks once it changed
+dlg() { st "print(d['dialog'])"; }
+typ() { A type_text --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.5; }
+ask='name=Discard your changes?;role=window'
+cmd connection.new
+check "New connection opens" "$(dlg)" "connection"
+click_at $(outside "name=New connection;role=window")
+check "A click outside keeps the long form open" "$(dlg)" "connection"
+key "$esc"
+check "Escape closes it while untouched" "$(dlg)" "none"
+cmd connection.new
+typ "somehost"
+key "$esc"
+check "Escape after typing asks first" "$(dlg) $(count "$ask")" "connection 1"
+key "$esc"
+check "Escape again keeps editing" "$(dlg) $(count "$ask")" "connection 0"
+key "$esc"
+click "name=Discard;role=button"
+check "Discard closes it" "$(dlg)" "none"
+cmd connection.new
+typ "somehost"
+# the dialog's Cancel (the toolbar's Cancel behind it matches too, disabled)
+click_at $(uia find "name=Cancel;role=button" | python -c 'import json,sys
+e = [x for x in json.load(sys.stdin).get("elements", []) if x["enabled"]][-1]["rect"]
+print("%d %d" % (e[0] + e[2] // 2, e[1] + e[3] // 2))')
+check "Cancel closes it without asking" "$(dlg)" "none"
+
 echo "$fails failed"
 exit $((fails > 0))
