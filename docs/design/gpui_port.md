@@ -122,5 +122,15 @@ Recorded here as they are made, with the reason.
     worth it.
   - The masked password box hides its value and refuses a value set. Agents answer the prompt
     with the `password` verb.
-  Still not checked by hand: typing, shortcuts, context menus, drag and drop, and dialog
-  Enter/Escape. Those need keyboard or mouse input, which Windows refuses in a locked session.
+- **Keyboard and mouse checked through GPUI's own dispatch, 2026-12-18.** The agent pipe's
+  `press`, `type_text` and `pointer` verbs now work in the GPUI build. GPUI dispatches those
+  events itself (key bindings, focus, hit testing, drags), so they run while Windows refuses OS
+  input. They skip only the OS input layer. `scripts/gpui-keys.sh` (14 checks: typing,
+  shortcuts, the palette, Settings, find, Enter and Escape in dialogs) and
+  `scripts/gpui-pointer.sh` (11 checks: context menus on tabs, servers and columns, menu item
+  clicks, splitting, connecting from the tree, dragging a table into the editor, a form dialog's
+  Enter and Escape) all pass. They found and fixed three gaps: the workbench's request for
+  editor focus was ignored (typing after Ctrl+N went nowhere); a closed dialog left the keyboard
+  on a handle nothing draws, so shortcuts were dead until a click; and the password prompt and
+  the connection picker had no Enter, Escape or arrow keys. One more upstream gap: the editor's
+  find box (`gpui-component`'s search panel) has no accessible name.

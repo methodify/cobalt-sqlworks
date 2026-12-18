@@ -208,7 +208,26 @@ impl CobaltView {
                         });
                         ActionResult::ok()
                     }
-                    "screenshot" | "pointer" | "paste" | "focus" | "complete" | "viewport" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
+                    // the window's place and scale, to turn UI Automation's screen rectangles into
+                    // the window coordinates `pointer` takes
+                    "viewport" => {
+                        let b = window.bounds();
+                        let v = window.viewport_size();
+                        ActionResult::with(&serde_json::json!({"origin": [b.origin.x.as_f32(), b.origin.y.as_f32()], "size": [v.width.as_f32(), v.height.as_f32()], "scale": window.scale_factor()}))
+                    }
+                    // mouse input through GPUI's own dispatch (hit testing, drags, context menus)
+                    "pointer" => match pointer(args.as_ref(), window) {
+                        Ok(events) => {
+                            window.defer(cx, move |window, cx| {
+                                for e in events {
+                                    window.dispatch_event(e, cx);
+                                }
+                            });
+                            ActionResult::ok()
+                        }
+                        Err(m) => ActionResult::BadArgs(m),
+                    },
+                    "screenshot" | "paste" | "focus" | "complete" | "viewport" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
                     "password" => {
                         // the masked box hides its value from UI Automation, so agents answer here
                         let pw = args.as_ref().and_then(|a| a.get("password")).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -268,4 +287,45 @@ fn keystroke(args: Option<&serde_json::Value>) -> Result<Keystroke, String> {
         _ => None,
     });
     Ok(Keystroke { modifiers, key, key_char })
+}
+
+/// The events of a `pointer` request: `{action: click|rclick|dblclick|drag|move, x, y, x2?, y2?,
+/// ctrl?, shift?, alt?, screen?}`. Coordinates are window pixels, or with `screen: true` the
+/// physical screen pixels UI Automation reports (converted with the window's place and scale).
+fn pointer(args: Option<&serde_json::Value>, window: &Window) -> Result<Vec<PlatformInput>, String> {
+    let get = |k: &str| args.and_then(|a| a.get(k));
+    let num = |k: &str| get(k).and_then(|v| v.as_f64()).map(|f| f as f32);
+    let flag = |k: &str| get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let action = get("action").and_then(|v| v.as_str()).unwrap_or("click");
+    let (scale, origin) = (window.scale_factor(), window.bounds().origin);
+    let at = |x: f32, y: f32| {
+        if flag("screen") {
+            point(px(x / scale) - origin.x, px(y / scale) - origin.y)
+        } else {
+            point(px(x), px(y))
+        }
+    };
+    let p = at(num("x").ok_or("x is required")?, num("y").ok_or("y is required")?);
+    let modifiers = Modifiers { control: flag("ctrl"), shift: flag("shift"), alt: flag("alt"), ..Default::default() };
+    let mv = |position, pressed_button| PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button, modifiers });
+    let down = |position, button, click_count| PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+    let up = |position, button, click_count| PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count });
+    let left = MouseButton::Left;
+    Ok(match action {
+        "move" => vec![mv(p, None)],
+        "click" => vec![mv(p, None), down(p, left, 1), up(p, left, 1)],
+        "dblclick" => vec![mv(p, None), down(p, left, 1), up(p, left, 1), down(p, left, 2), up(p, left, 2)],
+        "rclick" => vec![mv(p, None), down(p, MouseButton::Right, 1), up(p, MouseButton::Right, 1)],
+        "drag" => {
+            let q = at(num("x2").ok_or("x2 is required")?, num("y2").ok_or("y2 is required")?);
+            let mut out = vec![mv(p, None), down(p, left, 1)];
+            for i in 1..=8 {
+                let t = i as f32 / 8.0;
+                out.push(mv(point(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t), Some(left)));
+            }
+            out.push(up(q, left, 1));
+            out
+        }
+        other => return Err(format!("unknown pointer action {other}")),
+    })
 }
