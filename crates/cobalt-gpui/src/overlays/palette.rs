@@ -106,9 +106,10 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
             let is_sel = i == selected;
             let item = item.clone();
             let detail_el: AnyElement = match item {
-                Item::Command(_) if !detail.is_empty() => Kbd::label(detail.clone()).into_any_element(),
+                Item::Command(_) if !detail.is_empty() => div().flex_shrink_0().child(Kbd::label(detail.clone())).into_any_element(),
                 Item::Command(_) => div().into_any_element(),
-                _ => div().text_xs().text_color(theme.muted_foreground).child(detail.clone()).into_any_element(),
+                // a long detail (a Fabric host name) gives way first, ending in an ellipsis
+                _ => div().flex_shrink(1000.).min_w_0().max_w(relative(0.5)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(theme.muted_foreground).child(detail.clone()).into_any_element(),
             };
             h_flex()
                 .id(("palette-item", i))
@@ -123,7 +124,8 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
                 .gap_2()
                 .when(is_sel, |d| d.bg(theme.accent).text_color(theme.accent_foreground))
                 .when(!is_sel, |d| d.hover(|s| s.bg(theme.list_hover)))
-                .child(div().text_sm().overflow_x_hidden().child(text.clone()))
+                // one line: a long name ends in an ellipsis instead of wrapping into the next row
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_sm().child(text.clone()))
                 .child(detail_el)
                 .on_click(cx.listener(move |v, _, window, cx| {
                     close(&mut v.wb.state);
