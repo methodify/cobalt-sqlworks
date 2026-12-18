@@ -274,7 +274,7 @@ pub(crate) fn strip(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context
                         .id("edit-sql")
                         .max_h(px(120.))
                         .overflow_y_scroll()
-                        .font_family("Cascadia Mono")
+                        .font_family(crate::fonts::mono())
                         .text_xs()
                         .when(stmts.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).child("No statements yet.")))
                         .children(stmts.into_iter().map(|s| div().child(s))),

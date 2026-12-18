@@ -829,7 +829,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
     if is_code {
         let label = if is_live { "[*]".to_string() } else if queued { "[…]".to_string() } else { exec_count.map(|c| format!("[{c}]")).unwrap_or_else(|| "[ ]".into()) };
         let color = if is_live { theme.primary } else if queued { theme.warning } else { theme.muted_foreground };
-        gutter = gutter.child(div().text_xs().font_family("Cascadia Mono").text_color(color).child(label));
+        gutter = gutter.child(div().text_xs().font_family(crate::fonts::mono()).text_color(color).child(label));
         let (glyph, tip, name) = if is_live {
             (ph::STOP, "Stop", format!("stop cell {n1}"))
         } else if queued {
@@ -1029,7 +1029,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
             }
             for (k, (is_err, lines)) in blocks.into_iter().enumerate() {
                 let text = lines.join("\n");
-                out = out.child(div().id(("cell-msg", k)).role(Role::Status).aria_label(text.clone()).test_support().text_xs().font_family("Cascadia Mono").whitespace_normal().text_color(if is_err { theme.danger } else { theme.foreground }).child(text));
+                out = out.child(div().id(("cell-msg", k)).role(Role::Status).aria_label(text.clone()).test_support().text_xs().font_family(crate::fonts::mono()).whitespace_normal().text_color(if is_err { theme.danger } else { theme.foreground }).child(text));
             }
             if !has_grid && !run.is_live() {
                 if let Some(e) = &elapsed {
@@ -1153,7 +1153,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
                 let text = o.preview_text();
                 if !text.trim().is_empty() {
                     let color = if o.is_error() { theme.danger } else { theme.foreground };
-                    out = out.child(div().text_xs().font_family("Cascadia Mono").text_color(color).child(text.trim_end().to_string()));
+                    out = out.child(div().text_xs().font_family(crate::fonts::mono()).text_color(color).child(text.trim_end().to_string()));
                 }
             }
         }

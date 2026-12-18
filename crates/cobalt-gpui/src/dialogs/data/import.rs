@@ -254,7 +254,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                     cx.notify();
                 }))))
                 .child(input_if(name_in, format!("import column {i}"), 200., !running && !lock_types))
-                .child(input_if(type_in, format!("import type {i}"), 170., !running && !lock_types).font_family("Cascadia Mono"))
+                .child(input_if(type_in, format!("import type {i}"), 170., !running && !lock_types).font_family(crate::fonts::mono()))
                 .child(div().w(px(60.)).flex_none().child(Checkbox::new(("import-nullable", i)).accessibility_label(format!("nullable column {i}")).checked(c.nullable).disabled(running || lock_types).on_click(cx.listener(move |v, on: &bool, _, cx| {
                     edit(v, |d| {
                         if let Some(c) = d.columns.get_mut(i) {
@@ -281,7 +281,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         preview_rows = (0..n).map(|r| (0..names.len()).map(|c| clip(&rs.cell_text(r, c, fmt))).collect()).collect();
     }
     if !preview_rows.is_empty() {
-        let cell = |t: String, bold: bool| div().w(px(130.)).flex_none().overflow_hidden().text_xs().when(bold, |d| d.font_weight(FontWeight::SEMIBOLD)).when(!bold, |d| d.font_family("Cascadia Mono")).child(t);
+        let cell = |t: String, bold: bool| div().w(px(130.)).flex_none().overflow_hidden().text_xs().when(bold, |d| d.font_weight(FontWeight::SEMIBOLD)).when(!bold, |d| d.font_family(crate::fonts::mono())).child(t);
         let mut grid = v_flex().child(h_flex().gap_2().children(names.iter().map(|n| cell(n.clone(), true))));
         for (i, r) in preview_rows.into_iter().enumerate() {
             grid = grid.child(h_flex().gap_2().when(i % 2 == 1, |d| d.bg(theme.table_even)).children(r.into_iter().map(|t| cell(t, false))));

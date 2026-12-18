@@ -424,6 +424,8 @@ struct Coverage {
     /// Packs an installed download covers (no system font is sought for them).
     installed: u32,
     locale: Option<String>,
+    /// Packs a front end reported text it could not draw for ([`note_undrawn`]).
+    undrawn: u32,
     /// Packs no system font was found for, not yet reported.
     missing: Vec<Pack>,
 }
@@ -505,6 +507,33 @@ pub fn note_system(text: &str) {
                 }
             })
             .ok();
+    }
+}
+
+/// Note a text a front end's text system could not draw (no font, the OS's included, has its
+/// glyphs): each pack its scripts need that is not installed is reported for the download
+/// suggestion, once a session.
+pub fn note_undrawn(text: &str) {
+    let s = scan(text.as_bytes());
+    if s.is_empty() {
+        return;
+    }
+    let mut c = coverage().lock();
+    let locale = c.locale.get_or_insert_with(user_locale).clone();
+    let mut any = false;
+    for p in s.packs(&locale) {
+        if (c.installed | c.undrawn) & p.bit() != 0 {
+            continue;
+        }
+        c.undrawn |= p.bit();
+        c.missing.push(p);
+        any = true;
+    }
+    drop(c);
+    if any {
+        if let Some(h) = HOST.get() {
+            h.request_repaint();
+        }
     }
 }
 

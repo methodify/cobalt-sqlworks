@@ -69,6 +69,7 @@ fn follow_settings(v: &mut CobaltView, window: &mut Window, cx: &mut Context<Cob
             Theme::update(cx, |t| t.font_size = size);
         }
     }
+    crate::fonts::follow(v, cx);
     let keys = &v.wb.settings.keybindings;
     match &v.overlays_ui.applied_keys {
         None => v.overlays_ui.applied_keys = Some(keys.clone()),

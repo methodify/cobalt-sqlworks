@@ -207,7 +207,7 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, slot: usize, cx: &mut Conte
                             .test_support()
                             .flex_1()
                             .min_w_0()
-                            .font_family("Cascadia Mono")
+                            .font_family(crate::fonts::mono())
                             .text_color(if is_null { theme.muted_foreground } else { theme.foreground })
                             .hover(|s| s.bg(theme.muted))
                             .child(shown)
@@ -239,7 +239,7 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, slot: usize, cx: &mut Conte
                     .role(Role::Document)
                     .aria_label("cell value")
                     .test_support()
-                    .font_family("Cascadia Mono")
+                    .font_family(crate::fonts::mono())
                     .text_xs()
                     .when(!wrap, |d| d.overflow_x_scroll().whitespace_nowrap())
                     .children(shown.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() })).collect::<Vec<_>>()),

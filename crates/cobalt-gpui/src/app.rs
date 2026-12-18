@@ -156,6 +156,7 @@ pub struct CobaltView {
     pub(crate) grid_ui: crate::grid::State,
     pub(crate) tabbody_ui: crate::tabbody::State,
     pub(crate) completion_ui: crate::completion::State,
+    pub(crate) fonts_ui: crate::fonts::State,
     /// Files dropped on the window since the last pump.
     dropped: Vec<std::path::PathBuf>,
 }
@@ -182,8 +183,10 @@ impl CobaltView {
             grid_ui: Default::default(),
             tabbody_ui: Default::default(),
             completion_ui: Default::default(),
+            fonts_ui: Default::default(),
             dropped: Vec::new(),
         };
+        crate::fonts::watch_missing(&mut view, cx);
         view.listen(wakes, window, cx);
         view.add_toasts(startup);
         view.sync_tabs(window, cx);
@@ -258,6 +261,9 @@ impl CobaltView {
         }
         if tick.raise_window {
             window.activate_window();
+        }
+        if tick.fonts_reload {
+            self.fonts_ui.reload = true;
         }
         let (_, toasts) = self.wb.apply_settings_patches();
         self.add_toasts(toasts);
@@ -1469,7 +1475,7 @@ impl CobaltView {
                     .gap_1()
                     .overflow_y_scroll()
                     .text_sm()
-                    .font_family("Cascadia Mono")
+                    .font_family(crate::fonts::mono())
                     .children(msgs.into_iter().map(|(m, err, header)| div().when(err, |d| d.text_color(theme.danger)).when(header, |d| d.text_color(theme.muted_foreground)).child(m)))
                     .into_any_element()
             }
@@ -1492,7 +1498,7 @@ impl CobaltView {
                 .p_2()
                 .gap_2()
                 .text_sm()
-                .font_family("Cascadia Mono")
+                .font_family(crate::fonts::mono())
                 .children(sections.into_iter().map(|(title, text)| v_flex().child(div().text_color(theme.muted_foreground).child(title)).child(div().child(text))))
                 .into_any_element();
         }
@@ -1833,11 +1839,17 @@ impl Render for CobaltView {
         overlays.extend(crate::overlays::render(self, window, cx));
         let toasts = self.render_toasts(cx);
         let menu_bar = self.render_menu_bar(cx);
+        let fallbacks = self.fonts_ui.fallbacks.clone();
         v_flex()
             .id("cobalt")
             .key_context("Cobalt")
             .track_focus(&self.focus)
             .size_full()
+            // the downloaded font packs draw what the theme's font has no glyphs for
+            .map(|mut d| {
+                d.text_style().font_fallbacks = fallbacks;
+                d
+            })
             .bg(theme.background)
             .text_color(theme.foreground)
             .on_action(cx.listener(|v, c: &Cmd, window, cx| v.command(c.0, window, cx)))

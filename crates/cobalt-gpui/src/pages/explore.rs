@@ -711,7 +711,7 @@ fn wells_pane(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> A
                     .border_color(theme.border)
                     .bg(theme.muted)
                     .text_xs()
-                    .font_family("Cascadia Mono")
+                    .font_family(crate::fonts::mono())
                     .whitespace_normal()
                     .child(text.unwrap_or_else(|| "— add fields to the wells —".into())),
             );
@@ -944,7 +944,7 @@ fn results(v: &mut CobaltView, idx: usize, tab: TabId, window: &mut Window, cx: 
                 .gap_1()
                 .overflow_y_scroll()
                 .text_sm()
-                .font_family("Cascadia Mono")
+                .font_family(crate::fonts::mono())
                 .children(msgs.into_iter().map(|(m, err)| div().when(err, |d| d.text_color(theme.danger)).child(m)))
                 .into_any_element()
         }

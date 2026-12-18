@@ -96,13 +96,13 @@ pub(crate) fn render(id: SharedString, pt: Arc<PivotTable>, a11y: &str, cx: &mut
                     .when(!strong && r % 2 == 1, |d| d.bg(even))
                     .children((0..nrk).map(|i| {
                         let l = key.labels.get(i).map(|s| s.to_string()).unwrap_or_default();
-                        div().w(px(rk_w2[i])).flex_shrink_0().px(px(PAD)).overflow_hidden().whitespace_nowrap().text_ellipsis().font_family("Cascadia Mono").when(i + 1 == nrk, |d| d.border_r_1().border_color(border)).child(l)
+                        div().w(px(rk_w2[i])).flex_shrink_0().px(px(PAD)).overflow_hidden().whitespace_nowrap().text_ellipsis().font_family(crate::fonts::mono()).when(i + 1 == nrk, |d| d.border_r_1().border_color(border)).child(l)
                     }))
                     .children((0..ncols).map(|c| {
                         let cell = rows_pt.cell(r, c / nv, c % nv);
                         let right = cell.map(|x| x.num.is_some()).unwrap_or(false);
                         let text = cell.map(|x| x.text.to_string()).unwrap_or_default();
-                        div().w(px(col_w2[c])).flex_shrink_0().px(px(PAD)).overflow_hidden().whitespace_nowrap().text_ellipsis().font_family("Cascadia Mono").when(right, |d| d.text_right()).child(text)
+                        div().w(px(col_w2[c])).flex_shrink_0().px(px(PAD)).overflow_hidden().whitespace_nowrap().text_ellipsis().font_family(crate::fonts::mono()).when(right, |d| d.text_right()).child(text)
                     }))
                     .into_any_element()
             })
