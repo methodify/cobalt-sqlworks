@@ -148,6 +148,14 @@ pub struct CobaltView {
     choose_focus: FocusHandle,
     choose_ix: usize,
     choose_for: Option<usize>,
+    /// Each group's tab strip scroll, the tab it last scrolled into view, and how many more
+    /// frames to scroll it (a new tab's width is only known after it has been laid out).
+    strip_scroll: HashMap<cobalt_workbench::layout::GroupId, (ScrollHandle, Option<TabId>, u8)>,
+    /// Each tab's editor toolbar fit: how much it drops (labels, then tools into ⋯) so a narrow
+    /// group still gets one row, measured at every paint.
+    toolbar_fit: HashMap<TabId, std::rc::Rc<std::cell::RefCell<ToolbarFit>>>,
+    /// While a toolbar renders: what it drops and what that saves.
+    toolbar_build: std::cell::RefCell<ToolbarBuild>,
     /// A dialog was open at the last pump (its closing hands the keyboard back).
     dialog_was_open: bool,
     /// The next timed wake already scheduled (coalesces `request_repaint_after`).
@@ -182,6 +190,9 @@ impl CobaltView {
             choose_focus: cx.focus_handle(),
             choose_ix: 0,
             choose_for: None,
+            strip_scroll: HashMap::new(),
+            toolbar_fit: HashMap::new(),
+            toolbar_build: std::cell::RefCell::new(ToolbarBuild::default()),
             dialog_was_open: false,
             next_wake: None,
             servers_ui: crate::servers::State::new(window, cx),
@@ -774,7 +785,7 @@ impl CobaltView {
         let theme = cx.theme().clone();
         let group = self.wb.state.layout.group(gid).cloned().unwrap_or_default();
         let idx = group.active.and_then(|id| self.wb.state.tab_index(id));
-        let strip = self.render_strip(gid, cx);
+        let strip = self.render_strip(gid, window, cx);
         let body = match idx {
             Some(i) => self.render_tab_body(i, window, cx),
             None => self.render_welcome(cx),
@@ -823,7 +834,7 @@ impl CobaltView {
     /// A group's tab strip: the tabs (click, middle-click or × closes, double-click renames,
     /// right-click for more, drag to reorder or into another group), then + (the default new tab;
     /// its arrow offers the other kinds) and the group menu.
-    fn render_strip(&mut self, gid: cobalt_workbench::layout::GroupId, cx: &mut Context<Self>) -> AnyElement {
+    fn render_strip(&mut self, gid: cobalt_workbench::layout::GroupId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::kit::{glyph_text, icon, ph};
         use cobalt_workbench::layout::{Side, Target};
         use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -836,7 +847,22 @@ impl CobaltView {
         let others: Vec<(cobalt_workbench::layout::GroupId, String)> = layout.groups_in_order().into_iter().filter(|g| *g != gid).map(|g| (g, layout.group(g).and_then(|x| x.active).and_then(|id| self.wb.state.tab_index(id)).map(|i| self.wb.state.tabs[i].title.clone()).unwrap_or_else(|| "empty".into()))).collect();
         let spid_in_title = self.wb.settings.appearance.spid_in_tab_title;
         let weak = cx.entity().downgrade();
-        let mut strip = h_flex().id("strip").h(px(32.)).bg(theme.sidebar).border_b_1().border_color(theme.border).overflow_x_scroll();
+        // the tabs scroll sideways when they do not fit; + and the group menu stay put
+        let (scroll, seen, frames) = self.strip_scroll.entry(gid).or_insert_with(|| (ScrollHandle::new(), None, 0));
+        let scroll = scroll.clone();
+        if *seen != group.active {
+            *seen = group.active;
+            *frames = 3;
+        }
+        if *frames > 0 {
+            *frames -= 1;
+            if let Some(ix) = group.active.and_then(|a| group.tabs.iter().position(|t| *t == a)) {
+                scroll.scroll_to_item(ix);
+                window.request_animation_frame();
+            }
+        }
+        let mut strip = h_flex().id("strip").h(px(32.)).bg(theme.sidebar).border_b_1().border_color(theme.border);
+        let mut tab_row = h_flex().id("tabs").h_full().flex_shrink(1.).min_w_0().overflow_x_scroll().track_scroll(&scroll);
         for (n, tid) in group.tabs.iter().copied().enumerate() {
             let Some(i) = self.wb.state.tab_index(tid) else { continue };
             let t = &self.wb.state.tabs[i];
@@ -863,7 +889,9 @@ impl CobaltView {
                 .aria_selected(active && is_active_group)
                 .test_support()
                 .h_full()
+                .flex_shrink_0()
                 .min_w(px(90.))
+                .max_w(px(260.))
                 .pl_2()
                 .pr_1()
                 .gap_1()
@@ -875,7 +903,7 @@ impl CobaltView {
                 .text_color(if active && is_active_group { theme.foreground } else { theme.muted_foreground })
                 .when(pinned, |d| d.child(div().text_xs().child(icon(ph::PUSH_PIN))))
                 .when(running, |d| d.child(div().text_color(theme.primary).child(icon(ph::CIRCLE_NOTCH))))
-                .child(glyph_text(&title).when(preview, |d| d.italic()))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().when(preview, |d| d.italic()).map(|d| if title.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)) { d.child(glyph_text(&title)) } else { d.child(title.clone()) }))
                 .child(
                     Button::new(("close-tab", n))
                         .xsmall()
@@ -963,8 +991,9 @@ impl CobaltView {
                         .item(PopupMenuItem::new("Close others").on_click(act(Box::new(move |v, _, _, cx| v.close_group_tabs(gid, Some(tid), cx)))))
                         .item(PopupMenuItem::new("Close all").on_click(act(Box::new(move |v, _, _, cx| v.close_group_tabs(gid, None, cx)))))
                 });
-            strip = strip.child(tab);
+            tab_row = tab_row.child(tab);
         }
+        strip = strip.child(tab_row);
         // + opens the default kind; the arrow offers the others
         let kind = self.wb.settings.appearance.new_tab_kind.clone();
         let (label, cmd) = match kind.as_str() {
@@ -1091,7 +1120,7 @@ impl CobaltView {
         let side = results_visible && t.results_side.unwrap_or(self.wb.settings.appearance.results_side);
         let editor = self.tabs.get(&id).map(|u| u.editor.clone());
         let chips = if t.spark.is_some() { crate::tabbody::spark_chips(self, i, window, cx) } else { Vec::new() };
-        let toolbar = self.render_toolbar(i, chips, cx);
+        let toolbar = self.render_toolbar(i, chips, window, cx);
         let hl = theme.drop_target;
         let editor_el = div()
             .id("editor-drop")
@@ -1171,11 +1200,30 @@ impl CobaltView {
     }
 
     /// A toolbar button that runs a command: a Phosphor glyph and a label.
-    fn tool(&self, id: &'static str, glyph: &'static str, label: impl Into<SharedString>, tip: impl Into<SharedString>, enabled: bool, cmd: Command, cx: &mut Context<Self>) -> Button {
+    fn tool(&self, id: &'static str, glyph: &'static str, label: impl Into<SharedString>, tip: impl Into<SharedString>, enabled: bool, cmd: Command, cx: &mut Context<Self>) -> AnyElement {
         let label: SharedString = label.into();
         let tip: SharedString = tip.into();
         // icon-only buttons are named by their tooltip's first line
         let name = if label.is_empty() { SharedString::from(tip.lines().next().unwrap_or("").to_string()) } else { label.clone() };
+        // a narrow toolbar drops labels in TOOLBAR_DROP's order (every other one last), then
+        // moves tools into its ⋯ menu in TOOLBAR_MORE's order; the tooltip and the accessible
+        // name keep the label
+        let rank = TOOLBAR_DROP.iter().position(|d| *d == id).unwrap_or(TOOLBAR_DROP.len());
+        let more = TOOLBAR_MORE.iter().position(|d| *d == id);
+        let mut b = self.toolbar_build.borrow_mut();
+        b.base += 1.0;
+        if !label.is_empty() {
+            b.labels[rank] += toolbar_text_w(&label) + 4.0;
+        }
+        if let Some(m) = more {
+            b.movable[m] = true;
+            if toolbar_step_at(ToolbarStep::Move(m)) < b.level {
+                b.moved.push((name.clone(), enabled, cmd));
+                return div().into_any_element();
+            }
+        }
+        let label = if toolbar_step_at(ToolbarStep::Label(rank)) < b.level { SharedString::default() } else { label };
+        drop(b);
         Button::new(id)
             .small()
             .ghost()
@@ -1184,11 +1232,12 @@ impl CobaltView {
             .disabled(!enabled)
             .child(h_flex().gap_1().child(crate::kit::icon(glyph)).child(label))
             .on_click(cx.listener(move |v, _, window, cx| v.command(cmd, window, cx)))
+            .into_any_element()
     }
 
     /// The editor toolbar: run, cancel, run to file; the connection and database; plans, parse,
     /// format; execution options and the results toggle on the right.
-    fn render_toolbar(&mut self, i: usize, spark_chips: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_toolbar(&mut self, i: usize, spark_chips: Vec<AnyElement>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::kit::ph;
         let theme = cx.theme().clone();
         let settings = self.wb.settings.clone();
@@ -1196,7 +1245,13 @@ impl CobaltView {
         let t = &self.wb.state.tabs[i];
         let running = t.is_running();
         let connected = t.conn.is_connected();
-        let mut bar = h_flex().id("editor-toolbar").flex_wrap().gap_1().px_2().py_0p5().min_h(px(34.)).border_b_1().border_color(theme.border);
+        let tab_id = t.id;
+        let fit = self.toolbar_fit.entry(tab_id).or_default().clone();
+        let level = fit.borrow().level;
+        *self.toolbar_build.borrow_mut() = ToolbarBuild { level, ..Default::default() };
+        // one row: what does not fit is dropped (see ToolbarFit); the wrap only shows for the
+        // frame that finds the overflow (and keeps a no-wrap row from widening the group)
+        let mut bar = h_flex().id("editor-toolbar").relative().flex_wrap().gap_1().px_2().py_0p5().min_h(px(34.)).border_b_1().border_color(theme.border);
         bar = bar
             .child(self.tool("run", ph::PLAY, "Run", format!("Run (F5) · current statement: {}", key(Command::RunCurrentStatement)), !running, Command::RunQuery, cx))
             .child(self.tool("cancel", ph::STOP, "Cancel", "Cancel (Alt+Break)", running, Command::CancelQuery, cx))
@@ -1248,12 +1303,19 @@ impl CobaltView {
                 }
                 let loading = t.databases.is_loading();
                 let weak = cx.entity().downgrade();
+                // the last thing a narrow toolbar gives up: the name on the picker
+                let db_label = {
+                    let mut b = self.toolbar_build.borrow_mut();
+                    b.db_label = toolbar_text_w(&current) + 4.0;
+                    toolbar_step_at(ToolbarStep::Database) >= b.level
+                };
                 bar = bar.child(
                     Button::new("database")
                         .small()
                         .outline()
                         .accessibility_label(format!("database {current}"))
-                        .child(h_flex().gap_1().child(crate::kit::icon(ph::DATABASE)).child(current.clone()).child(crate::kit::icon(ph::CARET_DOWN)))
+                        .tooltip(format!("Database: {current}"))
+                        .child(h_flex().gap_1().child(crate::kit::icon(ph::DATABASE)).when(db_label, |e| e.child(current.clone())).child(crate::kit::icon(ph::CARET_DOWN)))
                         .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
                             for d in &dbs {
                                 let (w, d2) = (weak.clone(), d.clone());
@@ -1294,14 +1356,59 @@ impl CobaltView {
         let guard = t.profile.as_ref().map(|p| p.read_only_guard).unwrap_or(false);
         let has_results = t.run.is_some();
         let results_visible = t.results_visible;
-        bar = bar.child(div().flex_1());
+        let f2 = fit.clone();
+        bar = bar.child(div().flex_1().h_full().child(canvas(move |b, _, _| f2.borrow_mut().spacer = b.size.width.as_f32(), |_, _, _, _| {}).size_full()));
         if guard && is_query {
             bar = bar.child(div().text_xs().text_color(theme.warning).child("read-only guard"));
         }
         bar = bar
             .child(self.tool("toggle-results", if results_visible { ph::ARROWS_IN_LINE_VERTICAL } else { ph::ARROWS_OUT_LINE_VERTICAL }, "", "Toggle results (Ctrl+Shift+R)", has_results, Command::ToggleResults, cx))
             .child(self.tool("exec-options", ph::SLIDERS_HORIZONTAL, "", "Execution options", true, Command::ExecutionOptions, cx));
-        bar.into_any_element()
+        // the level for the width painted last; a change shows from the next frame
+        // the tools moved out go in the ⋯ menu
+        let moved = std::mem::take(&mut self.toolbar_build.borrow_mut().moved);
+        if !moved.is_empty() {
+            let weak = cx.entity().downgrade();
+            bar = bar.child(Button::new("toolbar-more").small().ghost().accessibility_label("more tools").tooltip("More tools").child(crate::kit::icon(ph::DOTS_THREE)).on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
+                for (label, enabled, cmd) in &moved {
+                    let (w, cmd) = (weak.clone(), *cmd);
+                    menu = menu.item(gpui_kit::component::menu::PopupMenuItem::new(label.clone()).disabled(!enabled).on_click(move |_, window, cx| {
+                        let _ = w.update(cx, |v, cx| v.command(cmd, window, cx));
+                    }));
+                }
+                menu
+            }));
+        }
+        // measured at paint: where the content ends, then (last) the bar itself
+        // settled here from the last paint at this level (a paint at another level: wait for
+        // the next one), one step per frame; a notify in render draws nothing until the next
+        // input, so each step asks for the next frame
+        let (sig, gains) = self.toolbar_build.borrow().shape();
+        {
+            let mut f = fit.borrow_mut();
+            f.reshape(sig, gains);
+            match f.measured {
+                Some((at, width, height, spacer)) if at == level => {
+                    if f.settle(width, height > 40.0, spacer) {
+                        window.request_animation_frame();
+                    }
+                }
+                Some(_) => window.request_animation_frame(),
+                None => {}
+            }
+        }
+        bar.child(
+            canvas(
+                move |b, _, _| {
+                    let mut f = fit.borrow_mut();
+                    f.measured = Some((level, b.size.width.as_f32(), b.size.height.as_f32(), f.spacer));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .into_any_element()
     }
 
     /// The stacked and canvas layouts (and a maximized set): every visible set at once, each with
@@ -1344,10 +1451,10 @@ impl CobaltView {
                 cell = cell.child(div().flex_1().min_h_0().child(el));
             } else if active {
                 if let Some(g) = self.tabs.get(&id).map(|u| u.grid.clone()) {
-                    cell = cell.child(div().flex_1().min_h_0().child(DataTable::new(&g).stripe(true)));
+                    cell = cell.child(div().flex_1().min_h_0().child(crate::grid::dense(DataTable::new(&g).stripe(true))));
                 }
             } else if let Some(g) = self.tabs.get(&id).and_then(|u| u.others.get(&set)).map(|o| o.grid.clone()) {
-                cell = cell.child(div().flex_1().min_h_0().child(DataTable::new(&g).stripe(true)));
+                cell = cell.child(div().flex_1().min_h_0().child(crate::grid::dense(DataTable::new(&g).stripe(true))));
             }
             if active {
                 cell = cell.children(crate::grid::extras(self, i, set, window, cx));
@@ -1447,7 +1554,7 @@ impl CobaltView {
             }
             ResultsTab::Results if tiled_sets(run).is_some() => self.render_tiled(i, window, cx),
             ResultsTab::Results => {
-                let mut col = v_flex().flex_1().min_h_0();
+                let mut col = v_flex().flex_1().min_h_0().min_w_0();
                 // one set at a time, a tab for each
                 if data_sets.len() > 1 {
                     let active = shown.unwrap_or(data_sets[0]);
@@ -1480,7 +1587,7 @@ impl CobaltView {
                     Some(el) => col = col.child(div().flex_1().min_h_0().child(el)),
                     None => {
                         if let Some(g) = ui.map(|u| u.grid.clone()) {
-                            col = col.child(div().flex_1().min_h_0().child(DataTable::new(&g).stripe(true)));
+                            col = col.child(div().flex_1().min_h_0().child(crate::grid::dense(DataTable::new(&g).stripe(true))));
                         }
                     }
                 }
@@ -1508,7 +1615,9 @@ impl CobaltView {
             }
             ResultsTab::Plan => self.render_plans(i, cx),
         };
-        v_flex().flex_1().min_h_0().child(strip).child(body).into_any_element()
+        // never wider than the group: a wide child (a chart's strip, a long message) scrolls or
+        // clips inside instead of widening the pane
+        v_flex().flex_1().min_h_0().min_w_0().size_full().overflow_hidden().child(strip).child(body).into_any_element()
     }
 
     /// The Plan pane: a tab per captured plan, then the viewer. A Spark `EXPLAIN` shows as text.
@@ -2035,4 +2144,144 @@ pub(crate) fn rgb_hsla(c: cobalt_core::Color) -> Hsla {
 /// A key for a split's saved ratios, in thousandths, so the panel group's state follows them.
 fn ratio_key(ratios: &[f32]) -> String {
     ratios.iter().map(|r| ((r * 1000.0).round() as i32).to_string()).collect::<Vec<_>>().join("_")
+}
+
+/// The editor toolbar's labels in the order a narrow toolbar drops them (the button, its
+/// tooltip and its accessible name stay); the rest (Run, the connection) go last.
+const TOOLBAR_DROP: [&str; 8] = ["change-connection", "run-to-file", "disconnect", "parse", "format", "est-plan", "actual-plan", "cancel"];
+
+/// What a narrow editor toolbar can move into its ⋯ menu, first to last.
+const TOOLBAR_MORE: [&str; 10] = ["format", "parse", "actual-plan", "est-plan", "run-to-file", "disconnect", "change-connection", "cancel", "exec-options", "toggle-results"];
+
+/// One thing a narrow toolbar gives up: a label rank (TOOLBAR_DROP's index; its length is every
+/// other label) or a tool moved into ⋯ (TOOLBAR_MORE's index).
+#[derive(Clone, Copy, PartialEq)]
+enum ToolbarStep {
+    Label(usize),
+    Move(usize),
+    Database,
+}
+
+/// The order a narrow toolbar gives things up: the secondary labels, then the secondary tools
+/// into ⋯, then the Run and connection labels, then Cancel and the right-hand buttons, then
+/// the database picker's name. Level
+/// `n` has the first `n` steps taken.
+const TOOLBAR_STEPS: [ToolbarStep; TOOLBAR_LEVELS] = {
+    use ToolbarStep::*;
+    [Label(0), Label(1), Label(2), Label(3), Label(4), Label(5), Label(6), Label(7), Move(0), Move(1), Move(2), Move(3), Move(4), Move(5), Move(6), Label(8), Move(7), Move(8), Move(9), Database]
+};
+
+/// Where a step comes in TOOLBAR_STEPS: it is taken at every level above this.
+fn toolbar_step_at(step: ToolbarStep) -> usize {
+    TOOLBAR_STEPS.iter().position(|s| *s == step).unwrap_or(usize::MAX)
+}
+
+/// A toolbar button's width without its label, gap included.
+const TOOL_W: f32 = 36.0;
+
+/// Drop levels that only take labels away: one per TOOLBAR_DROP entry, then all the rest.
+const LABEL_LEVELS: usize = TOOLBAR_DROP.len() + 1;
+
+/// The editor toolbar while it renders: its level (labels dropped, then tools moved into ⋯),
+/// each label rank's estimated width, which tools could move, and the tools moved this time.
+#[derive(Default)]
+struct ToolbarBuild {
+    level: usize,
+    base: f32,
+    labels: [f32; LABEL_LEVELS],
+    movable: [bool; TOOLBAR_MORE.len()],
+    db_label: f32,
+    moved: Vec<(SharedString, bool, Command)>,
+}
+
+/// Toolbar levels: nothing given up (0) to every step taken.
+const TOOLBAR_LEVELS: usize = LABEL_LEVELS + TOOLBAR_MORE.len() + 1;
+
+impl ToolbarBuild {
+    /// What the toolbar holds (a change forgets the widths measured for it), and for each level
+    /// `k` the estimated width gained going from `k + 1` to `k` (`None`: nothing changes).
+    fn shape(&self) -> (u64, [Option<f32>; TOOLBAR_LEVELS]) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.base.to_bits().hash(&mut h);
+        for w in &self.labels {
+            w.to_bits().hash(&mut h);
+        }
+        self.movable.hash(&mut h);
+        self.db_label.to_bits().hash(&mut h);
+        let mut gains = [None; TOOLBAR_LEVELS];
+        for (k, g) in gains.iter_mut().enumerate() {
+            *g = match TOOLBAR_STEPS[k] {
+                ToolbarStep::Label(r) => (self.labels[r] > 0.0).then_some(self.labels[r]),
+                // a tool back from ⋯ (the first one also takes the ⋯ button away)
+                ToolbarStep::Move(m) => self.movable[m].then_some(if m == 0 { 0.0 } else { TOOL_W }),
+                ToolbarStep::Database => (self.db_label > 0.0).then_some(self.db_label),
+            };
+        }
+        (h.finish(), gains)
+    }
+}
+
+/// How a tab's editor toolbar fits its group, settled one step per paint. A bar that wrapped
+/// overflows (drop one more thing); on one row the spacer between the tools and the right-hand
+/// buttons is the slack, so the content is exactly the bar less the spacer. A level
+/// down is taken only when its width (measured before, or estimated) fits and it has not been
+/// seen overflowing at this width, so it never flips back and forth.
+#[derive(Default)]
+struct ToolbarFit {
+    level: usize,
+    sig: u64,
+    gains: [Option<f32>; TOOLBAR_LEVELS],
+    /// The content width measured at each level, for this shape.
+    known: HashMap<usize, f32>,
+    /// The widest bar each level overflowed, for this shape.
+    too_wide: HashMap<usize, f32>,
+    /// The spacer's width, from this paint.
+    spacer: f32,
+    /// The last paint: its level, the bar's width and height, and the spacer's width.
+    measured: Option<(usize, f32, f32, f32)>,
+}
+
+impl ToolbarFit {
+    fn reshape(&mut self, sig: u64, gains: [Option<f32>; TOOLBAR_LEVELS]) {
+        if sig != self.sig {
+            self.sig = sig;
+            self.known.clear();
+            self.too_wide.clear();
+        }
+        self.gains = gains;
+    }
+
+    /// Take the bar's width, whether it wrapped, and the spacer's width; true when the level
+    /// changed (paint again).
+    fn settle(&mut self, width: f32, wrapped: bool, spacer: f32) -> bool {
+        let next = if wrapped {
+            let w = self.too_wide.entry(self.level).or_insert(0.0);
+            *w = w.max(width);
+            (self.level + 1..=TOOLBAR_LEVELS).find(|&j| self.gains[j - 1].is_some())
+        } else {
+            let natural = width - spacer;
+            self.known.insert(self.level, natural);
+            (0..self.level).rev().find(|&j| self.gains[j].is_some()).filter(|&down| {
+                if self.too_wide.get(&down).is_some_and(|w| *w >= width) {
+                    return false;
+                }
+                // a little slack left over, so a level that only just fits is not taken
+                let predicted = self.known.get(&down).copied().unwrap_or_else(|| natural + (down..self.level).filter_map(|k| self.gains[k]).sum::<f32>());
+                predicted + 2.0 <= width
+            })
+        };
+        match next {
+            Some(l) if l != self.level => {
+                self.level = l;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The width of a toolbar label at the UI font (an estimate: about 7.4 px a character at 14 px).
+fn toolbar_text_w(text: &str) -> f32 {
+    text.chars().count() as f32 * 7.4
 }

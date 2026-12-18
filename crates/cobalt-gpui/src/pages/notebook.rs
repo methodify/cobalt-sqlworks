@@ -1120,7 +1120,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
                                 push_grid_cmd(&v.pages_ui, &key2, crate::grid::GridCmd::Copy(CopyKind::Tsv));
                                 cx.notify();
                             }))
-                            .child(DataTable::new(&table).stripe(true).accessibility_label(format!("cell {n1} result {}", set + 1))),
+                            .child(crate::grid::dense(DataTable::new(&table).stripe(true).accessibility_label(format!("cell {n1} result {}", set + 1)))),
                     );
                     if let Some(tot) = &view.grid.totals {
                         let parts: Vec<String> = view.rs.columns.iter().zip(&tot.values).filter(|(_, val)| !val.is_empty()).map(|(c, val)| format!("{} {val}", c.name)).collect();

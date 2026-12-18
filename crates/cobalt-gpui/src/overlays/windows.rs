@@ -114,7 +114,7 @@ fn about(v: &mut CobaltView, slot: usize, cx: &mut Context<CobaltView>) -> AnyEl
                 .on_click(|_, _, cx| cx.open_url("https://github.com/methodify/cobalt-sqlworks")),
         );
     let focus = focus_of(&v.overlays_ui.windows.about);
-    floating("about-window", "About Cobalt SQL Works", (420., 220.), slot, &focus, |v| v.wb.state.about_open = false, body, cx)
+    floating("about-window", "About Cobalt SQL Works", (440., 270.), slot, &focus, |v| v.wb.state.about_open = false, body, cx)
 }
 
 /// Help › Keyboard shortcuts: every command by category, with its current keys.

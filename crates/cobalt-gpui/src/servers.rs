@@ -259,9 +259,10 @@ fn row_element(v: &mut CobaltView, row: &Row, pal: &Palette, window: &mut Window
         .child(div().w(px(14.)).flex_shrink_0().text_size(px(11.)).text_color(pal.muted).child(icon(caret)))
         .when_some(row.dot, |d, dot| d.child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(pal.tint(dot))))
         .when(!row.icon.is_empty(), |d| d.child(icon(row.icon).flex_shrink_0().text_color(pal.tint(row.icon_tint))))
-        .child(div().flex_shrink_0().text_color(row.label_tint.map(|t| pal.tint(t)).unwrap_or(pal.fg)).child(row.label.clone()))
-        .when(row.lock, |d| d.child(icon(ph::LOCK_SIMPLE).text_xs().text_color(pal.faint)))
-        .when_some(row.detail.clone(), |d, det| d.child(div().text_xs().text_color(pal.faint).child(det)));
+        // a long name ends in an ellipsis; the detail gives way first
+        .child(div().min_w_0().overflow_hidden().text_ellipsis().text_color(row.label_tint.map(|t| pal.tint(t)).unwrap_or(pal.fg)).child(row.label.clone()))
+        .when(row.lock, |d| d.child(icon(ph::LOCK_SIMPLE).flex_shrink_0().text_xs().text_color(pal.faint)))
+        .when_some(row.detail.clone(), |d, det| d.child(div().min_w_0().flex_shrink(1000.).overflow_hidden().text_ellipsis().text_xs().text_color(pal.faint).child(det)));
     if let Some(open) = row.expanded {
         // egui reports an open row as selected; both are set so either check reads it
         el = el.aria_expanded(open).aria_selected(open);

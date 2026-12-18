@@ -139,3 +139,26 @@ Recorded here as they are made, with the reason.
   password typed into the masked box, Connect, and "5 rows". A right-click opened the tab menu,
   and Escape closed it. Ctrl+, and Escape opened and closed Settings. F1, typing and Enter ran a
   palette command, and Ctrl+B undid it.
+- **Visual review, 2026-12-18.** `scripts/uia/tour.sh` drives the GPUI app through 37 stops
+  (results, the tree, stacked sets, sort, filter, run history, the cell viewer, totals, the
+  profile, the chart, find, both plans, an error, many tabs, splits, a narrow window, dark mode,
+  every sidebar view, the palette, connection dialogs, Settings, a notebook, a dashboard, a
+  local query, the welcome pane, shortcuts, About) and saves a screenshot at each.
+  `cobalt-uia shot` now draws the window's own pixels (`PrintWindow`), so a window in front
+  does not end up in the shot. The founder's notes and the review led to these fixes:
+  - Grid density: rows are the grid font size plus 11 px (24 px at the default 13), as in egui,
+    and the grid follows Settings › Grid font size. gpui-component's default was 32 px.
+  - Tab titles no longer overrun each other: a tab is 90–260 px with an ellipsis, the strip
+    scrolls sideways and keeps the active tab in view, and **+** and the group menu stay put.
+  - The editor toolbar keeps one row at any width. It measures itself at paint and gives
+    things up in order: secondary labels, then secondary tools into a **⋯** menu, then the Run
+    and connection labels, then Cancel and the right-hand buttons, then the database name.
+  - Run history: the chips are one timeline, newest first, and clicking one highlights it in
+    place and shows its result. Before, the clicked run swapped into the current slot. The
+    egui app shares the change (`EditorTab::run_chips`).
+  - Names in the sidebars, the welcome pane's buttons, plan node counts and the About window
+    no longer run past their boxes. The chart fits its pane and labels its value axis only as
+    far as the height allows. The dashboard toolbar wraps.
+  - Kept as they are: the results tools at the bottom of the pane (the founder likes them),
+    the getting-started pane hiding the toolbar on an empty tab (as in egui), and Escape not
+    closing a column profile window (egui's does not either).

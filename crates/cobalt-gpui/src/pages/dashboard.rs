@@ -85,6 +85,7 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &m
         .border_color(theme.border)
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .items_center()
                 .child(div().w(px(260.)).child(Input::new(&title_input).small().aria_label("dashboard title")))
@@ -273,7 +274,7 @@ fn tile_card(v: &mut CobaltView, idx: usize, k: usize, height: f32, window: &mut
                         if let Some(g) = pages_ui.grids.get(&key) {
                             g.queue.borrow_mut().clear();
                         }
-                        div().size_full().child(DataTable::new(&table).stripe(true).accessibility_label(format!("tile {n1} grid"))).into_any_element()
+                        div().size_full().child(crate::grid::dense(DataTable::new(&table).stripe(true).accessibility_label(format!("tile {n1} grid")))).into_any_element()
                     }
                 },
             }
