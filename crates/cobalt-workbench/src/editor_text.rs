@@ -3,6 +3,22 @@
 
 use crate::editor_core::Sel;
 use crate::state::EditorTab;
+use cobalt_sql::snippets::UserSnippet;
+use std::sync::RwLock;
+
+/// The user's snippets (`snippets.toml` in the config folder), loaded by the app and reloaded
+/// when the file changes. Global because completion runs deep inside the editor widget.
+pub static USER_SNIPPETS: RwLock<Vec<UserSnippet>> = RwLock::new(Vec::new());
+/// The completion switches from Settings (set each frame by the app).
+pub static COMPLETION_OPTIONS: RwLock<cobalt_sql::CompletionOptions> = RwLock::new(cobalt_sql::CompletionOptions { joins: true, values: true, alias_style: cobalt_sql::AliasStyle::Initials, alias_on_table: false });
+
+/// Completion switches from the editor settings.
+pub fn completion_options(e: &cobalt_core::EditorSettings) -> cobalt_sql::CompletionOptions {
+    cobalt_sql::CompletionOptions { joins: e.completion_joins, values: e.completion_values, alias_style: cobalt_sql::AliasStyle::parse(&e.alias_style), alias_on_table: e.alias_on_table_insert }
+}
+
+/// Where completion test cases go (`<data dir>/completion-reports`); set by the app at start-up.
+pub static REPORT_DIR: RwLock<Option<std::path::PathBuf>> = RwLock::new(None);
 
 /// What the editor is editing: decides highlighting, completion and statement tracking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

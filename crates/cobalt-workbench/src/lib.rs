@@ -38,6 +38,7 @@ pub mod studio;
 pub mod tabular_root;
 pub mod tabularq;
 pub mod update;
+pub mod workbench;
 
 pub mod results {
     //! Result-grid logic: filters, row links, pivots, conditional formats, column profiles.
@@ -49,6 +50,7 @@ pub mod results {
 }
 
 pub use host::Host;
+pub use workbench::Workbench;
 
 /// A slot a front end fills with its own per-item cache (a Markdown renderer's, for example).
 /// The core never looks inside.

@@ -7,7 +7,7 @@
 
 mod app;
 // the UI-free core, re-exported so `crate::state::…` paths read the same in both crates
-pub use cobalt_workbench::{actions, copy, dashboard, delta_schema, drop, editor_core, editor_text, editq, exploreq, fabric, font_packs, host, instance, kernel, layout, localq, notebook, onelake_tokens, ops, runtime, sail_catalog, session, sparkq, state, studio, tabular_root, tabularq, update};
+pub use cobalt_workbench::{actions, workbench, copy, dashboard, delta_schema, drop, editor_core, editor_text, editq, exploreq, fabric, font_packs, host, instance, kernel, layout, localq, notebook, onelake_tokens, ops, runtime, sail_catalog, session, sparkq, state, studio, tabular_root, tabularq, update};
 mod commands;
 mod gpu;
 mod fonts;
@@ -110,8 +110,8 @@ fn main() -> eframe::Result {
         native_options,
         Box::new(move |cc| {
             let mut app = app::CobaltApp::new(cc);
-            instance.bind(app.host.clone());
-            app.instance = Some(instance);
+            instance.bind(app.wb.host.clone());
+            app.wb.instance = Some(instance);
             #[cfg(feature = "agent")]
             {
                 control.bind_context(cc.egui_ctx.clone());
