@@ -227,7 +227,7 @@ impl CobaltView {
                         }
                         Err(m) => ActionResult::BadArgs(m),
                     },
-                    "screenshot" | "paste" | "focus" | "complete" | "viewport" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
+                    "screenshot" | "paste" | "focus" | "complete" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
                     "password" => {
                         // the masked box hides its value from UI Automation, so agents answer here
                         let pw = args.as_ref().and_then(|a| a.get("password")).and_then(|v| v.as_str()).unwrap_or("").to_string();

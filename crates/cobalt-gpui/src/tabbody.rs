@@ -69,13 +69,15 @@ fn tip(text: &str) -> Div {
 /// A wide button with a glyph (the pane's main actions).
 fn big_button(id: impl Into<ElementId>, glyph: &'static str, label: impl Into<SharedString>) -> Button {
     let label: SharedString = label.into();
-    Button::new(id).small().outline().w(px(240.)).accessibility_label(label.clone()).child(h_flex().w_full().gap_2().child(icon(glyph)).child(label))
+    // as wide as the pane allows, up to 300 px; a long label ends in an ellipsis
+    Button::new(id).small().outline().w_full().max_w(px(300.)).accessibility_label(label.clone()).tooltip(label.clone()).child(h_flex().w_full().min_w_0().gap_2().child(icon(glyph)).child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label)))
 }
 
 /// A frameless list entry with a glyph (recent connections, tables, starting points).
 fn link_button(id: impl Into<ElementId>, glyph: &'static str, label: impl Into<SharedString>, a11y: impl Into<SharedString>) -> Button {
     let label: SharedString = label.into();
-    Button::new(id).small().ghost().accessibility_label(a11y.into()).child(h_flex().gap_2().child(icon(glyph)).child(label))
+    // left-aligned like a list entry (a button centres its content)
+    Button::new(id).small().ghost().accessibility_label(a11y.into()).child(h_flex().w_full().min_w_0().gap_2().child(icon(glyph)).child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label)))
 }
 
 fn big_command(id: &'static str, glyph: &'static str, label: &'static str, cmd: Command, cx: &mut Cx) -> Button {

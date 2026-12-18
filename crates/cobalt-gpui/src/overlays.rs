@@ -31,8 +31,43 @@ pub struct State {
     /// The UI scale last applied to the theme.
     applied_scale: Option<f32>,
     /// The key bindings last bound (the user's overrides).
-    applied_keys: Option<std::collections::BTreeMap<String, String>>,
+    applied_keys: Option<(std::collections::BTreeMap<String, String>, Vec<cobalt_core::QueryShortcut>)>,
+    /// The editor settings the open editors have (tab size, spaces, wrap, closing brackets).
+    applied_editor: Option<(u8, bool, bool, bool)>,
+    /// The title bar's dark mode last set, and the system appearance it was set under.
+    applied_titlebar: Option<(bool, WindowAppearance)>,
 }
+
+/// Draw the window's OS title bar dark or light (Windows; elsewhere the system decides).
+#[cfg(windows)]
+fn title_bar_dark(window: &Window, dark: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const std::ffi::c_void, size: u32) -> i32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+    /// SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED: redraw the
+    /// frame only (the caption keeps its old colours until the frame changes).
+    const REDRAW_FRAME: u32 = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020;
+    /// DWMWA_USE_IMMERSIVE_DARK_MODE (Windows 10 20H1 and later).
+    const DARK_MODE: u32 = 20;
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    if let RawWindowHandle::Win32(h) = handle.as_raw() {
+        let value: i32 = dark as i32;
+        // SAFETY: a live window's HWND and a BOOL-sized value
+        unsafe {
+            DwmSetWindowAttribute(h.hwnd.get(), DARK_MODE, &value as *const i32 as *const _, 4);
+            SetWindowPos(h.hwnd.get(), 0, 0, 0, 0, 0, REDRAW_FRAME);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn title_bar_dark(_: &Window, _: bool) {}
 
 /// Anything open, drawn over the window (in order); empty when nothing is open.
 pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) -> Vec<AnyElement> {
@@ -61,6 +96,13 @@ fn follow_settings(v: &mut CobaltView, window: &mut Window, cx: &mut Context<Cob
         // a theme change reloads the theme's sizes too
         v.overlays_ui.applied_scale = None;
     }
+    // the OS title bar follows the app's theme (GPUI sets it from the system's appearance, and
+    // sets it again when that changes)
+    let titlebar = (dark, window.appearance());
+    if v.overlays_ui.applied_titlebar != Some(titlebar) {
+        v.overlays_ui.applied_titlebar = Some(titlebar);
+        title_bar_dark(window, dark);
+    }
     let scale = s.ui_scale.clamp(0.5, 3.0);
     if v.overlays_ui.applied_scale.is_none_or(|a| (a - scale).abs() > 0.001) {
         v.overlays_ui.applied_scale = Some(scale);
@@ -70,14 +112,23 @@ fn follow_settings(v: &mut CobaltView, window: &mut Window, cx: &mut Context<Cob
         }
     }
     crate::fonts::follow(v, cx);
-    let keys = &v.wb.settings.keybindings;
+    let es = &v.wb.settings.editor;
+    let editor = (es.tab_size, es.insert_spaces, es.word_wrap, es.auto_close_brackets);
+    if v.overlays_ui.applied_editor.is_some_and(|a| a != editor) {
+        let es = es.clone();
+        for ui in v.tabs.values() {
+            ui.editor.update(cx, |e, cx| crate::editkeys::apply(e, &es, window, cx));
+        }
+    }
+    v.overlays_ui.applied_editor = Some(editor);
+    let keys = (v.wb.settings.keybindings.clone(), v.wb.settings.execution.query_shortcuts.clone());
     match &v.overlays_ui.applied_keys {
-        None => v.overlays_ui.applied_keys = Some(keys.clone()),
-        Some(k) if k != keys => {
+        None => v.overlays_ui.applied_keys = Some(keys),
+        Some(k) if *k != keys => {
             // later bindings win, so the new keys work at once; a default the user replaced or
             // cleared stays bound until the next start (GPUI cannot unbind one key)
             crate::app::bind_keys(cx, &v.wb.settings);
-            v.overlays_ui.applied_keys = Some(keys.clone());
+            v.overlays_ui.applied_keys = Some(keys);
         }
         _ => {}
     }
@@ -103,10 +154,13 @@ fn handle(slot: &mut Option<FocusHandle>, cx: &mut Context<CobaltView>) -> Focus
     slot.get_or_insert_with(|| cx.focus_handle()).clone()
 }
 
-/// A floating, non-modal window: a title bar with a close button, the body below. Escape closes
-/// it while it (or anything in it) has the keyboard. `slot` staggers windows that are open at once.
+/// A window over the workbench: a title bar with a close button, the body below. Escape closes
+/// it. A `modal` one (About, Keyboard shortcuts, What's new) sits over a dimmed window that takes
+/// no pointer input, and a click outside closes it; the others float beside the work, staggered
+/// by `slot`.
 #[allow(clippy::too_many_arguments)]
 fn floating(
+    modal: bool,
     id: &'static str,
     title: impl Into<SharedString>,
     size: (f32, f32),
@@ -119,6 +173,7 @@ fn floating(
     let theme = cx.theme().clone();
     let title: SharedString = title.into();
     let offset = 24. * slot as f32;
+    crate::floats::register(SharedString::from(id), focus.clone(), std::rc::Rc::new(move |v: &mut CobaltView, _: &mut Window, _: &mut Context<CobaltView>| close(v)));
     let card = v_flex()
         .id(id)
         .role(Role::Dialog)
@@ -162,6 +217,9 @@ fn floating(
                 }))),
         )
         .child(v_flex().flex_1().min_h_0().p_3().gap_2().child(body));
+    if modal {
+        return crate::app::modal(card.into_any_element(), cx);
+    }
     // centred horizontally, a little below the top; the container itself takes no clicks
     div().absolute().top_0().left_0().size_full().flex().justify_center().pt(px(56. + offset)).pl(px(offset)).child(card).into_any_element()
 }

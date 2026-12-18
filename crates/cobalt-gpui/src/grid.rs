@@ -888,3 +888,11 @@ pub fn overlays(v: &mut CobaltView, window: &mut Window, cx: &mut Context<Cobalt
     v.grid_ui.inputs.end();
     out
 }
+
+/// A data table at Cobalt's density: rows 24 px and headers 26 px at the default 13 px grid font
+/// (both grow with Settings › Appearance › Grid font size), cells drawn at that size.
+pub(crate) fn dense<D: TableDelegate>(table: gpui_kit::component::table::DataTable<D>) -> impl IntoElement {
+    let font = crate::fonts::grid_px();
+    let row = (font + 11.0).round().max(20.0);
+    div().size_full().text_size(px(font)).child(table.with_size(gpui_kit::component::Size::Size(px(row))).header_row_height(px(row + 2.0)))
+}

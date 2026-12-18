@@ -116,6 +116,9 @@ impl Selector {
 }
 
 #[cfg(windows)]
+mod capture;
+
+#[cfg(windows)]
 mod win {
     use super::{split_line, Selector};
     use serde_json::{json, Value};
@@ -420,9 +423,16 @@ mod win {
                         Some(s) => self.one(s)?,
                         None => self.window()?,
                     };
-                    let shot = uiautomation::screenshots::Screenshot::capture_element(&e).map_err(|x| x.to_string())?;
+                    // the window's own pixels when it will draw them (another window may cover
+                    // it), else the screen
+                    let r = e.get_bounding_rectangle().map_err(|x| x.to_string())?;
+                    let own = e.get_process_id().ok().and_then(|pid| crate::capture::capture(pid, [r.get_left(), r.get_top(), r.get_right() - r.get_left(), r.get_bottom() - r.get_top()]));
+                    let (shot, from) = match own {
+                        Some((px, w, h)) => (uiautomation::screenshots::Screenshot::new(px, w, h), "window"),
+                        None => (uiautomation::screenshots::Screenshot::capture_element(&e).map_err(|x| x.to_string())?, "screen"),
+                    };
                     shot.save_png(&path).map_err(|x| x.to_string())?;
-                    Ok(json!({"path": path, "width": shot.width(), "height": shot.height()}))
+                    Ok(json!({"path": path, "width": shot.width(), "height": shot.height(), "from": from}))
                 }
                 _ => Err(format!("unknown verb {verb:?}")),
             }

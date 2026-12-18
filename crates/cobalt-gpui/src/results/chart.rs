@@ -213,8 +213,9 @@ fn chart_view(host: ChartHost, key: ChartKey, view: &mut ResultSetView, fmt: &Ce
         }
     };
     match height {
-        None => v_flex().size_full().children(strip).child(div().flex_1().min_h_0().child(body)).into_any_element(),
-        Some(h) => v_flex().w_full().children(strip).child(div().h(px(h)).w_full().child(body)).into_any_element(),
+        // min_w_0: the plot takes the width it is given, never its parent's
+        None => v_flex().size_full().min_w_0().overflow_hidden().children(strip).child(div().flex_1().min_h_0().min_w_0().child(body)).into_any_element(),
+        Some(h) => v_flex().w_full().min_w_0().overflow_hidden().children(strip).child(div().h(px(h)).w_full().min_w_0().child(body)).into_any_element(),
     }
 }
 
@@ -366,6 +367,7 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
         }
     });
     let second = h_flex()
+        .flex_wrap()
         .gap_2()
         .child(div().flex_1())
         .when_some(status, |d, (s, err)| d.child(div().id(("chart-status", set)).role(Role::Status).aria_label("chart status").text_xs().text_color(if err { theme.danger } else { theme.muted_foreground }).child(s)))
@@ -1165,8 +1167,10 @@ fn hit(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, win: Option<Win>, 
 fn paint_plot(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, win: Option<Win>, hover: Option<Point<Pixels>>, boxed: Option<(Point<Pixels>, Point<Pixels>)>, c: Colors) {
     let g = Geo::new(b, data, spec, win);
     let n = g.n;
-    // value axis: grid lines and labels
-    for t in ticks(g.vmin, g.vmax, 6) {
+    // value axis: grid lines and labels, as many as fit (none in a plot too short for two)
+    let span = if g.horizontal { g.x1 - g.x0 } else { g.y1 - g.y0 };
+    let fit = (span / if g.horizontal { 70.0 } else { 24.0 }).max(0.0) as usize;
+    for t in if fit >= 2 { ticks(g.vmin, g.vmax, fit.min(6)) } else { Vec::new() } {
         let v = g.val_px(t);
         let label = chart::fmt_num(t);
         if g.horizontal {

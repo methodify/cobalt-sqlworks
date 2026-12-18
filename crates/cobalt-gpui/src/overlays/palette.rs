@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::*;
 
-const HINT: &str = "Type a command or connection name… (# to find a table, view or procedure)";
+const HINT: &str = "Type a command or connection name… (# to find a table, view or procedure; : to go to a line)";
 
 #[derive(Default)]
 pub struct State {
@@ -35,6 +35,8 @@ enum Item {
     Connect(ProfileId),
     /// A table, view or procedure known to the catalog cache (Go to Object).
     Object(ProfileId, ObjectRef),
+    /// A line of the active editor (Go to Line, `:` and a number).
+    Line(usize),
 }
 
 /// The palette, when open.
@@ -79,6 +81,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
 
     let query = v.wb.state.palette_query.clone();
     let object_mode = query.starts_with('#');
+    let line_mode = query.starts_with(':');
     let items = items(&v.wb.state, &v.wb.settings, &query);
     if v.wb.state.palette_selected >= items.len() {
         v.wb.state.palette_selected = 0;
@@ -98,16 +101,18 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         .role(Role::List)
         .aria_label("palette results")
         .test_support()
-        .max_h(px(400.))
+        // whole rows (28 px each), so the last one shown is never cut in half
+        .max_h(px(28. * 14.))
         .overflow_y_scroll()
         .track_scroll(&scroll)
         .children(items.iter().enumerate().map(|(i, (_, item, text, detail))| {
             let is_sel = i == selected;
             let item = item.clone();
             let detail_el: AnyElement = match item {
-                Item::Command(_) if !detail.is_empty() => Kbd::label(detail.clone()).into_any_element(),
+                Item::Command(_) if !detail.is_empty() => div().flex_shrink_0().child(Kbd::label(detail.clone())).into_any_element(),
                 Item::Command(_) => div().into_any_element(),
-                _ => div().text_xs().text_color(theme.muted_foreground).child(detail.clone()).into_any_element(),
+                // a long detail (a Fabric host name) gives way first, ending in an ellipsis
+                _ => div().flex_shrink(1000.).min_w_0().max_w(relative(0.5)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(theme.muted_foreground).child(detail.clone()).into_any_element(),
             };
             h_flex()
                 .id(("palette-item", i))
@@ -122,7 +127,8 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
                 .gap_2()
                 .when(is_sel, |d| d.bg(theme.accent).text_color(theme.accent_foreground))
                 .when(!is_sel, |d| d.hover(|s| s.bg(theme.list_hover)))
-                .child(div().text_sm().overflow_x_hidden().child(text.clone()))
+                // one line: a long name ends in an ellipsis instead of wrapping into the next row
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_sm().child(text.clone()))
                 .child(detail_el)
                 .on_click(cx.listener(move |v, _, window, cx| {
                     close(&mut v.wb.state);
@@ -132,6 +138,8 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         .when(items.is_empty(), |d| {
             d.child(div().px_2().py_1().text_sm().text_color(theme.muted_foreground).child(if object_mode {
                 "No matching objects. Connect a tab or expand a database in Servers so its objects are known."
+            } else if line_mode {
+                "Type a line number, then press Enter."
             } else {
                 "No matches"
             }))
@@ -192,7 +200,10 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
             .top_0()
             .left_0()
             .size_full()
+            .occlude()
             .flex()
+            // the card is as tall as its list, not the window
+            .items_start()
             .justify_center()
             .pt(px(80.))
             .on_mouse_down(
@@ -232,6 +243,13 @@ fn run(v: &mut CobaltView, item: Item, window: &mut Window, cx: &mut Context<Cob
                 v.focus_editor(window, cx);
             }
         }
+        Item::Line(n) => {
+            if let Some(t) = v.wb.state.active_mut() {
+                let at = t.text.split_inclusive('\n').take(n.saturating_sub(1)).map(|l| l.chars().count()).sum::<usize>();
+                t.editor.pending_edit = Some(cobalt_workbench::state::PendingEdit::SetCursor(at));
+            }
+            v.sync_tabs(window, cx);
+        }
     }
 }
 
@@ -239,6 +257,18 @@ fn run(v: &mut CobaltView, item: Item, window: &mut Window, cx: &mut Context<Cob
 /// The palette's rows, best first: (score, item, text, detail).
 fn items(state: &AppState, settings: &cobalt_core::Settings, query: &str) -> Vec<(i32, Item, String, String)> {
     let mut items: Vec<(i32, Item, String, String)> = Vec::new();
+    if let Some(q) = query.strip_prefix(':') {
+        let Some(t) = state.active().filter(|t| !t.is_notebook() && !t.is_explore() && !t.is_dashboard()) else { return items };
+        let lines = t.text.split('\n').count();
+        match q.trim().parse::<usize>() {
+            Ok(n) if n >= 1 => {
+                let n = n.min(lines);
+                items.push((0, Item::Line(n), format!("Go to line {n}"), format!("of {lines}")));
+            }
+            _ => {}
+        }
+        return items;
+    }
     if let Some(q) = query.strip_prefix('#') {
         let q = q.trim();
         for (pid, o) in known_objects(state) {

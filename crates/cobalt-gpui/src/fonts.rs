@@ -20,6 +20,14 @@ pub(crate) fn mono() -> SharedString {
     MONO.read().ok().and_then(|m| m.clone()).unwrap_or(SharedString::new_static("Cascadia Mono"))
 }
 
+/// Settings › Appearance › Grid font size, in pixels times 100 (13 px until settings load).
+static GRID_PX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1300);
+
+/// The grid font size: result grids, dashboard tiles and notebook outputs draw cells at it.
+pub(crate) fn grid_px() -> f32 {
+    GRID_PX.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     /// Font files already handed to the text system, with the family each face is known by.
@@ -48,6 +56,7 @@ pub(crate) fn watch_missing(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
 
 /// Bring the text system and the theme's fonts in line with the settings and the installed packs.
 pub(crate) fn follow(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
+    GRID_PX.store((v.wb.settings.appearance.grid_font_size.clamp(9.0, 28.0) * 100.0) as u32, std::sync::atomic::Ordering::Relaxed);
     let f = &v.wb.settings.fonts;
     let key = (f.ui_font.trim().to_string(), f.mono_font.trim().to_string(), cx.theme().is_dark());
     let first = v.fonts_ui.applied.is_none();

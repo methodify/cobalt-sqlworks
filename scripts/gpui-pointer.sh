@@ -3,7 +3,7 @@
 # items, drag and drop. GPUI dispatches those events itself (hit testing, drags), so this runs even
 # while the Windows session is locked, when UI Automation refuses mouse input. Positions come from
 # UI Automation's rectangles (`screen: true`).
-# Start a test copy first: bash scripts/uia/fresh.sh target/debug/cobalt-gpui.exe
+# Start a test copy first: bash scripts/uia/fresh.sh
 # Needs the Docker SQL Server (`local` profile, database cobalt_test); pass the password in
 # COBALT_PASSWORD. Prints one line per check and exits non-zero if any fails.
 set -u
@@ -41,11 +41,12 @@ check() { # name, got, want
 
 # a second tab: Split right moves the tab, and a group left empty closes
 key '{"key":"N","ctrl":true}'
-ptr rclick "name=tab SQLQuery_2"
+new=$(st "print(d['tabs'][d['active_tab']]['title'])")
+ptr rclick "name^=tab $new"
 check "Right-click a tab opens its menu" "$(count 'role=menuitem;name=Split right')" "1"
 ptr click "role=menuitem;name=Split right"
 check "Clicking Split right splits the group" "$(st 'print(len(d["layout"]["groups"]))')" "2"
-ptr rclick "name=tab SQLQuery_2"
+ptr rclick "name^=tab $new"
 ptr click "role=menuitem;name=Close"
 check "Close from the tab menu leaves one group" "$(st 'print(len(d["layout"]["groups"]))')" "1"
 
@@ -81,12 +82,12 @@ key '{"key":"Escape"}'
 # a form dialog: Escape cancels, Enter confirms
 title() { st "print(d['tabs'][d['active_tab']]['title'])"; }
 before=$(title)
-ptr rclick "name^=tab SQLQuery"
+ptr rclick "name^=tab $before"
 ptr click "role=menuitem;name=Rename…"
 check "Rename… opens the rename dialog" "$(st 'print(d["dialog"])')" "rename"
 key '{"key":"Escape"}'
 check "Escape cancels it" "$(st 'print(d["dialog"])') $(title)" "none $before"
-ptr rclick "name^=tab SQLQuery"
+ptr rclick "name^=tab $before"
 ptr click "role=menuitem;name=Rename…"
 key '{"key":"A","ctrl":true}'
 A type_text --args '{"text":"Renamed"}' >/dev/null

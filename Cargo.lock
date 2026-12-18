@@ -1698,6 +1698,7 @@ dependencies = [
  "interprocess",
  "lsp-types",
  "parking_lot",
+ "raw-window-handle",
  "resvg",
  "serde_json",
  "tracing",

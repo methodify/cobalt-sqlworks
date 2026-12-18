@@ -2,7 +2,7 @@
 # Keyboard checks for the GPUI Cobalt, through the agent pipe's `press` and `type_text` verbs.
 # GPUI dispatches those keys itself (key bindings, the focused element, text input), so this runs
 # even while the Windows session is locked, when UI Automation refuses keyboard input.
-# Start a test copy first: bash scripts/uia/fresh.sh target/debug/cobalt-gpui.exe
+# Start a test copy first: bash scripts/uia/fresh.sh
 # Needs the Docker SQL Server and a `local` profile first in the connection list; pass the
 # password in COBALT_PASSWORD. Prints one line per check and exits non-zero if any fails.
 set -u

@@ -63,6 +63,16 @@ pub(crate) fn banners(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Conte
     out
 }
 
+/// The history row alone, for a run with no result set to show (so the other runs stay in
+/// reach); `None` when the tab has no other runs.
+pub(crate) fn history_bar(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+    if v.wb.state.tabs[idx].past_runs.is_empty() {
+        return None;
+    }
+    let theme = cx.theme().clone();
+    Some(h_flex().id("results-tools").h(px(28.)).px_1().gap_1().border_t_1().border_color(theme.border).bg(theme.sidebar).child(history(v, idx, cx)).into_any_element())
+}
+
 /// The tools row: run history chips on the left, the set's tools on the right.
 pub(crate) fn bar(v: &mut CobaltView, idx: usize, set: usize, _window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();
@@ -75,8 +85,8 @@ pub(crate) fn bar(v: &mut CobaltView, idx: usize, set: usize, _window: &mut Wind
         .border_color(theme.border)
         .bg(theme.sidebar)
         .child(history(v, idx, cx))
-        .child(div().flex_1())
-        .child(tools(v, idx, set, cx))
+        .child(div().flex_1().min_w(px(8.)))
+        .child(div().flex_shrink_0().child(tools(v, idx, set, cx)))
         .into_any_element()
 }
 
@@ -210,7 +220,7 @@ pub(crate) fn toggle_chart(v: &mut CobaltView, idx: usize, set: usize) {
     view.pivot = None;
 }
 
-/// One line of chips: the current run first, then earlier ones (newest first). Click shows a
+/// One line of chips, the tab's runs newest first, the one in view highlighted. Click shows a
 /// run, the star keeps it past the history limit, × forgets it. Hover shows the script.
 fn history(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();
@@ -219,24 +229,44 @@ fn history(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyE
         return div().into_any_element();
     }
     let live = t.is_running();
-    let mut chips: Vec<(String, bool, bool, String, Option<usize>)> = Vec::new();
-    if let Some(cur) = t.run.as_ref() {
-        chips.push((format!("Current · {}", cur.chip_label()), true, t.current_run_starred, cur.script.clone(), None));
-    }
-    for (i, p) in t.past_runs.iter().enumerate() {
-        chips.push((p.run.chip_label(), false, p.starred, p.run.script.clone(), Some(i)));
-    }
+    let unstarred = t.past_runs.iter().filter(|p| !p.starred).count();
+    // one timeline, newest first; the run in view is the highlighted chip
+    let chips: Vec<(String, bool, bool, String, Option<usize>)> = t
+        .run_chips()
+        .into_iter()
+        .map(|c| (if c.latest { format!("Latest · {}", c.run.chip_label()) } else { c.run.chip_label() }, c.past.is_none(), c.starred, c.run.script.clone(), c.past))
+        .collect();
     h_flex()
         .id("run-history")
         .gap_1()
         .min_w_0()
         .overflow_x_scroll()
         .child(
+            // the strip's label and its one action: clear the earlier runs
             div()
                 .id("run-history-icon")
+                .role(Role::Button)
+                .aria_label("clear run history")
+                .test_support()
+                .flex_shrink_0()
+                .px_0p5()
+                .rounded_sm()
                 .text_color(theme.muted_foreground)
+                .hover(|s| s.bg(theme.list_hover).text_color(theme.foreground))
                 .child(crate::kit::icon(ph::CLOCK_COUNTER_CLOCKWISE))
-                .tooltip(|window, cx| Tooltip::new("This tab's runs: the current one and up to five earlier ones (starred runs stay)").build(window, cx)),
+                .tooltip(move |window, cx| {
+                    Tooltip::new(if unstarred > 0 {
+                        "Run history: this tab's runs, newest first. The highlighted one is in view; click another to show it. Up to five earlier runs are kept.\n\nClick to clear the earlier runs (starred runs and the one in view stay)."
+                    } else {
+                        "Run history: this tab's runs, newest first. The highlighted one is in view; click another to show it.\n\nOnly starred runs are left: unstar a run to let Clear remove it."
+                    })
+                    .build(window, cx)
+                })
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    if !live {
+                        act(v, idx, ResultsAction::ClearPastRuns, cx);
+                    }
+                })),
         )
         .children(chips.into_iter().enumerate().map(|(n, (label, current, starred, script, past))| {
             let a11y = match past {

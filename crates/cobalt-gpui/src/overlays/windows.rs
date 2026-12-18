@@ -114,7 +114,7 @@ fn about(v: &mut CobaltView, slot: usize, cx: &mut Context<CobaltView>) -> AnyEl
                 .on_click(|_, _, cx| cx.open_url("https://github.com/methodify/cobalt-sqlworks")),
         );
     let focus = focus_of(&v.overlays_ui.windows.about);
-    floating("about-window", "About Cobalt SQL Works", (420., 220.), slot, &focus, |v| v.wb.state.about_open = false, body, cx)
+    floating(true, "about-window", "About Cobalt SQL Works", (440., 270.), slot, &focus, |v| v.wb.state.about_open = false, body, cx)
 }
 
 /// Help › Keyboard shortcuts: every command by category, with its current keys.
@@ -143,7 +143,7 @@ fn shortcuts(v: &mut CobaltView, slot: usize, cx: &mut Context<CobaltView>) -> A
         );
     }
     let focus = focus_of(&v.overlays_ui.windows.shortcuts);
-    floating("shortcuts-window", "Keyboard shortcuts", (520., 520.), slot, &focus, |v| v.wb.state.shortcuts_open = false, list, cx)
+    floating(true, "shortcuts-window", "Keyboard shortcuts", (520., 520.), slot, &focus, |v| v.wb.state.shortcuts_open = false, list, cx)
 }
 
 /// Help › What's new: the changelog, the bundled copy first, GitHub's when it arrives.
@@ -180,7 +180,7 @@ fn changelog(v: &mut CobaltView, slot: usize, cx: &mut Context<CobaltView>) -> A
         .child(header)
         .child(div().id("changelog-scroll").flex_1().min_h_0().overflow_y_scroll().pr_2().child(TextView::markdown("changelog-text", text).selectable(true)));
     let focus = focus_of(&v.overlays_ui.windows.changelog);
-    floating("changelog-window", "What's new", (760., 560.), slot, &focus, |v| v.wb.state.changelog.open = false, body, cx)
+    floating(true, "changelog-window", "What's new", (760., 560.), slot, &focus, |v| v.wb.state.changelog.open = false, body, cx)
 }
 
 /// The Spark session's console (worker stderr: Spark, py4j, Ivy, tracebacks).
@@ -257,7 +257,7 @@ fn kernel_log(v: &mut CobaltView, slot: usize, cx: &mut Context<CobaltView>) -> 
         .when(empty, |d| d.child(div().text_color(theme.muted_foreground).child("Nothing yet.")));
     let body = v_flex().size_full().gap_2().child(header).child(log);
     let focus = focus_of(&v.overlays_ui.windows.kernel_log);
-    floating("kernel-log-window", title, (760., 380.), slot, &focus, |v| v.wb.state.kernel.log_open = false, body, cx)
+    floating(false, "kernel-log-window", title, (760., 380.), slot, &focus, |v| v.wb.state.kernel.log_open = false, body, cx)
 }
 
 /// Sandbox clones of OneLake tables in the running session: inspect, discard, rewind.
@@ -394,7 +394,7 @@ fn shadows(v: &mut CobaltView, slot: usize, cx: &mut Context<CobaltView>) -> Any
         }
     }
     let focus = focus_of(&v.overlays_ui.windows.shadows);
-    floating("shadows-window", "Lakehouse shadows", (640., 360.), slot, &focus, |v| v.wb.state.shadows.open = false, body, cx)
+    floating(false, "shadows-window", "Lakehouse shadows", (640., 360.), slot, &focus, |v| v.wb.state.shadows.open = false, body, cx)
 }
 
 /// A card at the bottom right: text used scripts no font on this computer draws; offer the pack

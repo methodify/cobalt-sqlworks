@@ -125,7 +125,8 @@ pub fn render(pv: &PlanView, at: PlanAt, cx: &mut Context<CobaltView>) -> AnyEle
         let warn = !node.warnings.is_empty();
         let object = node.object.as_ref().map(|o| o.display()).unwrap_or_default();
         let rows = match &node.actual {
-            Some(a) => format!("{} of {} rows", fmt_thousands(a.rows as f64), fmt_thousands(node.display_rows())),
+            // actual of estimated, as egui put it (with "rows" it overran the card)
+            Some(a) => format!("{} of {}", fmt_thousands(a.rows as f64), fmt_thousands(node.display_rows())),
             None => format!("{} rows", fmt_thousands(node.display_rows())),
         };
         let hot = pct >= 25.0;
@@ -152,7 +153,7 @@ pub fn render(pv: &PlanView, at: PlanAt, cx: &mut Context<CobaltView>) -> AnyEle
                 .overflow_hidden()
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_ellipsis().child(format!("{}{}", if warn { "⚠ " } else { "" }, node.physical_op)))
                 .when(!object.is_empty(), |d| d.child(div().text_color(theme.muted_foreground).text_ellipsis().child(object)))
-                .child(div().text_color(if hot { theme.danger } else { theme.muted_foreground }).child(format!("Cost {pct:.0}%  ·  {rows}")))
+                .child(div().whitespace_nowrap().text_ellipsis().text_color(if hot { theme.danger } else { theme.muted_foreground }).child(format!("Cost {pct:.0}%  ·  {rows}")))
                 .on_click(cx.listener(move |v, _, _, cx| {
                     with_plan(v, at, |pv| pv.selected_node = if pv.selected_node == Some(n) { None } else { Some(n) });
                     cx.notify();

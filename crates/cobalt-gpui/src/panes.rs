@@ -340,13 +340,15 @@ fn row_el(r: Row, i: usize, theme: &Theme, weak: &WeakEntity<CobaltView>, cx: &m
         .when_some(dot, |d, c| d.child(div().size(px(7.)).rounded_full().bg(c)))
         .child(
             div()
-                .flex_shrink_0()
+                .min_w_0()
+                .overflow_hidden()
                 .whitespace_nowrap()
+                .text_ellipsis()
                 .when(mono, |d| d.font_family(theme.mono_font_family.clone()).text_xs())
                 .text_color(label_color.unwrap_or(theme.foreground))
                 .child(label),
         )
-        .when_some(detail, |d, det| d.child(div().min_w_0().truncate().text_xs().text_color(theme.muted_foreground).child(det)))
+        .when_some(detail, |d, det| d.child(div().min_w_0().flex_shrink(1000.).truncate().text_xs().text_color(theme.muted_foreground).child(det)))
         .when(spinner, |d| d.child(Spinner::new().xsmall()))
         .when_some(trailing, |d, g| d.child(div().flex_1()).child(kit::icon(g).text_xs().text_color(theme.muted_foreground)));
     if click.is_some() || dbl.is_some() {

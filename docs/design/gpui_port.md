@@ -143,3 +143,67 @@ Recorded here as they are made, with the reason.
   on a handle nothing draws, so shortcuts were dead until a click; and the password prompt and
   the connection picker had no Enter, Escape or arrow keys. One more upstream gap: the editor's
   find box (`gpui-component`'s search panel) has no accessible name.
+- **Real input checked, 2026-12-18.** With the session unlocked, `scripts/uia/smoke.txt` passed
+  against the GPUI app with OS keyboard and mouse input: a click in the editor, typing, F5, the
+  password typed into the masked box, Connect, and "5 rows". A right-click opened the tab menu,
+  and Escape closed it. Ctrl+, and Escape opened and closed Settings. F1, typing and Enter ran a
+  palette command, and Ctrl+B undid it.
+- **Visual review, 2026-12-18.** `scripts/uia/tour.sh` drives the GPUI app through 37 stops
+  (results, the tree, stacked sets, sort, filter, run history, the cell viewer, totals, the
+  profile, the chart, find, both plans, an error, many tabs, splits, a narrow window, dark mode,
+  every sidebar view, the palette, connection dialogs, Settings, a notebook, a dashboard, a
+  local query, the welcome pane, shortcuts, About) and saves a screenshot at each.
+  `cobalt-uia shot` now draws the window's own pixels (`PrintWindow`), so a window in front
+  does not end up in the shot. The founder's notes and the review led to these fixes:
+  - Grid density: rows are the grid font size plus 11 px (24 px at the default 13), as in egui,
+    and the grid follows Settings › Grid font size. gpui-component's default was 32 px.
+  - Tab titles no longer overrun each other: a tab is 90–260 px with an ellipsis, the strip
+    scrolls sideways and keeps the active tab in view, and **+** and the group menu stay put.
+  - The editor toolbar keeps one row at any width. It measures itself at paint and gives
+    things up in order: secondary labels, then secondary tools into a **⋯** menu, then the Run
+    and connection labels, then Cancel and the right-hand buttons, then the database name.
+  - Run history: the chips are one timeline, newest first, and clicking one highlights it in
+    place and shows its result. Before, the clicked run swapped into the current slot. The
+    egui app shares the change (`EditorTab::run_chips`).
+  - Names in the sidebars, the welcome pane's buttons, plan node counts and the About window
+    no longer run past their boxes. The chart fits its pane and labels its value axis only as
+    far as the height allows. The dashboard toolbar wraps.
+  - Kept as they are: the results tools at the bottom of the pane (the founder likes them)
+    and the getting-started pane hiding the toolbar on an empty tab (as in egui).
+- **Dialogs, 2026-12-18 (the founder's second pass).** A dialog that looks modal is modal:
+  every dialog, Settings, About, Keyboard shortcuts and What's new sit over a dimmed window
+  that takes no pointer input (a triple-click behind Execution options used to select editor
+  text), and Escape or a click outside closes them as Cancel does. The palette and a column's
+  filter popup close on a click outside too; menus opened from the popup keep it open. The
+  tool windows (column profile, top values, filter builder, row form, conditional formatting,
+  cell viewer, Spark log, lakehouse shadows) stay beside the work, take the keyboard when they
+  open, and close on Escape, also after a click elsewhere (`floats.rs`). Also: the OS title bar
+  follows the app's theme, the palette is as tall as its list in whole rows, and a run with
+  no result set to show (an estimated plan) keeps the history row under its message.
+  `scripts/gpui-dialogs.sh` checks all of it (21 checks). The renderer draws a translucent
+  pure black as nothing, so the dimming is a near black.
+- **Editor, 2026-12-18 (the founder at work).** Three egui fixes the port had lost, and what an
+  audit of the egui editor found next to them:
+  - Running a selection ran the whole script: the editor's selections never reached the
+    state. `pull_editors` now copies the selections and caret into `tab.editor` (bytes to
+    characters), so F5, Ctrl+Enter, the estimated plan, Run to file and the query shortcuts
+    see them.
+  - Ctrl+Alt+Up/Down moved the tab group instead of adding a cursor: the command keys had no
+    context, and GPUI counts a binding without one as the deepest, so they beat the editor's
+    own keys. They are now bound in the root's `Cobalt` context (`keymap::CONTEXT`).
+  - Ctrl+/ and Shift+Alt+A did nothing. The comment toggles moved from the egui editor into
+    `editor_core`, and both front ends use them.
+  - New in `editkeys.rs`, as in the egui editor: Alt+Up/Down move lines, Shift+Alt+Up/Down
+    duplicate them, Ctrl+Shift+K deletes them, Ctrl+D and Ctrl+Shift+L, Shift+Alt+I, whole-line
+    copy, cut and paste, smart Home, Ctrl+Up/Down, Ctrl+Shift+Z. They are bound in the editor's
+    `Input` context; only the query editor handles them, so other text boxes fall through.
+    `CobaltView::edit_active` runs any `editor_core` edit as one undoable change.
+  - Ctrl+G opens the palette in line mode (`:` and a number). Format and Uppercase keep the
+    caret's line, and Format leaves DAX alone. The query shortcuts (Alt+F1 = `sp_help`) are
+    bound, except on a key a command has. The tab size, spaces, word wrap and closing-bracket
+    settings reach the editor. A restored tab gets its caret back.
+  - Still missing: snippet tab stops after the first, keyboard column select
+    (Ctrl+Shift+Alt+arrows), Alt+click to remove a cursor, the current-statement highlight
+    and gutter timings, Find in results from a focused grid, and dropping a name at the
+    pointer. GPUI's own Up arrow from a selection puts the caret in the wrong place.
+  - `scripts/gpui-editor.sh` checks the keys and the runs (23 checks).

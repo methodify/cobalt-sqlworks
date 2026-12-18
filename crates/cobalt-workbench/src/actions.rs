@@ -30,6 +30,8 @@ pub enum ResultsAction {
     ShowPastRun(usize),
     StarRun(Option<usize>),
     ForgetPastRun(usize),
+    /// Forget every earlier run except the starred ones (the run in view stays).
+    ClearPastRuns,
     /// The number format of columns (by name) of a result set; `None` = the engine's text.
     SetFormat { set: usize, columns: Vec<String>, format: Option<cobalt_core::NumberFormat> },
     /// A capped Spark result: run the same text again without the row cap.

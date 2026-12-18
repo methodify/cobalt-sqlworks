@@ -988,7 +988,7 @@ fn results(v: &mut CobaltView, idx: usize, tab: TabId, window: &mut Window, cx: 
                 v_flex()
                     .flex_1()
                     .min_h_0()
-                    .child(div().flex_1().min_h_0().child(DataTable::new(&ui.matrix).stripe(true).accessibility_label("explore matrix")))
+                    .child(div().flex_1().min_h_0().child(crate::grid::dense(DataTable::new(&ui.matrix).stripe(true).accessibility_label("explore matrix"))))
                     .when(truncated, |d| d.child(div().px_2().text_xs().text_color(theme.warning).child("The matrix was cut short: too many row or column keys.")))
                     .into_any_element()
             } else {
@@ -996,7 +996,7 @@ fn results(v: &mut CobaltView, idx: usize, tab: TabId, window: &mut Window, cx: 
                 let vfmt = xops::view_formatter(&fmt, explore, catalog.as_deref(), &view.grid).unwrap_or_else(|| fmt.clone());
                 let key = GridKey { tab, owner: "explore".into(), set };
                 let table = grid_for(pages_ui, key, &view.rs, &vfmt, &view.grid.view.sort, view.grid.totals.is_some(), window, cx);
-                div().flex_1().min_h_0().child(DataTable::new(&table).stripe(true).accessibility_label("explore results")).into_any_element()
+                div().flex_1().min_h_0().child(crate::grid::dense(DataTable::new(&table).stripe(true).accessibility_label("explore results"))).into_any_element()
             }
         }
     };

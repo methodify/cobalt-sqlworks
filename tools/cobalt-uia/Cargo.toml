@@ -3,6 +3,8 @@ name = "cobalt-uia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
 publish = false
 description = "Drive any AccessKit app (Cobalt on GPUI) through Windows UI Automation, for verification"
 
