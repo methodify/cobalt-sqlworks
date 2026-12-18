@@ -229,6 +229,7 @@ fn history(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyE
         return div().into_any_element();
     }
     let live = t.is_running();
+    let unstarred = t.past_runs.iter().filter(|p| !p.starred).count();
     // one timeline, newest first; the run in view is the highlighted chip
     let chips: Vec<(String, bool, bool, String, Option<usize>)> = t
         .run_chips()
@@ -241,11 +242,31 @@ fn history(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyE
         .min_w_0()
         .overflow_x_scroll()
         .child(
+            // the strip's label and its one action: clear the earlier runs
             div()
                 .id("run-history-icon")
+                .role(Role::Button)
+                .aria_label("clear run history")
+                .test_support()
+                .flex_shrink_0()
+                .px_0p5()
+                .rounded_sm()
                 .text_color(theme.muted_foreground)
+                .hover(|s| s.bg(theme.list_hover).text_color(theme.foreground))
                 .child(crate::kit::icon(ph::CLOCK_COUNTER_CLOCKWISE))
-                .tooltip(|window, cx| Tooltip::new("This tab's runs, newest first: the highlighted one is in view; click another to show it (up to five earlier runs are kept, starred ones stay)").build(window, cx)),
+                .tooltip(move |window, cx| {
+                    Tooltip::new(if unstarred > 0 {
+                        "Run history: this tab's runs, newest first. The highlighted one is in view; click another to show it. Up to five earlier runs are kept.\n\nClick to clear the earlier runs (starred runs and the one in view stay)."
+                    } else {
+                        "Run history: this tab's runs, newest first. The highlighted one is in view; click another to show it.\n\nOnly starred runs are left: unstar a run to let Clear remove it."
+                    })
+                    .build(window, cx)
+                })
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    if !live {
+                        act(v, idx, ResultsAction::ClearPastRuns, cx);
+                    }
+                })),
         )
         .children(chips.into_iter().enumerate().map(|(n, (label, current, starred, script, past))| {
             let a11y = match past {

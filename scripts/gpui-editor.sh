@@ -108,5 +108,13 @@ for i in $(seq 40); do
 done
 check "Alt+F1 runs sp_help on the selection or word" "$(tab 'len(t["run"]["result_sets"]) > 1')" "True"
 
+# the history icon clears the earlier runs; the run in view stays
+pid=$(tr -d '\r\n' < target/uia.pid)
+uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
+past() { uia find "name^=run past;role=button" | python -c 'import json,sys; print(len([e for e in json.load(sys.stdin).get("elements", []) if not e["name"].endswith((" star", " forget"))]))'; }
+before=$(past)
+uia click "name=clear run history" >/dev/null; sleep 0.7
+check "Clear removes the earlier runs ($before before) and keeps the one in view" "$(past) $(tab 't["run"] is not None')" "0 True"
+
 echo "$fails failed"
 exit $((fails > 0))

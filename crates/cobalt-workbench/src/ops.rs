@@ -2895,6 +2895,11 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
                 }
             }
         }
+        ResultsAction::ClearPastRuns => {
+            if let Some(t) = state.tabs.get_mut(idx) {
+                t.past_runs.retain(|p| p.starred);
+            }
+        }
         ResultsAction::SetFormat { set, columns, format } => {
             if let Some(v) = state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
                 for c in columns {
