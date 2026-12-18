@@ -29,6 +29,7 @@ crates/cobalt-store     SQLite: connection library, history (FTS5), tab snapshot
 crates/cobalt-auth      Entra PKCE loopback / device code / az CLI / service principal, keyring
 crates/cobalt-export    CSV/TSV/JSON/JSONL/XML/Markdown/Excel/Parquet/Arrow; cobalt-export-delta = delta-rs
 crates/cobalt-app       the binary: session actors (tokio), state, ui/, ops, agent verbs
+tools/cobalt-uia        drives any AccessKit app through Windows UI Automation (Slate 6 parity checks); scripts/uia/
 vendor/tiberius-ng      vendored TDS driver + COBALT-PATCH.md
 vendor/egui-phosphor    egui-phosphor 0.14 with its egui pin bumped to 0.37 (D012)
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)

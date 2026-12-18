@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Accessibility.** Screen readers can now read the query editor's text, the password prompt's
+  box has a name, and query tabs report themselves as tabs.
+
 ## 0.18.0 — 2026-12-17
 
 - **Fabric Studio.** Reports about a Fabric workspace as a whole, each one a result tab you can

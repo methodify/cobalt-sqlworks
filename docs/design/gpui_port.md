@@ -32,3 +32,12 @@ pixel copy: where `gpui-component` has a better-looking or more conventional con
 ## 3. Decisions taken along the way
 
 Recorded here as they are made, with the reason.
+
+- **Both front ends use the same accessible names** (`server: local`, `tab SQLQuery_1`, `editor`,
+  `Run`, `Password for local`). The `scripts/uia/*.txt` checks are written once and run against
+  either app. *Why:* parity is then a script result, not an opinion.
+- **Step A done 2026-12-17.** `cobalt-uia` (find, invoke, click, set, type, keys, value, toggle,
+  expand, select, focus, rows, wait, gone, shot, try; batch mode) runs `scripts/uia/smoke.txt` on
+  the egui app end to end. Fixed on the way: the editor now publishes its text, tabs report the
+  Tab role, the password box is labelled. The egui grid's cells are not in the accessibility tree
+  (it paints them), so egui checks read the row-count text; the GPUI grid exposes cells.
