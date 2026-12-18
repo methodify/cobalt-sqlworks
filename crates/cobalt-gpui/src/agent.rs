@@ -187,7 +187,28 @@ impl CobaltView {
             Request::Invoke { action, args, reply } => {
                 let r = match action.as_str() {
                     // the GPUI build's own verbs
-                    "screenshot" | "pointer" | "press" | "type_text" | "paste" | "focus" | "complete" | "viewport" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
+                    // keys go through GPUI's own dispatch (the key bindings, the focused element, the
+                    // text input), after this request, so a locked session does not block them
+                    "press" => match keystroke(args.as_ref()) {
+                        Ok(k) => {
+                            window.defer(cx, move |window, cx| {
+                                window.dispatch_keystroke(k, cx);
+                            });
+                            ActionResult::ok()
+                        }
+                        Err(m) => ActionResult::BadArgs(m),
+                    },
+                    "type_text" => {
+                        let text = args.as_ref().and_then(|a| a.get("text")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        window.defer(cx, move |window, cx| {
+                            for ch in text.chars() {
+                                let key = if ch == ' ' { "space".to_string() } else { ch.to_lowercase().to_string() };
+                                window.dispatch_keystroke(Keystroke { modifiers: Modifiers { shift: ch.is_uppercase(), ..Default::default() }, key, key_char: Some(ch.to_string()) }, cx);
+                            }
+                        });
+                        ActionResult::ok()
+                    }
+                    "screenshot" | "pointer" | "paste" | "focus" | "complete" | "viewport" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
                     "password" => {
                         // the masked box hides its value from UI Automation, so agents answer here
                         let pw = args.as_ref().and_then(|a| a.get("password")).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -220,4 +241,31 @@ impl CobaltView {
         self.pump(window, cx);
         cx.notify();
     }
+}
+
+/// The keystroke of a `press` request: `{key, ctrl?, shift?, alt?, text?}` with the egui key
+/// names the scripts use (`Enter`, `Escape`, `F5`, `N`, `ArrowDown`).
+fn keystroke(args: Option<&serde_json::Value>) -> Result<Keystroke, String> {
+    let get = |k: &str| args.and_then(|a| a.get(k));
+    let name = get("key").and_then(|v| v.as_str()).ok_or("key is required")?;
+    let flag = |k: &str| get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let key = match name {
+        "ArrowUp" => "up".to_string(),
+        "ArrowDown" => "down".to_string(),
+        "ArrowLeft" => "left".to_string(),
+        "ArrowRight" => "right".to_string(),
+        "PageUp" => "pageup".to_string(),
+        "PageDown" => "pagedown".to_string(),
+        "Space" => "space".to_string(),
+        n if n.is_empty() => return Err("key is required".into()),
+        n => n.to_lowercase(),
+    };
+    let modifiers = Modifiers { control: flag("ctrl"), shift: flag("shift"), alt: flag("alt"), ..Default::default() };
+    let plain = !modifiers.control && !modifiers.alt;
+    let key_char = get("text").and_then(|v| v.as_str()).map(str::to_string).or_else(|| match key.as_str() {
+        "space" if plain => Some(" ".into()),
+        k if plain && k.chars().count() == 1 => Some(if modifiers.shift { k.to_uppercase() } else { k.to_string() }),
+        _ => None,
+    });
+    Ok(Keystroke { modifiers, key, key_char })
 }

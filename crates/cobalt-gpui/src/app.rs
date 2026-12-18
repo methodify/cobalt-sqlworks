@@ -144,6 +144,12 @@ pub struct CobaltView {
     password: Entity<InputState>,
     /// The dialog the password box was last filled for (so it is cleared once per prompt).
     password_for: Option<cobalt_core::ProfileId>,
+    /// The connection picker: its keyboard focus, the highlighted row, and the tab it opened for.
+    choose_focus: FocusHandle,
+    choose_ix: usize,
+    choose_for: Option<usize>,
+    /// A dialog was open at the last pump (its closing hands the keyboard back).
+    dialog_was_open: bool,
     /// The next timed wake already scheduled (coalesces `request_repaint_after`).
     next_wake: Option<Instant>,
     // each module's widget state
@@ -173,6 +179,10 @@ impl CobaltView {
             focus: cx.focus_handle(),
             password,
             password_for: None,
+            choose_focus: cx.focus_handle(),
+            choose_ix: 0,
+            choose_for: None,
+            dialog_was_open: false,
             next_wake: None,
             servers_ui: crate::servers::State::new(window, cx),
             panes_ui: Default::default(),
@@ -275,6 +285,23 @@ impl CobaltView {
         }
         self.finish_kernel_restart(cx);
         self.sync_tabs(window, cx);
+        // a dialog that closed leaves the keyboard on a handle nothing draws: give it to the editor
+        let dialog_open = !matches!(self.wb.state.dialog, Dialog::None);
+        if self.dialog_was_open && !dialog_open {
+            if self.wb.state.active().is_some() {
+                self.focus_editor(window, cx);
+            } else {
+                window.focus(&self.focus, cx);
+            }
+        }
+        self.dialog_was_open = dialog_open;
+        // an operation asked for the query editor's keyboard focus (a new tab, a file opened)
+        if let Some(t) = self.wb.state.active_tab.and_then(|i| self.wb.state.tabs.get_mut(i)) {
+            if !(t.is_notebook() || t.is_explore() || t.is_dashboard()) && t.editor.request_focus && self.tabs.contains_key(&t.id) {
+                t.editor.request_focus = false;
+                self.focus_editor(window, cx);
+            }
+        }
         crate::completion::refresh(self, cx);
         if let Some(t) = self.active_index().and_then(|i| self.wb.state.tabs.get_mut(i)) {
             if t.results_tab == ResultsTab::Plan {
@@ -1736,7 +1763,14 @@ impl CobaltView {
             Dialog::ChangeConnection { tab_index } => {
                 let tab_index = *tab_index;
                 let profiles: Vec<(cobalt_core::ProfileId, String)> = self.wb.state.library.profiles.iter().map(|p| (p.id, format!("{}   {}", p.display_name(), p.database.clone().unwrap_or_default()))).collect();
+                if self.choose_for != Some(tab_index) {
+                    self.choose_for = Some(tab_index);
+                    self.choose_ix = 0;
+                    window.focus(&self.choose_focus, cx);
+                }
+                let chosen = self.choose_ix.min(profiles.len().saturating_sub(1));
                 card("Choose a connection".into())
+                    .track_focus(&self.choose_focus)
                     .child(v_flex().id("choose-list").max_h(px(360.)).overflow_y_scroll().children(profiles.into_iter().enumerate().map(|(i, (id, label))| {
                         div()
                             .id(("choose", i))
@@ -1748,15 +1782,9 @@ impl CobaltView {
                             .rounded_md()
                             .text_sm()
                             .hover(|s| s.bg(theme.list_hover))
+                            .when(i == chosen, |d| d.bg(theme.list_active))
                             .child(label)
-                            .on_click(cx.listener(move |v, _, window, cx| {
-                                v.wb.state.dialog = Dialog::None;
-                                let Some(tab) = v.wb.state.tabs.get(tab_index).map(|t| t.id) else { return };
-                                if let Some(p) = v.wb.state.library.profile(id).cloned() {
-                                    v.op(|s, c| ops::begin_connect(s, c, p, cobalt_workbench::state::ConnectPurpose::Tab { tab, database: None }), cx);
-                                }
-                                v.sync_tabs(window, cx);
-                            }))
+                            .on_click(cx.listener(move |v, _, window, cx| v.choose_connection(tab_index, id, window, cx)))
                     })))
                     .child(h_flex().gap_2().child(Button::new("cancel-dialog").label("Cancel").on_click(cx.listener(move |v, _, _, cx| {
                         if let Some(t) = v.wb.state.tabs.get_mut(tab_index) {
@@ -1775,7 +1803,17 @@ impl CobaltView {
                     .into_any_element()
             }
         };
-        Some(modal(body))
+        // Enter confirms and Escape cancels, from the password box or the picker
+        let keys = cx.listener(|v, e: &KeyDownEvent, window, cx| {
+            let m = &e.keystroke.modifiers;
+            if m.control || m.alt || m.platform {
+                return;
+            }
+            if v.dialog_key(&e.keystroke.key, window, cx) {
+                cx.stop_propagation();
+            }
+        });
+        Some(modal(div().key_context("CobaltDialog").on_key_down(keys).child(body).into_any_element()))
     }
 
     pub(crate) fn submit_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1796,7 +1834,51 @@ impl CobaltView {
     pub(crate) fn cancel_dialog(&mut self, cx: &mut Context<Self>) {
         self.wb.state.dialog = Dialog::None;
         self.password_for = None;
+        self.choose_for = None;
         cx.notify();
+    }
+
+    /// Connect tab `tab_index` with profile `id` (a row of the connection picker).
+    fn choose_connection(&mut self, tab_index: usize, id: cobalt_core::ProfileId, window: &mut Window, cx: &mut Context<Self>) {
+        self.wb.state.dialog = Dialog::None;
+        self.choose_for = None;
+        let Some(tab) = self.wb.state.tabs.get(tab_index).map(|t| t.id) else { return };
+        if let Some(p) = self.wb.state.library.profile(id).cloned() {
+            self.op(|s, c| ops::begin_connect(s, c, p, cobalt_workbench::state::ConnectPurpose::Tab { tab, database: None }), cx);
+        }
+        self.sync_tabs(window, cx);
+        cx.notify();
+    }
+
+    /// A key in the password prompt or the connection picker: Enter confirms, Escape cancels, the
+    /// arrows move the picker's highlight. Returns whether the key was used.
+    fn dialog_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match (&self.wb.state.dialog, key) {
+            (Dialog::Password { .. }, "enter") => self.submit_password(window, cx),
+            (Dialog::Password { .. }, "escape") => self.cancel_dialog(cx),
+            (Dialog::ChangeConnection { tab_index }, k) => {
+                let tab_index = *tab_index;
+                let n = self.wb.state.library.profiles.len();
+                match k {
+                    "down" => self.choose_ix = (self.choose_ix + 1).min(n.saturating_sub(1)),
+                    "up" => self.choose_ix = self.choose_ix.saturating_sub(1),
+                    "enter" => {
+                        let Some(id) = self.wb.state.library.profiles.get(self.choose_ix.min(n.saturating_sub(1))).map(|p| p.id) else { return false };
+                        self.choose_connection(tab_index, id, window, cx);
+                    }
+                    "escape" => {
+                        if let Some(t) = self.wb.state.tabs.get_mut(tab_index) {
+                            t.pending_run = None;
+                        }
+                        self.cancel_dialog(cx);
+                    }
+                    _ => return false,
+                }
+                cx.notify();
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn render_toasts(&self, cx: &mut Context<Self>) -> impl IntoElement {
