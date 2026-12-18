@@ -17,6 +17,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::*;
 
+/// A tri-state session option: its name, value, and how to set it.
+type TriOption = (&'static str, Option<bool>, fn(&mut ExecOptions, Option<bool>));
+
 type Cx<'a> = Context<'a, CobaltView>;
 
 fn cancel_button(label: &'static str, cx: &mut Cx) -> Button {
@@ -266,7 +269,7 @@ pub fn exec_options(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
         })));
     }
     // the tri-state session options, two to a row
-    let tri: [(&'static str, Option<bool>, fn(&mut ExecOptions, Option<bool>)); 7] = [
+    let tri: [TriOption; 7] = [
         ("ANSI_NULLS", o.ansi_nulls, |o, b| o.ansi_nulls = b),
         ("ANSI_PADDING", o.ansi_padding, |o, b| o.ansi_padding = b),
         ("ANSI_WARNINGS", o.ansi_warnings, |o, b| o.ansi_warnings = b),

@@ -20,6 +20,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
+/// One x value: its label and the y of each series.
+type Point = Rc<(SharedString, Vec<f64>)>;
+
 /// Where a page chart's result set lives in the state.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ChartAt {
@@ -61,7 +64,7 @@ pub(crate) fn render(view: &mut ResultSetView, fmt: &CellFormatter, at: ChartAt,
         Some(d) if d.error.is_some() => div().text_xs().text_color(theme.muted_foreground).child(d.error.clone().unwrap_or_default()).into_any_element(),
         Some(d) if d.series.is_empty() || d.points() == 0 => div().text_xs().text_color(theme.muted_foreground).child("Nothing to chart: pick a Y column.").into_any_element(),
         Some(d) => {
-            let points: Vec<Rc<(SharedString, Vec<f64>)>> = (0..d.points()).map(|i| Rc::new((SharedString::from(d.x_label(i)), d.series.iter().map(|s| s.values.get(i).copied().filter(|v| v.is_finite()).unwrap_or(0.0)).collect()))).collect();
+            let points: Vec<Point> = (0..d.points()).map(|i| Rc::new((SharedString::from(d.x_label(i)), d.series.iter().map(|s| s.values.get(i).copied().filter(|v| v.is_finite()).unwrap_or(0.0)).collect()))).collect();
             let label = format!("chart {name}");
             let plot: AnyElement = match spec.kind {
                 ChartKind::Bar | ChartKind::Histogram => BarChart::new(points)
@@ -73,7 +76,7 @@ pub(crate) fn render(view: &mut ResultSetView, fmt: &CellFormatter, at: ChartAt,
                     .into_any_element(),
                 ChartKind::Pie => {
                     let pal = palette;
-                    let indexed: Vec<(usize, Rc<(SharedString, Vec<f64>)>)> = points.into_iter().enumerate().collect();
+                    let indexed: Vec<(usize, Point)> = points.into_iter().enumerate().collect();
                     PieChart::new(indexed)
                         .id(SharedString::from(format!("pie-{name}")))
                         .accessibility_label(label)

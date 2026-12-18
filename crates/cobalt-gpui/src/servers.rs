@@ -15,8 +15,10 @@ mod tree;
 use crate::app::CobaltView;
 use crate::kit::{icon, ph};
 use cobalt_core::{GroupId, ObjectKind, ObjectRef, ProfileId};
+use cobalt_local::TableSource;
 use cobalt_workbench::actions::TreeAction;
-use cobalt_workbench::state::{fmt_count, Folder, Loadable, SubFolder};
+use cobalt_workbench::localq;
+use cobalt_workbench::state::{Folder, Loadable, SubFolder};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
@@ -112,35 +114,18 @@ impl Palette {
 }
 
 /// A local-engine table as the tree shows it.
-// TODO(shared): cobalt-gpui has no cobalt-local dependency, so `TableSource` is read through its
-// serde form (`{"kind": "result", "title": …}`). Add `cobalt-local` and match on the enum.
 fn local_tables(v: &CobaltView) -> Vec<LocalTable> {
-    let file_name = |p: &serde_json::Value| p.as_str().and_then(|s| std::path::Path::new(s).file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     v.wb
         .local
         .tables()
         .iter()
-        .map(|t| {
-            let src = serde_json::to_value(&t.source).unwrap_or_default();
-            let kind = src["kind"].as_str().unwrap_or("").to_string();
-            let from = match kind.as_str() {
-                "result" => src["title"].as_str().unwrap_or("").to_string(),
-                "file" => file_name(&src["path"]),
-                "statement" => "made by a statement".to_string(),
-                "scratch" => "scratch (kept across sessions)".to_string(),
-                "one_lake" => "OneLake".to_string(),
-                "sqlite" | "duck_db" => format!("{} in {}", src["table"].as_str().unwrap_or(""), file_name(&src["path"])),
-                _ => String::new(),
-            };
-            let rows = if t.rows_known { format!("{} rows", fmt_count(t.rows as u64)) } else { "rows on scan".to_string() };
-            LocalTable {
-                name: t.name.clone(),
-                detail: format!("{rows} · {} cols · {from}{}", t.columns.len(), if t.live { " · arriving" } else { "" }),
-                is_result: kind == "result",
-                is_scratch: kind == "scratch",
-                live: t.live,
-                columns: t.columns.iter().map(|c| (c.name.clone(), c.sql_type.to_string())).collect(),
-            }
+        .map(|t| LocalTable {
+            name: t.name.clone(),
+            detail: localq::local_tree_detail(t),
+            is_result: matches!(t.source, TableSource::Result { .. }),
+            is_scratch: matches!(t.source, TableSource::Scratch { .. }),
+            live: t.live,
+            columns: t.columns.iter().map(|c| (c.name.clone(), c.sql_type.to_string())).collect(),
         })
         .collect()
 }
@@ -239,6 +224,11 @@ pub fn render(v: &mut CobaltView, _window: &mut Window, cx: &mut Context<CobaltV
 fn row_element(v: &mut CobaltView, row: &Row, pal: &Palette, window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
     if matches!(row.kind, RowKind::DbFilter { .. } | RowKind::FolderFilter { .. }) {
         return filter_row(v, row, pal, window, cx);
+    }
+    // the scripts tree rows use, for the font suggestion (as the egui tree rows note them)
+    cobalt_workbench::font_packs::note_system(&row.label);
+    if let Some(d) = &row.detail {
+        cobalt_workbench::font_packs::note_system(d);
     }
     let pal = *pal;
     let indent = 4. + 14. * row.depth as f32;

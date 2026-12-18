@@ -91,30 +91,21 @@ enum Act {
     Skip,
 }
 
-/// The download for this version, if any: (done, total, stage, finished, when, name).
-fn snapshot(v: &CobaltView, version: &str) -> Option<(u64, u64, String, Option<Result<std::path::PathBuf, String>>, InstallWhen, String)> {
+/// A download's progress: (done, total, stage, finished, when, name).
+type Snapshot = (u64, u64, String, Option<Result<std::path::PathBuf, String>>, InstallWhen, String);
+
+/// The download for this version, if any.
+fn snapshot(v: &CobaltView, version: &str) -> Option<Snapshot> {
     let d = v.wb.state.update_download.as_ref().filter(|d| d.version == version)?;
     let p = d.progress.lock();
     Some((p.done, p.total, p.stage.clone(), p.finished.clone(), d.when, d.name.clone()))
 }
 
-// TODO(shared): `cobalt_runtime::fmt_bytes` (no cobalt-runtime dependency here); copied.
-fn fmt_bytes(b: u64) -> String {
-    const K: f64 = 1024.0;
-    let b = b as f64;
-    if b >= K * K * K {
-        format!("{:.1} GB", b / (K * K * K))
-    } else if b >= K * K {
-        format!("{:.0} MB", b / (K * K))
-    } else if b >= K {
-        format!("{:.0} KB", b / K)
-    } else {
-        format!("{b} B")
-    }
-}
-
 /// A button's click handler.
-fn act(a: Act, cx: &mut Cx) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)> {
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// The click handler for `a`.
+fn act(a: Act, cx: &mut Cx) -> ClickHandler {
     Box::new(cx.listener(move |v, _: &ClickEvent, window, cx| update_act(v, a, window, cx)))
 }
 
@@ -130,7 +121,7 @@ pub fn update(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElemen
             // in flight: poll the progress
             v.schedule_wake(Duration::from_millis(250), cx);
             let frac = if total > 0 { (done as f32 / total as f32).min(1.0) } else { 0.0 };
-            let text = if total > 0 { format!("{stage} — {} / {}", fmt_bytes(done), fmt_bytes(total)) } else { stage };
+            let text = if total > 0 { format!("{stage} — {} / {}", cobalt_runtime::fmt_bytes(done), cobalt_runtime::fmt_bytes(total)) } else { stage };
             let when_text = match when {
                 InstallWhen::Now => "Cobalt closes and the installer starts as soon as the download is verified.",
                 InstallWhen::OnExit => "The installer starts when you close Cobalt.",
@@ -164,7 +155,7 @@ pub fn update(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElemen
             .into_any_element(),
         None => {
             let asset = match &info.asset {
-                Some(a) => note(format!("{} ({})", a.name, fmt_bytes(a.size)), cx),
+                Some(a) => note(format!("{} ({})", a.name, cobalt_runtime::fmt_bytes(a.size)), cx),
                 None => div().text_sm().text_color(theme.warning).child("No installer for this platform in the release; the download page has every build."),
             };
             let footnote = if cfg!(windows) { "The installer is checked against the release's SHA256SUMS before it runs; it updates in place and keeps your settings." } else { "The package is checked against the release's SHA256SUMS, then opened with the system installer." };

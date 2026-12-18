@@ -2,6 +2,7 @@
 
 use crate::commands::{Command, Keymap, COMMANDS};
 use crate::state::AppState;
+use cobalt_workbench::commands::{fuzzy_score, known_objects};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::key_chip;
 use cobalt_core::{ObjectRef, ProfileId};
@@ -13,70 +14,6 @@ pub enum PaletteItem {
     Connect(ProfileId),
     /// A table/view/procedure known to the catalog cache (Go to Object).
     Object(ProfileId, ObjectRef),
-}
-
-/// Every object the app currently knows about: catalogs loaded for completion on connected tabs,
-/// plus whatever the Servers tree has expanded. De-duplicated per (connection, database, object).
-fn known_objects(state: &AppState) -> Vec<(ProfileId, ObjectRef)> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    let mut push = |pid: ProfileId, o: &ObjectRef| {
-        let key = (pid, o.database.to_ascii_lowercase(), o.schema.to_ascii_lowercase(), o.name.to_ascii_lowercase());
-        if seen.insert(key) {
-            out.push((pid, o.clone()));
-        }
-    };
-    for t in &state.tabs {
-        if let (Some(p), Some(cat)) = (&t.profile, &t.catalog) {
-            for o in &cat.objects {
-                push(p.id, o);
-            }
-        }
-    }
-    for (pid, node) in &state.library.servers {
-        for dbn in node.db_nodes.values() {
-            if let Some(objs) = dbn.objects.get() {
-                for o in objs {
-                    push(*pid, o);
-                }
-            }
-            if let Some(cat) = dbn.catalog.get() {
-                for o in &cat.objects {
-                    push(*pid, o);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
-    if query.is_empty() {
-        return Some(0);
-    }
-    let q: Vec<char> = query.to_lowercase().chars().collect();
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let mut score = 0i32;
-    let mut qi = 0;
-    let mut last = usize::MAX;
-    for (i, c) in t.iter().enumerate() {
-        if qi < q.len() && *c == q[qi] {
-            score += if last != usize::MAX && i == last + 1 { 5 } else if i == 0 || !t[i - 1].is_alphanumeric() { 4 } else { 1 };
-            last = i;
-            qi += 1;
-        }
-    }
-    if qi == q.len() {
-        if text.to_lowercase().contains(&query.to_lowercase()) {
-            score += 20;
-        }
-        if text.to_lowercase().starts_with(&query.to_lowercase()) {
-            score += 30;
-        }
-        Some(score)
-    } else {
-        None
-    }
 }
 
 pub fn show(ui: &mut Ui, state: &mut AppState, theme: &Theme, keymap: &Keymap) -> Option<PaletteItem> {

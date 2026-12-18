@@ -1,20 +1,19 @@
 //! The model explorer under a semantic model's row in the Fabric pane: tables (columns,
 //! measures, hierarchies), relationships, calculation groups. Rows raise `ModelAction`s
 //! through `FabricAction::Model`, as the egui `ui/model_tree.rs` does.
-// TODO(shared): the Servers tree's Analysis Services root draws the same tree in egui; whoever
-// ports it can call `lines` here.
+// The Servers tree's Analysis Services root draws the same catalog with its own row model
+// (`servers/model.rs`); the tooltip and detail texts come from `tabularq` for both.
 
 use super::{Eff, Line, Menu, Row};
 use crate::kit::ph;
 use cobalt_core::tabular::{dax_column_ref, dax_measure_ref, dax_table_ref, Column, Measure, ModelCatalog, Table, TabularDataType, TabularTarget};
+use cobalt_workbench::tabularq::{column_hover, measure_hover, short_card, table_hover};
 use cobalt_workbench::actions::ModelAction;
 use cobalt_workbench::state::Loadable;
 use cobalt_workbench::tabularq;
 use gpui_kit::component::theme::Theme;
 use std::collections::HashSet;
 use std::sync::Arc;
-
-const MAX_HOVER_EXPR: usize = 600;
 
 /// What a model row does: `ModelAction`s through the caller's wrapper.
 pub(crate) type Wrap = std::rc::Rc<dyn Fn(ModelAction) -> Eff>;
@@ -92,10 +91,6 @@ fn tree(theme: &Theme, target: &TabularTarget, cat: &ModelCatalog, expanded: &Ha
             }
         }
     }
-}
-
-fn short_card(c: &str) -> &'static str {
-    if c.to_ascii_lowercase().starts_with("many") { "*" } else { "1" }
 }
 
 fn query(target: &TabularTarget, text: String, run: bool, wrap: &Wrap) -> Eff {
@@ -178,30 +173,6 @@ fn table_node(theme: &Theme, target: &TabularTarget, cat: &ModelCatalog, key: &s
     }
 }
 
-fn table_hover(t: &Table) -> String {
-    let mut s = format!("{}\n{} columns · {} measures · {} hierarchies", t.name, t.columns.len(), t.measures.len(), t.hierarchies.len());
-    if let Some(sm) = &t.storage_mode {
-        s.push_str(&format!("\nstorage: {sm}"));
-    }
-    if let Some(d) = t.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        s.push_str(&format!("\n\n{d}"));
-    }
-    if let Some(e) = t.expression.as_deref().filter(|e| !e.trim().is_empty()) {
-        s.push_str(&format!("\n\ncalculated table:\n{}", clip(e)));
-    }
-    s
-}
-
-fn clip(e: &str) -> String {
-    if e.chars().count() > MAX_HOVER_EXPR {
-        let mut s: String = e.chars().take(MAX_HOVER_EXPR).collect();
-        s.push('…');
-        s
-    } else {
-        e.to_string()
-    }
-}
-
 fn column_row(theme: &Theme, target: &TabularTarget, t: &Table, c: &Column, depth: usize, wrap: &Wrap, out: &mut Vec<Line>) {
     let icon = if c.key {
         ph::KEY
@@ -240,26 +211,6 @@ fn column_row(theme: &Theme, target: &TabularTarget, t: &Table, c: &Column, dept
     }));
 }
 
-fn column_hover(t: &Table, c: &Column) -> String {
-    let mut s = format!("{}\n{}", dax_column_ref(&t.name, &c.name), c.data_type.label());
-    if c.key {
-        s.push_str(" · key");
-    }
-    if c.hidden {
-        s.push_str(" · hidden");
-    }
-    if let Some(f) = c.format_string.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nformat: {f}"));
-    }
-    if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        s.push_str(&format!("\n\n{d}"));
-    }
-    if let Some(e) = c.expression.as_deref().filter(|e| !e.trim().is_empty()) {
-        s.push_str(&format!("\n\n= {}", clip(e)));
-    }
-    s
-}
-
 fn measure_row(target: &TabularTarget, t: &Table, m: &Measure, depth: usize, wrap: &Wrap, out: &mut Vec<Line>) {
     let mut sub = String::from("measure");
     if let Some(f) = m.format_string.as_deref().filter(|f| !f.is_empty()) {
@@ -287,13 +238,6 @@ fn measure_row(target: &TabularTarget, t: &Table, m: &Measure, depth: usize, wra
         menu.push(Menu::item("Copy expression", wrap(ModelAction::Copy(e.to_string()))));
     }
     menu.push(Menu::item("Copy reference", wrap(ModelAction::Copy(r.clone()))));
-    let mut tip = format!("{} · {}\n{}", r, t.name, m.data_type.label());
-    if let Some(d) = m.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        tip.push_str(&format!("\n\n{d}"));
-    }
-    match m.expression.as_deref().filter(|e| !e.trim().is_empty()) {
-        Some(e) => tip.push_str(&format!("\n\n= {}", clip(e))),
-        None => tip.push_str("\n\n(expression not visible with this access)"),
-    }
+    let tip = measure_hover(t, m);
     out.push(Line::Row(Row { icon: Some(ph::SIGMA), detail: Some(sub), tip: Some(tip), dbl: Some(insert), menu, a11y: format!("measure {}", m.name), ..Row::tree(depth, "", m.name.clone()) }));
 }

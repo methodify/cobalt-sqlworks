@@ -9,7 +9,9 @@ use crate::app::CobaltView;
 use cobalt_core::{QueryShortcut, ResultLayout, Settings, ThemeChoice};
 use cobalt_workbench::commands::COMMANDS;
 use cobalt_workbench::runtime::{self, RuntimeAction};
-use cobalt_workbench::state::ToastKind;
+use cobalt_workbench::font_packs;
+use cobalt_workbench::state::{FontAction, ToastKind};
+use crate::kit::{icon, ph};
 use cobalt_workbench::workbench::Workbench;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -566,23 +568,136 @@ impl P<'_, '_> {
                 d.fonts.mono_font = p.to_string_lossy().to_string();
             }
         }));
-        let dir = self.wb.paths.data_dir.join("fonts");
+        let dir = font_packs::fonts_dir(&self.wb.paths);
+        let reg = font_packs::registry();
         let mono_family = self.theme.mono_font_family.clone();
+        font_packs::note_system(PREVIEW);
+        font_packs::note_system(PREVIEW_MONO);
+        // the chosen fonts by name (an installed pack's id, a file's name, else the bundled font)
+        let chosen = |field: &str, default: &str| -> String {
+            if field.is_empty() {
+                default.to_string()
+            } else {
+                reg.entries.iter().find(|e| e.id == field).map(|e| e.name.clone()).unwrap_or_else(|| std::path::Path::new(field).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| field.to_string()))
+            }
+        };
+        let ui_name = chosen(&self.d.fonts.ui_font, "Ubuntu Light (bundled)");
+        let mono_name = chosen(&self.d.fonts.mono_font, "Hack (bundled)");
+        let ui_menu = self.font_menu("ui-font-pick", "ui", "Ubuntu Light (bundled)", &dir, |s| &mut s.fonts.ui_font);
+        let mono_menu = self.font_menu("mono-font-pick", "mono", "Hack (bundled)", &dir, |s| &mut s.fonts.mono_font);
+        let fonts = &self.wb.state.fonts;
+        let fallback: Vec<AnyElement> = reg.entries.iter().filter(|e| e.kind == "fallback").map(|e| self.pack_row(e, &dir, fonts)).collect();
+        let alternative: Vec<AnyElement> = reg.entries.iter().filter(|e| e.kind != "fallback").map(|e| self.pack_row(e, &dir, fonts)).collect();
+        let fetching = fonts.registry_fetch.is_some();
+        let registry_note = fonts.registry_note.clone();
+        let sys = font_packs::requested();
+        if !fonts.downloads.is_empty() {
+            *self.wake = true;
+        }
         v_flex()
             .gap_2()
             .child(section("Fonts", self.cx))
             .child(note("Cobalt's bundled fonts (Ubuntu Light for the interface, Hack for the editor and grid) cover Latin, Greek and Cyrillic. Other scripts use the fonts your system has; the packs below cover them on any computer.", self.cx))
-            .child(self.row("Interface font").child(ui).child(pick_ui))
-            .child(self.row("Editor and grid font").child(mono).child(pick_mono))
+            .child(self.row("Interface font").child(ui_menu.child(div().text_sm().child(ui_name))).child(ui).child(pick_ui))
+            .child(self.row("Editor and grid font").child(mono_menu.child(div().text_sm().child(mono_name))).child(mono).child(pick_mono))
             .child(self.muted("Empty uses the bundled font; otherwise a font pack id or a font file. Changes apply when you save; the previews below use the fonts in effect now."))
             .child(div().text_base().child(PREVIEW))
             .child(div().font_family(mono_family).child(PREVIEW_MONO))
             .child(section("Font packs for other scripts", self.cx))
             .child(note(format!("From the Noto project (OFL licence), stored in {}. A pack loads at startup and comes before any system font.", dir.display()), self.cx))
             .child(self.check("suggest-fonts", "Suggest a pack when text uses a script no font on this computer draws", |s| &mut s.fonts.suggest_downloads).accessibility_label("settings suggest font downloads"))
-            // TODO(shared): the pack list (download, remove, refresh from cobaltsql.org) needs the
-            // font registry, which is egui-side (`cobalt-app/src/fonts.rs`)
-            .child(self.muted("Downloading and removing packs is in the egui build for now."))
+            .children(fallback)
+            .child(section("Alternative interface and editor fonts", self.cx))
+            .children(alternative)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(Button::new("font-registry-refresh").small().label("Refresh the list from cobaltsql.org").accessibility_label("settings refresh font registry").disabled(fetching).on_click(self.cx.listener(|v, _, _, cx| {
+                        v.wb.state.fonts.actions.push(FontAction::Refresh);
+                        cx.notify();
+                    })))
+                    .when_some(registry_note, |d, n| d.child(self.muted(n))),
+            )
+            .when(!sys.is_empty(), |d| d.child(self.muted(format!("Served by system fonts this session: {}", sys.join(", ")))))
+            .into_any_element()
+    }
+
+    /// A pick list for the interface or editor font: the bundled font, the installed packs of
+    /// `kind` (`ui` / `mono`; packs not downloaded yet are shown disabled).
+    fn font_menu(&mut self, id: &'static str, kind: &'static str, default_name: &'static str, dir: &std::path::Path, acc: Acc<String>) -> Div {
+        let reg = font_packs::registry();
+        let cur = acc(self.d).clone();
+        let mut row = h_flex().gap_1().flex_wrap();
+        let mut opts: Vec<(String, String, bool)> = vec![(String::new(), default_name.to_string(), true)];
+        for e in reg.entries.iter().filter(|e| e.kind == kind) {
+            let installed = e.is_installed(dir);
+            opts.push((e.id.clone(), if installed { e.name.clone() } else { format!("{} (download it below first)", e.name) }, installed));
+        }
+        for (i, (value, label, enabled)) in opts.into_iter().enumerate() {
+            row = row.child(Button::new((id, i)).xsmall().outline().label(label).selected(cur == value).disabled(!enabled).on_click(self.cx.listener(move |v, _, _, cx| {
+                edit(v, |d| *acc(d) = value.clone());
+                cx.notify();
+            })));
+        }
+        row
+    }
+
+    /// One downloadable pack: name, size, installed mark, description; Download / Remove, or the
+    /// download's progress.
+    fn pack_row(&self, e: &font_packs::Entry, dir: &std::path::Path, fonts: &cobalt_workbench::state::FontsState) -> AnyElement {
+        let installed = e.is_installed(dir);
+        let theme = &self.theme;
+        let id = e.id.clone();
+        let action: AnyElement = if let Some(p) = fonts.downloads.get(&e.id) {
+            let p = p.lock();
+            let frac = if p.total > 0 { p.done as f32 / p.total as f32 } else { 0.0 };
+            v_flex()
+                .w(px(140.))
+                .gap_1()
+                .child(Progress::new(SharedString::from(format!("font-progress-{id}"))).value(frac * 100.))
+                .child(div().text_xs().child(format!("{} / {}", font_packs::human_size(p.done), font_packs::human_size(p.total))))
+                .into_any_element()
+        } else if installed {
+            Button::new(SharedString::from(format!("font-remove-{id}")))
+                .small()
+                .label("Remove")
+                .accessibility_label(format!("font pack remove {id}"))
+                .on_click(self.cx.listener(move |v, _, _, cx| {
+                    v.wb.state.fonts.actions.push(FontAction::Remove(id.clone()));
+                    cx.notify();
+                }))
+                .into_any_element()
+        } else {
+            Button::new(SharedString::from(format!("font-download-{id}")))
+                .small()
+                .child(h_flex().gap_1().child(icon(ph::DOWNLOAD_SIMPLE)).child("Download"))
+                .accessibility_label(format!("font pack download {id}"))
+                .on_click(self.cx.listener(move |v, _, _, cx| {
+                    v.wb.state.fonts.actions.push(FontAction::Download(id.clone()));
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        h_flex()
+            .gap_2()
+            .px_3()
+            .py_1p5()
+            .rounded(px(6.))
+            .bg(theme.sidebar)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(e.name.clone()))
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(font_packs::human_size(e.total_size())))
+                            .when(installed, |d| d.child(h_flex().gap_1().text_xs().text_color(theme.success).child(icon(ph::CHECK)).child("installed"))),
+                    )
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(e.description.clone())),
+            )
+            .child(action)
             .into_any_element()
     }
 

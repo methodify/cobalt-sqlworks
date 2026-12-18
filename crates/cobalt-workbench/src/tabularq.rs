@@ -8,7 +8,7 @@ use crate::fabric::FabricEvent;
 use crate::ops::{self, Ctx};
 use crate::session::{Command, TabularAuth};
 use crate::state::{hash_text, AppState, EditorTab, Loadable, ResultsTab, RunMode, RunView, RunViewState, TabularTab, ToastKind};
-use cobalt_core::tabular::{dax_column_ref, dax_measure_ref, dax_table_ref, ModelCatalog, TabularTarget};
+use cobalt_core::tabular::{dax_column_ref, dax_measure_ref, dax_table_ref, Column, Measure, ModelCatalog, Table, TabularTarget};
 use cobalt_store::NewHistoryEntry;
 use std::sync::Arc;
 
@@ -490,6 +490,96 @@ pub fn from_snapshot(database: &str) -> Option<TabularTab> {
     tt.force_xmla = snap.force_xmla;
     Some(tt)
 }
+
+// ---- model explorer text (both front ends' trees) ----
+
+const MAX_HOVER_EXPR: usize = 600;
+
+/// The first line of `s`, at most 90 characters (a row's detail).
+pub fn first_line(s: &str) -> String {
+    s.lines().next().unwrap_or("").chars().take(90).collect()
+}
+
+/// A relationship end's cardinality as `*` or `1`.
+pub fn short_card(c: &str) -> &'static str {
+    if c.to_ascii_lowercase().starts_with("many") { "*" } else { "1" }
+}
+
+/// A model table's tooltip.
+pub fn table_hover(t: &Table) -> String {
+    let mut s = format!("{}\n{} columns · {} measures · {} hierarchies", t.name, t.columns.len(), t.measures.len(), t.hierarchies.len());
+    if let Some(sm) = &t.storage_mode {
+        s.push_str(&format!("\nstorage: {sm}"));
+    }
+    if let Some(d) = t.description.as_deref().filter(|d| !d.trim().is_empty()) {
+        s.push_str(&format!("\n\n{d}"));
+    }
+    if let Some(e) = t.expression.as_deref().filter(|e| !e.trim().is_empty()) {
+        s.push_str(&format!("\n\ncalculated table:\n{}", clip_expr(e)));
+    }
+    s
+}
+
+/// An expression clipped for a tooltip.
+pub fn clip_expr(e: &str) -> String {
+    if e.chars().count() > MAX_HOVER_EXPR {
+        let mut s: String = e.chars().take(MAX_HOVER_EXPR).collect();
+        s.push('…');
+        s
+    } else {
+        e.to_string()
+    }
+}
+
+/// A model column's tooltip.
+pub fn column_hover(t: &Table, c: &Column) -> String {
+    let mut s = format!("{}\n{}", dax_column_ref(&t.name, &c.name), c.data_type.label());
+    if c.key {
+        s.push_str(" · key");
+    }
+    if c.hidden {
+        s.push_str(" · hidden");
+    }
+    if let Some(f) = c.format_string.as_deref().filter(|f| !f.is_empty()) {
+        s.push_str(&format!("\nformat: {f}"));
+    }
+    if let Some(sb) = c.sort_by_column.as_deref().filter(|f| !f.is_empty()) {
+        s.push_str(&format!("\nsort by: {sb}"));
+    }
+    if let Some(sm) = c.summarize_by.as_deref().filter(|f| !f.is_empty() && *f != "Default") {
+        s.push_str(&format!("\nsummarize by: {sm}"));
+    }
+    if let Some(f) = c.display_folder.as_deref().filter(|f| !f.is_empty()) {
+        s.push_str(&format!("\nfolder: {f}"));
+    }
+    if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
+        s.push_str(&format!("\n\n{d}"));
+    }
+    if let Some(e) = c.expression.as_deref().filter(|e| !e.trim().is_empty()) {
+        s.push_str(&format!("\n\n= {}", clip_expr(e)));
+    }
+    s
+}
+
+/// A measure's tooltip.
+pub fn measure_hover(t: &Table, m: &Measure) -> String {
+    let mut s = format!("{} · {}\n{}", dax_measure_ref(&m.name), t.name, m.data_type.label());
+    if let Some(f) = m.format_string.as_deref().filter(|f| !f.is_empty()) {
+        s.push_str(&format!("\nformat: {f}"));
+    }
+    if let Some(f) = m.display_folder.as_deref().filter(|f| !f.is_empty()) {
+        s.push_str(&format!("\nfolder: {f}"));
+    }
+    if let Some(d) = m.description.as_deref().filter(|d| !d.trim().is_empty()) {
+        s.push_str(&format!("\n\n{d}"));
+    }
+    match m.expression.as_deref().filter(|e| !e.trim().is_empty()) {
+        Some(e) => s.push_str(&format!("\n\n= {}", clip_expr(e))),
+        None => s.push_str("\n\n(expression not visible with this access)"),
+    }
+    s
+}
+
 
 #[cfg(test)]
 mod tests {

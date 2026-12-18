@@ -1,84 +1,23 @@
-//! The History pane: past runs, searchable, starred ones kept by Clear. The egui pane raises
-//! `HistoryAction`s handled by `history_action` in `cobalt-app/src/ui/shell.rs`; that handling
-//! is copied here (`act`).
+//! The History pane: past runs, searchable, starred ones kept by Clear. Its `HistoryAction`s
+//! are handled by `ops::history_action`, as in the egui pane.
 
 use super::{eff, header, icon_button, input_el, pane, Eff, Menu};
 use crate::app::CobaltView;
 use crate::kit::{self, ph};
+use cobalt_workbench::actions::HistoryAction;
 use cobalt_workbench::ops;
-use cobalt_workbench::state::{fmt_count, AppState};
+use cobalt_workbench::state::fmt_count;
 use gpui_kit::component::{h_flex, menu::ContextMenuExt as _, tooltip::Tooltip, v_flex, ActiveTheme as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
-#[derive(Debug, Clone)]
-enum HistoryAction {
-    Refresh,
-    OpenInTab(i64),
-    Run(i64),
-    Star(i64, bool),
-    Delete(i64),
-    ClearAll,
-    Copy(String),
-}
-
-// TODO(shared): a copy of `history_action` in `cobalt-app/src/ui/shell.rs`.
-fn apply(state: &mut AppState, cx: &ops::Ctx, a: HistoryAction) {
-    use HistoryAction as H;
-    match a {
-        H::Refresh => ops::refresh_history(state, cx),
-        H::OpenInTab(id) | H::Run(id) => {
-            let run = matches!(a, H::Run(_));
-            if let Some(e) = state.history.entries.iter().find(|e| e.id == id).cloned() {
-                // TODO(deps): local time (chrono::Local) once cobalt-gpui depends on chrono
-                let title = format!("History {}", e.started.format("%m-%d %H:%M"));
-                let profile = e.profile_id.filter(|p| state.library.profile(*p).is_some());
-                ops::new_query_tab(state, cx, profile, e.database.clone(), Some((title, e.sql.clone())), run && profile.is_some());
-            }
-        }
-        H::Star(id, on) => {
-            let _ = cx.store.set_starred(id, on);
-            state.history.loaded = false;
-        }
-        H::Delete(id) => {
-            let _ = cx.store.delete_history(id);
-            state.history.loaded = false;
-        }
-        H::ClearAll => {
-            let _ = cx.store.clear_history(true);
-            state.history.loaded = false;
-        }
-        H::Copy(s) => {
-            cx.host.copy_text(s);
-            state.flash("Copied");
-        }
-    }
-}
-
 fn act(a: HistoryAction) -> Eff {
     eff(move |v, window, cx| {
         let a = a.clone();
-        super::run_op(v, window, cx, |s, c| apply(s, c, a));
+        super::run_op(v, window, cx, |s, c| ops::history_action(s, c, a));
     })
-}
-
-/// "3 min ago" from seconds since the Unix epoch.
-fn time_ago(t: i64, started: &str) -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(t);
-    let d = now - t;
-    if d < 60 {
-        "just now".into()
-    } else if d < 3600 {
-        format!("{} min ago", d / 60)
-    } else if d < 86400 {
-        format!("{} h ago", d / 3600)
-    } else if d < 7 * 86400 {
-        format!("{} d ago", d / 86400)
-    } else {
-        started.to_string()
-    }
 }
 
 pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
@@ -94,7 +33,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
             true,
             eff(|v, window, cx| {
                 v.wb.state.history.starred_only = !v.wb.state.history.starred_only;
-                super::run_op(v, window, cx, |s, c| apply(s, c, HistoryAction::Refresh));
+                super::run_op(v, window, cx, |s, c| ops::history_action(s, c, HistoryAction::Refresh));
             }),
             cx,
         )
@@ -112,7 +51,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     }
     if refresh {
         // during drawing: no notify (the list below reads the fresh entries)
-        let ((), toasts) = v.wb.with_cx(|s, c| ops::refresh_history(s, c));
+        let ((), toasts) = v.wb.with_cx(ops::refresh_history);
         v.add_toasts(toasts);
     }
     out.push(input_el(&input, "history search"));
@@ -133,7 +72,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         if let Some(db) = &e.database {
             meta.push_str(&format!(" · {db}"));
         }
-        meta.push_str(&format!(" · {}", time_ago(e.started.timestamp(), &e.started.format("%Y-%m-%d %H:%M").to_string())));
+        meta.push_str(&format!(" · {}", ops::history_time_ago(e.started)));
         if let Some(ms) = e.duration_ms {
             meta.push_str(&format!(" · {:.2}s", ms as f64 / 1000.0));
         }

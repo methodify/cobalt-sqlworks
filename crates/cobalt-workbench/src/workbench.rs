@@ -76,6 +76,8 @@ pub struct Tick {
     pub close: bool,
     /// Settings were applied during the tick.
     pub settings: Option<SettingsChange>,
+    /// A font pack was installed or removed: the front end reloads its fonts.
+    pub fonts_reload: bool,
 }
 
 impl Workbench {
@@ -84,6 +86,8 @@ impl Workbench {
     pub fn start(host: Host) -> (Self, Vec<(ToastKind, String)>) {
         let paths = AppPaths::new().expect("app directories");
         let _ = paths.ensure_dirs();
+        crate::font_packs::set_host(host.clone());
+        crate::font_packs::set_installed(crate::font_packs::installed_bits(&crate::font_packs::fonts_dir(&paths)));
         let _ = paths.clean_spill_dir();
         let settings = cobalt_store::load_settings(&paths.settings_file());
         let store = Arc::new(Store::open(&paths.db_file()).unwrap_or_else(|e| {
@@ -352,8 +356,108 @@ impl Workbench {
             }
         }
         out.close = std::mem::take(&mut self.state.close_for_update);
+        self.font_manager_tick(&mut out);
         self.note_toasts(&out.toasts);
         out
+    }
+
+    /// The font manager's housekeeping: pending downloads / removals / registry fetches, finished
+    /// downloads (the front end reloads its fonts), and the suggestion when a script has no font
+    /// on this computer.
+    fn font_manager_tick(&mut self, out: &mut Tick) {
+        use crate::font_packs as fp;
+        use crate::state::{FontAction, FontSuggest};
+        let dir = fp::fonts_dir(&self.paths);
+        let actions = std::mem::take(&mut self.state.fonts.actions);
+        for a in actions {
+            match a {
+                FontAction::Download(id) => {
+                    if self.state.fonts.downloads.contains_key(&id) {
+                        continue;
+                    }
+                    if let Some(e) = fp::registry().entries.into_iter().find(|e| e.id == id) {
+                        let progress = Arc::new(parking_lot::Mutex::new(crate::update::DownloadProgress::default()));
+                        self.state.fonts.downloads.insert(id, Arc::clone(&progress));
+                        fp::download(&self.session, self.host.clone(), e, dir.clone(), progress);
+                    }
+                }
+                FontAction::Remove(id) => {
+                    if let Some(e) = fp::registry().entries.iter().find(|e| e.id == id) {
+                        match fp::remove(e, &dir) {
+                            Ok(()) => {
+                                out.toasts.push((ToastKind::Info, format!("{} removed", e.name)));
+                                let mut s = self.settings.clone();
+                                if s.fonts.ui_font == id {
+                                    s.fonts.ui_font.clear();
+                                }
+                                if s.fonts.mono_font == id {
+                                    s.fonts.mono_font.clear();
+                                }
+                                if s != self.settings {
+                                    let change = self.apply_settings(s);
+                                    let prev = out.settings.unwrap_or_default();
+                                    out.settings = Some(SettingsChange { theme: prev.theme || change.theme, fonts: prev.fonts || change.fonts, scale: prev.scale || change.scale });
+                                }
+                                out.fonts_reload = true;
+                            }
+                            Err(err) => out.toasts.push((ToastKind::Error, err)),
+                        }
+                    }
+                }
+                FontAction::Refresh => {
+                    let done = Arc::new(parking_lot::Mutex::new(None));
+                    self.state.fonts.registry_fetch = Some(Arc::clone(&done));
+                    self.state.fonts.registry_note = Some("Fetching the list…".into());
+                    fp::fetch_registry(&self.session, self.host.clone(), done);
+                }
+            }
+        }
+        let finished: Vec<(String, Result<PathBuf, String>)> = self.state.fonts.downloads.iter().filter_map(|(id, p)| p.lock().finished.clone().map(|r| (id.clone(), r))).collect();
+        for (id, r) in finished {
+            self.state.fonts.downloads.remove(&id);
+            let name = fp::registry().entries.iter().find(|e| e.id == id).map(|e| e.name.clone()).unwrap_or(id.clone());
+            match r {
+                Ok(_) => {
+                    out.fonts_reload = true;
+                    out.toasts.push((ToastKind::Success, format!("{name} installed; text in its scripts now draws")));
+                    if self.state.fonts.suggest.as_ref().map(|s| s.entry_id == id).unwrap_or(false) {
+                        self.state.fonts.suggest = None;
+                    }
+                }
+                Err(e) => out.toasts.push((ToastKind::Error, format!("{name}: {e}"))),
+            }
+        }
+        if let Some(d) = self.state.fonts.registry_fetch.clone() {
+            if let Some(r) = d.lock().take() {
+                self.state.fonts.registry_fetch = None;
+                self.state.fonts.registry_note = Some(match r {
+                    Ok(n) => format!("List refreshed from cobaltsql.org: {n} packs"),
+                    Err(e) => format!("Could not fetch the list ({e}); the bundled list is in use"),
+                });
+            }
+        }
+        if out.fonts_reload {
+            fp::set_installed(fp::installed_bits(&dir));
+        }
+        for p in fp::take_missing() {
+            if !self.settings.fonts.suggest_downloads {
+                continue;
+            }
+            let reg = fp::registry();
+            let Some(e) = reg.entries.iter().find(|e| e.kind == "fallback" && e.covers(p) && !e.is_installed(&dir)) else { continue };
+            if self.state.fonts.declined.contains(&e.id) || self.state.fonts.downloads.contains_key(&e.id) {
+                continue;
+            }
+            match &mut self.state.fonts.suggest {
+                Some(s) if s.entry_id == e.id => {
+                    if !s.packs.contains(&p) {
+                        s.packs.push(p);
+                    }
+                }
+                Some(_) => {}
+                None => self.state.fonts.suggest = Some(FontSuggest { packs: vec![p], entry_id: e.id.clone() }),
+            }
+        }
     }
 
     /// Keep the last toasts for diagnostics (the agent's `state`) and the log.

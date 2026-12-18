@@ -998,15 +998,7 @@ pub fn show(ctx: &egui::Context, f: &mut Frame<'_>) {
         }
         Dialog::ConfirmForgetLocal { name } => {
             let info = f.cx.local.tables().into_iter().find(|t| t.name == name);
-            let (title, body) = match info.as_ref().map(|t| &t.source) {
-                Some(cobalt_local::TableSource::Scratch { path }) => ("Delete the scratch table?".to_string(), format!("{name} is deleted with its file:\n{}\nThis cannot be undone.", path.display())),
-                Some(cobalt_local::TableSource::Result { title, .. }) => ("Forget the table?".to_string(), format!("{name} is forgotten; the tab {title} keeps its results and the table comes back the next time that tab runs.")),
-                Some(cobalt_local::TableSource::File { path }) => ("Forget the table?".to_string(), format!("{name} is forgotten; the file stays:\n{}", path.display())),
-                Some(cobalt_local::TableSource::OneLake { .. }) => ("Forget the table?".to_string(), format!("{name} is forgotten; nothing changes in the lakehouse.")),
-                Some(cobalt_local::TableSource::Sqlite { path, table }) | Some(cobalt_local::TableSource::DuckDb { path, table }) => ("Forget the table?".to_string(), format!("{name} is forgotten; {table} stays in\n{}", path.display())),
-                Some(cobalt_local::TableSource::Statement) => ("Drop the table?".to_string(), format!("{name} was made by a statement and is dropped.")),
-                None => ("Forget the table?".to_string(), format!("{name} is no longer listed.")),
-            };
+            let (title, body) = cobalt_workbench::localq::local_forget_prompt(&name, info.as_ref());
             let mut ok = false;
             let mut cancel = false;
             let (_, close) = modal(ctx, theme, "forget-local", 420.0, |ui| {
@@ -1469,12 +1461,7 @@ fn connection_dialog(ctx: &egui::Context, f: &mut Frame<'_>, mut d: Box<Connecti
                         });
                         ui.end_row();
                         ui.label("");
-                        let note = if duck {
-                            let installed = cobalt_duckdb::is_installed(&f.cx.paths.local_data_dir);
-                            format!("No server, port or sign-in: the file is the database. {}", if installed { format!("DuckDB {} engine installed.", cobalt_duckdb::VERSION) } else { format!("The DuckDB {} engine (about 20 MB) downloads on the first connection.", cobalt_duckdb::VERSION) })
-                        } else {
-                            "No server, port or sign-in: the file is the database. Attached databases show in the tree.".to_string()
-                        };
+                        let note = ops::file_database_note(duck, &f.cx.paths.local_data_dir);
                         ui.label(RichText::new(note).size(11.0).color(theme.text_muted));
                         ui.end_row();
                     }
@@ -1504,26 +1491,7 @@ fn connection_dialog(ctx: &egui::Context, f: &mut Frame<'_>, mut d: Box<Connecti
                         let apply = ui.add_enabled(!d.conn_string.trim().is_empty(), egui::Button::new("Apply"));
                         apply.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "apply connection string"));
                         if apply.clicked() {
-                            match d.profile.apply_connection_string(&d.conn_string) {
-                                Ok(secrets) => {
-                                    d.auth_index = ops::auth_index_of(&d.profile.auth);
-                                    d.port_text = d.profile.port.map(|p| p.to_string()).unwrap_or_default();
-                                    if let Some(pw) = secrets.password {
-                                        d.password = pw;
-                                    }
-                                    if let Some(sec) = secrets.client_secret {
-                                        d.sp_secret = sec;
-                                    }
-                                    match &d.profile.auth {
-                                        AuthMethod::EntraInteractive { account_hint, .. } => d.account_hint = account_hint.clone().unwrap_or_default(),
-                                        AuthMethod::EntraServicePrincipal { client_id, .. } => d.sp_client_id = client_id.clone(),
-                                        _ => {}
-                                    }
-                                    d.conn_string_note = Some(if secrets.ignored.is_empty() { "Applied.".to_string() } else { format!("Applied; ignored: {}", secrets.ignored.join(", ")) });
-                                    d.error = None;
-                                }
-                                Err(e) => d.conn_string_note = Some(e),
-                            }
+                            ops::apply_dialog_connection_string(&mut d);
                         }
                     });
                     ui.end_row();
@@ -1851,7 +1819,7 @@ fn import_dialog(ctx: &egui::Context, f: &mut Frame<'_>, mut d: Box<ImportDialog
                     }
                 }
                 if let Some(ins) = &d.inspection {
-                    let size = humansize::format_size(ins.file_bytes, humansize::DECIMAL);
+                    let size = fmt_size(ins.file_bytes);
                     let rows = ins.row_estimate.map(|n| format!("{}{} rows", if ins.estimate_is_exact { "" } else { "≈ " }, fmt_count(n))).unwrap_or_default();
                     ui.label(RichText::new(format!("{size}{}{rows}", if rows.is_empty() { "" } else { " · " })).size(11.0).color(theme.text_faint));
                 }

@@ -5,7 +5,8 @@
 use crate::app::CobaltView;
 use cobalt_core::{ObjectKind, ObjectRef, ProfileId};
 use cobalt_workbench::actions::TreeAction;
-use cobalt_workbench::commands::{Command, COMMANDS};
+use cobalt_driver::ScriptKind;
+use cobalt_workbench::commands::{fuzzy_score, known_objects, Command, COMMANDS};
 use cobalt_workbench::ops;
 use cobalt_workbench::state::AppState;
 use gpui_kit::component::input::{Enter, Escape, Input, InputState, MoveDown, MoveUp};
@@ -224,8 +225,8 @@ fn run(v: &mut CobaltView, item: Item, window: &mut Window, cx: &mut Context<Cob
         Item::Object(profile, obj) => {
             let action = match obj.kind {
                 ObjectKind::Table | ObjectKind::View | ObjectKind::Synonym | ObjectKind::TableFunction => Some(TreeAction::SelectTop { profile, obj }),
-                ObjectKind::Procedure => script(profile, obj, "execute"),
-                _ => script(profile, obj, "create"),
+                ObjectKind::Procedure => Some(TreeAction::Script { profile, obj, kind: ScriptKind::Execute }),
+                _ => Some(TreeAction::Script { profile, obj, kind: ScriptKind::Create }),
             };
             if let Some(a) = action {
                 v.tree_actions(vec![a], window, cx);
@@ -235,13 +236,6 @@ fn run(v: &mut CobaltView, item: Item, window: &mut Window, cx: &mut Context<Cob
     }
 }
 
-/// `TreeAction::Script` with a script kind by name. `cobalt_driver::ScriptKind` is not reachable
-/// from this crate; its serde form ("create", "execute") is.
-// TODO(shared): re-export `cobalt_driver::ScriptKind` from `cobalt_workbench::actions`.
-fn script(profile: ProfileId, obj: ObjectRef, kind: &str) -> Option<TreeAction> {
-    let kind = serde_json::from_value(serde_json::Value::String(kind.to_string())).ok()?;
-    Some(TreeAction::Script { profile, obj, kind })
-}
 
 /// The palette's rows, best first: (score, item, text, detail).
 fn items(state: &AppState, settings: &cobalt_core::Settings, query: &str) -> Vec<(i32, Item, String, String)> {
@@ -273,72 +267,4 @@ fn items(state: &AppState, settings: &cobalt_core::Settings, query: &str) -> Vec
     items.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.cmp(&b.2)));
     items.truncate(40);
     items
-}
-
-// TODO(shared): `known_objects` and `fuzzy_score` are copied from `cobalt-app/src/ui/palette.rs`;
-// they belong in the workbench (both front ends search the same way).
-
-/// Every object the app currently knows about: catalogs loaded for completion on connected tabs,
-/// plus whatever the Servers tree has expanded. De-duplicated per (connection, database, object).
-fn known_objects(state: &AppState) -> Vec<(ProfileId, ObjectRef)> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    let mut push = |pid: ProfileId, o: &ObjectRef| {
-        let key = (pid, o.database.to_ascii_lowercase(), o.schema.to_ascii_lowercase(), o.name.to_ascii_lowercase());
-        if seen.insert(key) {
-            out.push((pid, o.clone()));
-        }
-    };
-    for t in &state.tabs {
-        if let (Some(p), Some(cat)) = (&t.profile, &t.catalog) {
-            for o in &cat.objects {
-                push(p.id, o);
-            }
-        }
-    }
-    for (pid, node) in &state.library.servers {
-        for dbn in node.db_nodes.values() {
-            if let Some(objs) = dbn.objects.get() {
-                for o in objs {
-                    push(*pid, o);
-                }
-            }
-            if let Some(cat) = dbn.catalog.get() {
-                for o in &cat.objects {
-                    push(*pid, o);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
-    if query.is_empty() {
-        return Some(0);
-    }
-    let q: Vec<char> = query.to_lowercase().chars().collect();
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let mut score = 0i32;
-    let mut qi = 0;
-    let mut last = usize::MAX;
-    for (i, c) in t.iter().enumerate() {
-        if qi < q.len() && *c == q[qi] {
-            score += if last != usize::MAX && i == last + 1 { 5 } else if i == 0 || !t[i - 1].is_alphanumeric() { 4 } else { 1 };
-            last = i;
-            qi += 1;
-        }
-    }
-    if qi == q.len() {
-        let (tl, ql) = (text.to_lowercase(), query.to_lowercase());
-        if tl.contains(&ql) {
-            score += 20;
-        }
-        if tl.starts_with(&ql) {
-            score += 30;
-        }
-        Some(score)
-    } else {
-        None
-    }
 }

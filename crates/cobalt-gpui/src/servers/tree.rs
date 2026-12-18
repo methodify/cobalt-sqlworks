@@ -8,6 +8,7 @@
 
 use super::model::{self, ModelRow};
 use cobalt_core::*;
+use cobalt_driver::ScriptKind;
 use cobalt_workbench::actions::TreeAction;
 use cobalt_workbench::sparkq::{SparkEntry, SparkRoot};
 use cobalt_workbench::state::{fmt_count, AppState, DbNode, Folder, Loadable, SubFolder};
@@ -669,11 +670,9 @@ fn object(dbn: &DbNode, profile: ProfileId, obj: &ObjectRef, depth: usize, paren
     }
 }
 
-/// `TreeAction::Script` with a kind by name (`create`, `alter`, `drop`, `select`, `execute`).
-// TODO(shared): cobalt-gpui has no cobalt-driver dependency, so `ScriptKind` cannot be named here;
-// it is read from its serde name instead. Add `cobalt-driver` to cobalt-gpui and use the enum.
-pub fn script(profile: ProfileId, obj: ObjectRef, kind: &str) -> TreeAction {
-    TreeAction::Script { profile, obj, kind: serde_json::from_value(serde_json::Value::String(kind.to_string())).expect("a ScriptKind name") }
+/// `TreeAction::Script` for an object.
+pub fn script(profile: ProfileId, obj: ObjectRef, kind: ScriptKind) -> TreeAction {
+    TreeAction::Script { profile, obj, kind }
 }
 
 /// A single click: open or close the row, connecting or loading what it needs (as the egui tree).
@@ -777,8 +776,8 @@ pub fn double_click(kind: &RowKind) -> Option<TreeAction> {
         RowKind::Database { profile, database } => TreeAction::NewQuery { profile: *profile, database: Some(database.clone()) },
         RowKind::Object { profile, obj, .. } => match obj.kind {
             ObjectKind::Table | ObjectKind::View | ObjectKind::Synonym => TreeAction::SelectTop { profile: *profile, obj: obj.clone() },
-            ObjectKind::Procedure => script(*profile, obj.clone(), "execute"),
-            _ => script(*profile, obj.clone(), "create"),
+            ObjectKind::Procedure => script(*profile, obj.clone(), ScriptKind::Execute),
+            _ => script(*profile, obj.clone(), ScriptKind::Create),
         },
         RowKind::Column { name } => TreeAction::InsertIntoEditor(quote_ident(name)),
         RowKind::Model(m) => return model::double_click(m).map(TreeAction::Model),
@@ -796,21 +795,6 @@ pub fn double_click_in(state: &AppState, kind: &RowKind) -> Option<TreeAction> {
 
 /// Row count and size of a table, for the Describe card.
 pub fn stats_text(s: &TableStats) -> String {
-    format!("{} row{} · {}", fmt_count(s.rows), if s.rows == 1 { "" } else { "s" }, size_text(s.reserved_bytes))
+    format!("{} row{} · {}", fmt_count(s.rows), if s.rows == 1 { "" } else { "s" }, cobalt_workbench::state::fmt_size(s.reserved_bytes))
 }
 
-/// Bytes as decimal units (`12.3 MB`).
-// TODO(shared): egui uses `humansize::format_size(_, DECIMAL)`; cobalt-gpui has no humansize.
-pub fn size_text(b: u64) -> String {
-    const UNITS: [&str; 6] = ["B", "kB", "MB", "GB", "TB", "PB"];
-    if b < 1000 {
-        return format!("{b} B");
-    }
-    let mut v = b as f64;
-    let mut u = 0;
-    while v >= 1000.0 && u < UNITS.len() - 1 {
-        v /= 1000.0;
-        u += 1;
-    }
-    format!("{v:.2} {}", UNITS[u])
-}

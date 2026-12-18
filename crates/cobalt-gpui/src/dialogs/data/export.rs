@@ -32,20 +32,17 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     // OneLake: the lakehouses of every workspace loaded so far, and their schema support
     let onelake = matches!(&v.wb.state.dialog, Dialog::Export(d) if d.destination == 1);
     let fab = &v.wb.state.fabric;
-    // TODO(shared): matches the item kind by its Debug name, since cobalt_fabric::SqlItemKind is not
-    // reachable from cobalt-gpui; a `SqlItemKind::is_lakehouse()` (or a workbench helper listing
-    // lakehouses) would serve both front ends.
     let lakehouses: Vec<(String, String)> = fab
         .items
         .iter()
         .flat_map(|(ws, l)| {
             let wsn = fab.workspace(ws).map(|w| w.display_name.clone()).unwrap_or_default();
-            l.get().into_iter().flatten().filter(|i| format!("{:?}", i.kind) == "Lakehouse").map(move |i| (i.id.clone(), format!("{}  ({wsn})", i.display_name)))
+            l.get().into_iter().flatten().filter(|i| matches!(i.kind, cobalt_fabric::SqlItemKind::Lakehouse)).map(move |i| (i.id.clone(), format!("{}  ({wsn})", i.display_name)))
         })
         .collect();
     let fabric_ready = matches!(fab.status(), FabricStatus::Ready);
     if onelake && lakehouses.is_empty() {
-        quiet_op(v, |s, c| fabric::ensure_lakehouses_loaded(s, c));
+        quiet_op(v, fabric::ensure_lakehouses_loaded);
     }
     let progress_now = v.wb.state.export_progress.as_ref().map(|p| *p.lock());
 
@@ -239,12 +236,12 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let mut row_b = buttons().child(
         button("export-start", primary, !running, move |v, window, cx| {
             if importing {
-                v.op(|s, c| ops::start_import_export(s, c), cx);
+                v.op(ops::start_import_export, cx);
             } else if run_to_file {
-                v.op(|s, c| ops::start_run_export(s, c), cx);
+                v.op(ops::start_run_export, cx);
                 v.sync_tabs(window, cx);
             } else {
-                v.op(|s, c| ops::start_export(s, c), cx);
+                v.op(ops::start_export, cx);
             }
         }, cx)
         .primary(),
@@ -274,5 +271,33 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     if progress_now.is_some() {
         v.schedule_wake(std::time::Duration::from_millis(100), cx);
     }
-    card("export-dialog", title, 560., form, footer, cx)
+    // Escape: Cancel export while it runs, else Cancel / Close; Enter: the primary button (Close
+    // once the export is done)
+    let keys = Keys::new(|v, _, cx| {
+        if let Dialog::Export(d) = &v.wb.state.dialog {
+            if d.running {
+                d.cancel.store(true, Ordering::Relaxed);
+                cx.notify();
+                return;
+            }
+        }
+        v.cancel_dialog(cx);
+    });
+    let keys = if running {
+        keys
+    } else if done_ok {
+        keys.enter(|v, _, cx| v.cancel_dialog(cx))
+    } else {
+        keys.enter(move |v, window, cx| {
+            if importing {
+                v.op(ops::start_import_export, cx);
+            } else if run_to_file {
+                v.op(ops::start_run_export, cx);
+                v.sync_tabs(window, cx);
+            } else {
+                v.op(ops::start_export, cx);
+            }
+        })
+    };
+    card(v, "export-dialog", title, 560., form, footer, keys, cx)
 }

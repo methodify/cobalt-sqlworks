@@ -59,6 +59,9 @@ pub mod results {
 pub use host::Host;
 pub use workbench::Workbench;
 
+/// File import (formats, inspection, table names), for front ends that do not depend on it.
+pub use cobalt_import;
+
 /// A slot a front end fills with its own per-item cache (a Markdown renderer's, for example).
 /// The core never looks inside.
 #[derive(Default)]

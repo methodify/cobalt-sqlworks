@@ -366,6 +366,45 @@ pub fn auth_index_of(a: &AuthMethod) -> usize {
     }
 }
 
+/// The connection dialog's Apply: fill the fields from the pasted connection string, and leave
+/// a note (applied, ignored keys, or the parse error) in `conn_string_note`.
+pub fn apply_dialog_connection_string(d: &mut ConnectionDialog) {
+    match d.profile.apply_connection_string(&d.conn_string) {
+        Ok(secrets) => {
+            d.auth_index = auth_index_of(&d.profile.auth);
+            d.port_text = d.profile.port.map(|p| p.to_string()).unwrap_or_default();
+            if let Some(pw) = secrets.password {
+                d.password = pw;
+            }
+            if let Some(sec) = secrets.client_secret {
+                d.sp_secret = sec;
+            }
+            match &d.profile.auth {
+                AuthMethod::EntraInteractive { account_hint, .. } => d.account_hint = account_hint.clone().unwrap_or_default(),
+                AuthMethod::EntraServicePrincipal { client_id, .. } => d.sp_client_id = client_id.clone(),
+                _ => {}
+            }
+            d.conn_string_note = Some(if secrets.ignored.is_empty() { "Applied.".to_string() } else { format!("Applied; ignored: {}", secrets.ignored.join(", ")) });
+            d.error = None;
+        }
+        Err(e) => d.conn_string_note = Some(e),
+    }
+}
+
+/// The note under a file database's path in the connection dialog (DuckDB says whether its
+/// engine is installed under `local_data_dir`).
+pub fn file_database_note(duckdb: bool, local_data_dir: &std::path::Path) -> String {
+    if duckdb {
+        let installed = cobalt_duckdb::is_installed(local_data_dir);
+        format!(
+            "No server, port or sign-in: the file is the database. {}",
+            if installed { format!("DuckDB {} engine installed.", cobalt_duckdb::VERSION) } else { format!("The DuckDB {} engine (about 20 MB) downloads on the first connection.", cobalt_duckdb::VERSION) }
+        )
+    } else {
+        "No server, port or sign-in: the file is the database. Attached databases show in the tree.".to_string()
+    }
+}
+
 /// Build the profile's `AuthMethod` from the dialog fields (without secrets).
 pub fn auth_from_dialog(d: &ConnectionDialog) -> AuthMethod {
     let opt = |s: &str| if s.trim().is_empty() { None } else { Some(s.trim().to_string()) };
@@ -3959,5 +3998,53 @@ mod launch_tests {
         assert_eq!(l.server.as_deref(), Some("myserver"));
         assert_eq!(l.database.as_deref(), Some("mydb"));
         assert_eq!(l.files[0].to_string_lossy(), "/tmp/x.sql");
+    }
+}
+
+/// Handle a History pane action.
+pub fn history_action(state: &mut AppState, cx: &Ctx, a: crate::actions::HistoryAction) {
+    use crate::actions::HistoryAction as H;
+    match a {
+        H::Refresh => refresh_history(state, cx),
+        H::OpenInTab(id) | H::Run(id) => {
+            let run = matches!(a, H::Run(_));
+            if let Some(e) = state.history.entries.iter().find(|e| e.id == id).cloned() {
+                let title = format!("History {}", e.started.with_timezone(&chrono::Local).format("%m-%d %H:%M"));
+                let profile = e.profile_id.filter(|p| state.library.profile(*p).is_some());
+                new_query_tab(state, cx, profile, e.database.clone(), Some((title, e.sql.clone())), run && profile.is_some());
+            }
+        }
+        H::Star(id, on) => {
+            let _ = cx.store.set_starred(id, on);
+            state.history.loaded = false;
+        }
+        H::Delete(id) => {
+            let _ = cx.store.delete_history(id);
+            state.history.loaded = false;
+        }
+        H::ClearAll => {
+            let _ = cx.store.clear_history(true);
+            state.history.loaded = false;
+        }
+        H::Copy(s) => {
+            cx.host.copy_text(s);
+            state.flash("Copied");
+        }
+    }
+}
+
+/// When a history entry ran: "just now", "12 min ago", "3 h ago", "2 d ago", else the local date.
+pub fn history_time_ago(t: chrono::DateTime<chrono::Utc>) -> String {
+    let d = chrono::Utc::now() - t;
+    if d.num_seconds() < 60 {
+        "just now".into()
+    } else if d.num_minutes() < 60 {
+        format!("{} min ago", d.num_minutes())
+    } else if d.num_hours() < 24 {
+        format!("{} h ago", d.num_hours())
+    } else if d.num_days() < 7 {
+        format!("{} d ago", d.num_days())
+    } else {
+        t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()
     }
 }

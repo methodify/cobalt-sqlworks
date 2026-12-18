@@ -5,6 +5,7 @@ use super::model;
 use super::tree::{Row, RowKind};
 use crate::app::CobaltView;
 use cobalt_core::ObjectKind;
+use cobalt_driver::ScriptKind;
 use cobalt_workbench::actions::TreeAction;
 use cobalt_workbench::ops;
 use cobalt_workbench::state::{AppState, Folder};
@@ -168,13 +169,13 @@ fn object(state: &AppState, profile: cobalt_core::ProfileId, obj: &cobalt_core::
         v.push(it("Query locally", TreeAction::LocalQuerySqlite { profile, obj: obj.clone() }));
     }
     v.push(Item::Sep);
-    let kinds: &[(&str, &str)] = match k {
-        ObjectKind::Table => &[("create", "CREATE"), ("drop", "DROP"), ("select", "SELECT")],
-        ObjectKind::View => &[("create", "CREATE"), ("alter", "ALTER"), ("drop", "DROP"), ("select", "SELECT")],
-        ObjectKind::Procedure | ObjectKind::ScalarFunction | ObjectKind::TableFunction | ObjectKind::AggregateFunction => &[("create", "CREATE"), ("alter", "ALTER"), ("drop", "DROP"), ("execute", "EXECUTE")],
-        _ => &[("create", "CREATE"), ("drop", "DROP")],
+    let kinds: &[(ScriptKind, &str)] = match k {
+        ObjectKind::Table => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
+        ObjectKind::View => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
+        ObjectKind::Procedure | ObjectKind::ScalarFunction | ObjectKind::TableFunction | ObjectKind::AggregateFunction => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Execute, "EXECUTE")],
+        _ => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP")],
     };
-    v.push(Item::Sub("Script as".into(), kinds.iter().map(|(kind, label)| it(format!("{label} to new tab"), super::tree::script(profile, obj.clone(), kind))).collect()));
+    v.push(Item::Sub("Script as".into(), kinds.iter().map(|(kind, label)| it(format!("{label} to new tab"), super::tree::script(profile, obj.clone(), *kind))).collect()));
     v.push(Item::Sep);
     let quoted = ops::quoted_object(p, obj);
     v.push(it("Copy name", TreeAction::CopyText(quoted.clone())));

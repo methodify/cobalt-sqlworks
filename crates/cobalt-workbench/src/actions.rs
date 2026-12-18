@@ -170,6 +170,18 @@ pub enum LocalAction {
     CopyName(String),
 }
 
+/// What the History pane asks for (handled by `ops::history_action`).
+#[derive(Debug, Clone)]
+pub enum HistoryAction {
+    Refresh,
+    OpenInTab(i64),
+    Run(i64),
+    Star(i64, bool),
+    Delete(i64),
+    ClearAll,
+    Copy(String),
+}
+
 pub enum LakehouseAction {
     /// Show another lakehouse of the notebook's workspace in the pane.
     Select(String),

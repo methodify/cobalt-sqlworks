@@ -5,6 +5,7 @@ use super::{buttons, card, closed, dropdown, note, quiet, row, text};
 use crate::app::CobaltView;
 use crate::kit::{icon, ph};
 use cobalt_core::ColumnInfo;
+use cobalt_local::diff::{guess_keys, shared_columns, DiffSpec};
 use cobalt_workbench::state::{Dialog, Loadable, ModelSource, NotebookFabric, SidebarView, ToastKind};
 use cobalt_workbench::{drop, fabric, localq, sparkq, tabular_root, tabularq};
 use gpui_kit::component::{
@@ -32,7 +33,7 @@ fn column(id: &'static str, heading: &'static str, max_h: f32, rows: Vec<AnyElem
 fn open_fabric(v: &mut CobaltView, cx: &mut Cx) {
     v.wb.state.sidebar_visible = true;
     v.wb.state.sidebar_view = SidebarView::Fabric;
-    v.op(|s, c| fabric::on_panel_shown(s, c), cx);
+    v.op(fabric::on_panel_shown, cx);
 }
 
 // ---- Spark lakehouse ----
@@ -127,7 +128,7 @@ enum Models<T, P> {
 }
 
 pub fn choose_model(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement {
-    quiet(v, |s, c| tabular_root::ensure_loaded(s, c));
+    quiet(v, tabular_root::ensure_loaded);
     let Dialog::ChooseModel { tab_index, explore, source, search, .. } = &v.wb.state.dialog else { unreachable!() };
     let (tab_index, explore, source, search) = (*tab_index, *explore, source.clone(), search.clone());
     let (filter_box, filter_new) = text(v, "model-filter", &search, "Filter", window, cx);
@@ -290,37 +291,6 @@ pub fn choose_model(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
 
 // ---- Diff two local tables ----
 
-// TODO(shared): `cobalt_local::diff::{shared_columns, guess_keys}` — this crate has no cobalt-local
-// dependency; copied verbatim.
-fn shared_columns(a: &[ColumnInfo], b: &[ColumnInfo]) -> Vec<String> {
-    a.iter().filter(|c| b.iter().any(|d| d.name.eq_ignore_ascii_case(&c.name))).map(|c| c.name.clone()).collect()
-}
-
-fn guess_keys(a: &[ColumnInfo], b: &[ColumnInfo]) -> Vec<String> {
-    let shared = shared_columns(a, b);
-    let pk: Vec<String> = a.iter().filter(|c| c.in_primary_key && shared.iter().any(|s| s == &c.name)).map(|c| c.name.clone()).collect();
-    if !pk.is_empty() {
-        return pk;
-    }
-    let score = |n: &str| -> u8 {
-        let l = n.to_ascii_lowercase();
-        if l == "id" {
-            4
-        } else if l.ends_with("_id") || l.ends_with("id") {
-            3
-        } else if l.ends_with("key") || l.ends_with("code") {
-            2
-        } else {
-            0
-        }
-    };
-    let best = shared.iter().max_by_key(|n| score(n)).filter(|n| score(n) > 0).cloned();
-    match best {
-        Some(k) => vec![k],
-        None => shared.first().cloned().into_iter().collect(),
-    }
-}
-
 /// Columns of a local table by name.
 fn columns(v: &CobaltView, name: &str) -> Vec<ColumnInfo> {
     v.wb.local.tables().into_iter().find(|t| t.name == name).map(|t| t.columns).unwrap_or_default()
@@ -400,9 +370,7 @@ pub fn diff_setup(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyEl
             buttons()
                 .child(Button::new("diff-go").primary().label("Diff").accessibility_label("diff go").disabled(!ok).on_click(cx.listener(|v, _, window, cx| {
                     let Dialog::DiffSetup { a, b, keys, compare } = std::mem::take(&mut v.wb.state.dialog) else { return };
-                    // TODO(shared): `cobalt_local::diff::DiffSpec` cannot be named here; it is built
-                    // from its serde form.
-                    let spec = serde_json::from_value(serde_json::json!({ "a": a, "b": b, "keys": keys, "compare": compare })).expect("a DiffSpec");
+                    let spec = DiffSpec { a, b, keys, compare };
                     v.op(
                         |s, c| {
                             if let Err(e) = localq::new_diff_tab(s, c, spec) {

@@ -186,5 +186,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
             .child(button("cancel-dialog", "Cancel", true, |v, _, cx| v.cancel_dialog(cx), cx)),
     );
     let title = if editing { "Edit Analysis Services endpoint" } else { "Add Analysis Services endpoint" };
-    card("tabular-dialog", title, 560., form, footer, cx)
+    let keys = Keys::new(|v, _, cx| v.cancel_dialog(cx));
+    let keys = if ok { keys.enter(|v, _, cx| save(v, cx)) } else { keys };
+    card(v, "tabular-dialog", title, 560., form, footer, keys, cx)
 }

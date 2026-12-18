@@ -346,7 +346,7 @@ fn sidebar(ui: &mut Ui, f: &mut Frame<'_>) {
         SidebarView::History => {
             let actions = history::show(ui, f.state, theme);
             for a in actions {
-                history_action(f, a);
+                ops::history_action(f.state, f.cx, a);
             }
         }
         SidebarView::Files => {
@@ -371,37 +371,6 @@ fn sidebar(ui: &mut Ui, f: &mut Frame<'_>) {
         }
     });
     f.state.sidebar_width = resp.response.rect.width();
-}
-
-fn history_action(f: &mut Frame<'_>, a: history::HistoryAction) {
-    use history::HistoryAction as H;
-    match a {
-        H::Refresh => ops::refresh_history(f.state, f.cx),
-        H::OpenInTab(id) | H::Run(id) => {
-            let run = matches!(a, H::Run(_));
-            if let Some(e) = f.state.history.entries.iter().find(|e| e.id == id).cloned() {
-                let title = format!("History {}", e.started.with_timezone(&chrono::Local).format("%m-%d %H:%M"));
-                let profile = e.profile_id.filter(|p| f.state.library.profile(*p).is_some());
-                ops::new_query_tab(f.state, f.cx, profile, e.database.clone(), Some((title, e.sql.clone())), run && profile.is_some());
-            }
-        }
-        H::Star(id, on) => {
-            let _ = f.cx.store.set_starred(id, on);
-            f.state.history.loaded = false;
-        }
-        H::Delete(id) => {
-            let _ = f.cx.store.delete_history(id);
-            f.state.history.loaded = false;
-        }
-        H::ClearAll => {
-            let _ = f.cx.store.clear_history(true);
-            f.state.history.loaded = false;
-        }
-        H::Copy(s) => {
-            f.cx.host.copy_text(s);
-            f.state.flash("Copied");
-        }
-    }
 }
 
 pub use cobalt_workbench::layout::sync_layout;
@@ -1440,16 +1409,7 @@ fn local_welcome_pane(ui: &mut Ui, f: &mut Frame<'_>, idx: usize) {
                 ui.label(RichText::new("None yet. Run a query in any tab and come back; its result will be listed here by the tab's name.").size(12.0).color(theme.text_faint));
             }
             for t in &tables {
-                let src = match &t.source {
-                    cobalt_local::TableSource::Result { title, .. } => format!("from {title}"),
-                    cobalt_local::TableSource::File { path } => format!("file {}", path.display()),
-                    cobalt_local::TableSource::Statement => "made by a statement".to_string(),
-                    cobalt_local::TableSource::Scratch { .. } => "scratch, kept across sessions".to_string(),
-                    cobalt_local::TableSource::OneLake { url } => format!("OneLake {url}"),
-                    cobalt_local::TableSource::Sqlite { path, table } | cobalt_local::TableSource::DuckDb { path, table } => format!("{table} in {}", path.display()),
-                };
-                let rows = if t.rows_known { format!("{} rows", crate::state::fmt_count(t.rows as u64)) } else { "rows on scan".to_string() };
-                let r = ui.add(egui::Button::new(RichText::new(format!("{}  {}   {rows} · {} columns · {src}", icons::TABLE, t.name, t.columns.len())).size(12.0)).frame(false)).on_hover_text("Insert a SELECT over this table");
+                let r = ui.add(egui::Button::new(RichText::new(format!("{}  {}", icons::TABLE, crate::localq::local_welcome_line(t))).size(12.0)).frame(false)).on_hover_text("Insert a SELECT over this table");
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("local welcome table {}", t.name)));
                 if r.clicked() {
                     insert = Some(format!("SELECT *\nFROM {}\nLIMIT 100", crate::localq::quote(&t.name)));

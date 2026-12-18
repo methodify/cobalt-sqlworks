@@ -10,7 +10,7 @@ use cobalt_workbench::ops;
 use cobalt_workbench::state::FilesState;
 use gpui_kit::component::{theme::Theme, ActiveTheme as _};
 use gpui_kit::*;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn act(make: impl Fn() -> FilesAction + 'static) -> Eff {
     eff(move |v, window, cx| {
@@ -54,7 +54,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     let mut out = vec![header("Files", buttons, cx)];
     let Some(root) = root else {
         out.push(para("Open a folder to browse it here: queries, notebooks, data files, database files and plans open as what they are. The folder is remembered.", cx));
-        out.push(div().px_2().child(text_button("files-empty-open", &"Open folder…", "Open folder…", act(|| FilesAction::PickRoot), cx)).into_any_element());
+        out.push(div().px_2().child(text_button("files-empty-open", "Open folder…", "Open folder…", act(|| FilesAction::PickRoot), cx)).into_any_element());
         return pane(out);
     };
     let name = root.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| root.display().to_string());
@@ -85,35 +85,8 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     pane(out)
 }
 
-/// Sorted entries of a directory (folders first, hidden names skipped) with their kinds,
-/// cached until Refresh.
-// TODO(shared): a copy of `entries` in `cobalt-app/src/ui/files.rs`.
-fn entries(fs: &mut FilesState, dir: &Path) -> Vec<(PathBuf, bool, FileKind)> {
-    if let Some(e) = fs.cache.get(dir) {
-        return e.clone();
-    }
-    let show_all = fs.show_all;
-    let mut out: Vec<(PathBuf, bool, FileKind)> = std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok())
-                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-                .map(|e| {
-                    let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                    let path = e.path();
-                    let kind = FileKind::of(&path, is_dir);
-                    (path, is_dir, kind)
-                })
-                .filter(|(_, is_dir, kind)| *is_dir || show_all || *kind != FileKind::Other)
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.file_name().cmp(&b.0.file_name())));
-    fs.cache.insert(dir.to_path_buf(), out.clone());
-    out
-}
-
 fn dir_children(fs: &mut FilesState, theme: &Theme, dir: &Path, depth: usize, filter: &str, lines: &mut Vec<Line>) {
-    for (path, is_dir, kind) in entries(fs, dir) {
+    for (path, is_dir, kind) in fs.entries(dir) {
         let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let p = path.clone();
         if is_dir && kind == FileKind::Folder {

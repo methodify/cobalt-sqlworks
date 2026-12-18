@@ -199,6 +199,9 @@ impl Row {
 }
 
 /// Everything a pane's scroll list holds: rows, and lines of text between them.
+// Rows are the common case and are moved once into the list; boxing them would only add an
+// allocation per row per frame.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Line {
     Row(Row),
     /// A small heading (`Recent`, `Workspaces`, a Local group).
@@ -281,6 +284,11 @@ pub(crate) fn list(id: &'static str, lines: Vec<Line>, cx: &mut Context<CobaltVi
 
 fn row_el(r: Row, i: usize, theme: &Theme, weak: &WeakEntity<CobaltView>, cx: &mut Context<CobaltView>) -> AnyElement {
     let Row { depth, chevron, icon, icon_color, label, label_color, mono, detail, a11y, tip, dot, trailing, spinner, selected, click, dbl, chevron_click, menu } = r;
+    // the scripts tree rows use, for the font suggestion (as the egui tree rows note them)
+    cobalt_workbench::font_packs::note_system(&label);
+    if let Some(d) = &detail {
+        cobalt_workbench::font_packs::note_system(d);
+    }
     let caret = match chevron {
         Some(true) => kit::ph::CARET_DOWN,
         Some(false) => kit::ph::CARET_RIGHT,
@@ -428,16 +436,4 @@ pub(crate) fn pane(children: Vec<AnyElement>) -> AnyElement {
     v_flex().size_full().min_h_0().children(children).into_any_element()
 }
 
-/// Bytes as `12 KB`, `3.4 MB` (as the egui Lakehouse pane's `fmt_bytes`).
-pub(crate) fn fmt_bytes(n: u64) -> String {
-    let f = n as f64;
-    if n < 1024 {
-        format!("{n} B")
-    } else if f < 1024.0 * 1024.0 {
-        format!("{:.0} KB", f / 1024.0)
-    } else if f < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", f / 1048576.0)
-    } else {
-        format!("{:.2} GB", f / 1073741824.0)
-    }
-}
+pub(crate) use cobalt_workbench::state::fmt_bytes;

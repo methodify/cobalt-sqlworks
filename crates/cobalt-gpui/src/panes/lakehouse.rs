@@ -28,7 +28,7 @@ fn act(make: impl Fn() -> LakehouseAction + 'static) -> Eff {
 
 pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
     // as the egui shell: follow the active notebook's binding, list what is not listed yet
-    let ((), toasts) = v.wb.with_cx(|s, c| notebook::lakehouse_pane_shown(s, c));
+    let ((), toasts) = v.wb.with_cx(notebook::lakehouse_pane_shown);
     v.add_toasts(toasts);
     let theme = cx.theme().clone();
     let buttons = vec![icon_button("lakehouse-refresh", ph::ARROWS_CLOCKWISE, "Refresh tables, files and the mirror status", "Refresh tables, files and the mirror status", true, act(|| LakehouseAction::Refresh), cx).into_any_element()];
@@ -299,7 +299,7 @@ fn files_children(c: &FilesCtx<'_>, dir: &str, depth: usize, lines: &mut Vec<Lin
                         "png" | "jpg" | "jpeg" | "gif" => ph::FILE_IMAGE,
                         _ => ph::FILE,
                     };
-                    let code = if c.sql_tab { format!("Files/{rel}") } else { read_cell_code(&rel, &ext) };
+                    let code = if c.sql_tab { format!("Files/{rel}") } else { cobalt_workbench::notebook::read_cell_code(&rel, &ext) };
                     let insert = act(move || LakehouseAction::InsertCell(code.clone()));
                     let mut menu = vec![
                         Menu::item("Insert a cell that reads it", insert.clone()),
@@ -320,19 +320,5 @@ fn files_children(c: &FilesCtx<'_>, dir: &str, depth: usize, lines: &mut Vec<Lin
                 }
             }
         }
-    }
-}
-
-/// A PySpark cell that reads the file by its extension.
-// TODO(shared): a copy of `read_cell_code` in `cobalt-app/src/ui/lakehouse.rs`.
-fn read_cell_code(rel: &str, ext: &str) -> String {
-    match ext {
-        "csv" | "tsv" => format!("df = spark.read.option(\"header\", True).option(\"inferSchema\", True){}.csv(\"Files/{rel}\")\ndisplay(df)", if ext == "tsv" { ".option(\"sep\", \"\\t\")" } else { "" }),
-        "parquet" => format!("df = spark.read.parquet(\"Files/{rel}\")\ndisplay(df)"),
-        "json" | "jsonl" => format!("df = spark.read.json(\"Files/{rel}\")\ndisplay(df)"),
-        "orc" => format!("df = spark.read.orc(\"Files/{rel}\")\ndisplay(df)"),
-        "avro" => format!("df = spark.read.format(\"avro\").load(\"Files/{rel}\")\ndisplay(df)"),
-        "txt" | "md" | "log" => format!("with open(\"/lakehouse/default/Files/{rel}\") as f:\n    print(f.read()[:2000])"),
-        _ => format!("df = spark.read.format(\"binaryFile\").load(\"Files/{rel}\")\ndisplay(df.drop(\"content\"))"),
     }
 }

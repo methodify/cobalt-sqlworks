@@ -754,6 +754,120 @@ pub fn from_snapshot(database: &str) -> Option<LocalTab> {
     database.strip_prefix(SNAPSHOT_PREFIX).map(|_| LocalTab::default())
 }
 
+// ---- how the Local pane and its dialogs describe a table (shared by both front ends) ----
+
+/// The Local pane's groups in display order: (title, hint).
+pub const LOCAL_GROUPS: [(&str, &str); 6] = [
+    ("Results", "live with their tabs: a table goes when its tab closes or runs again"),
+    ("Files and Delta", "read on every scan; nothing is copied"),
+    ("Scratch", "kept across sessions as Parquet in the app data folder"),
+    ("OneLake", "lakehouse tables read with your Fabric sign-in"),
+    ("Databases", "tables of SQLite and DuckDB database files, read from the file on every scan"),
+    ("Made by statements", "CREATE TABLE … AS in a Local tab; gone when the app closes"),
+];
+
+/// The index into [`LOCAL_GROUPS`] a table is listed under.
+pub fn local_group(t: &cobalt_local::TableInfo) -> usize {
+    match t.source {
+        TableSource::Result { .. } => 0,
+        TableSource::File { .. } => 1,
+        TableSource::Scratch { .. } => 2,
+        TableSource::OneLake { .. } => 3,
+        TableSource::Sqlite { .. } | TableSource::DuckDb { .. } => 4,
+        TableSource::Statement => 5,
+    }
+}
+
+/// Where a table comes from, for its tooltip.
+pub fn local_source_text(t: &cobalt_local::TableInfo) -> String {
+    match &t.source {
+        TableSource::Result { title, set, .. } => {
+            if *set == 0 {
+                format!("result of {title}")
+            } else {
+                format!("result set {} of {title}", set + 1)
+            }
+        }
+        TableSource::File { path } => path.display().to_string(),
+        TableSource::Scratch { path } => format!("scratch table, {}", path.display()),
+        TableSource::OneLake { url } => url.clone(),
+        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } => format!("{table} in {}", path.display()),
+        TableSource::Statement => "made by a statement in a Local tab".to_string(),
+    }
+}
+
+/// A table row's detail: rows (or streaming), columns, and its memory or file size.
+pub fn local_detail(t: &cobalt_local::TableInfo) -> String {
+    let mut parts = Vec::new();
+    if t.live {
+        parts.push("streaming…".to_string());
+    } else if t.rows_known {
+        parts.push(format!("{} rows", crate::state::fmt_count(t.rows as u64)));
+    } else {
+        parts.push("rows on scan".to_string());
+    }
+    parts.push(format!("{} cols", t.columns.len()));
+    if let Some(b) = t.memory_bytes {
+        parts.push(crate::state::fmt_bytes(b as u64));
+    } else if let Some(b) = t.file_bytes {
+        parts.push(crate::state::fmt_bytes(b));
+    }
+    parts.join(" · ")
+}
+
+/// A table's detail in the Servers tree's Local root: rows, columns, where it comes from.
+pub fn local_tree_detail(t: &cobalt_local::TableInfo) -> String {
+    let file_name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let src = match &t.source {
+        TableSource::Result { title, .. } => title.clone(),
+        TableSource::File { path } => file_name(path),
+        TableSource::Statement => "made by a statement".to_string(),
+        TableSource::Scratch { .. } => "scratch (kept across sessions)".to_string(),
+        TableSource::OneLake { .. } => "OneLake".to_string(),
+        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } => format!("{table} in {}", file_name(path)),
+    };
+    let rows = if t.rows_known { format!("{} rows", crate::state::fmt_count(t.rows as u64)) } else { "rows on scan".to_string() };
+    format!("{rows} · {} cols · {src}{}", t.columns.len(), if t.live { " · arriving" } else { "" })
+}
+
+/// A table's line on the Local tab's welcome page: name, rows, columns, where it comes from.
+pub fn local_welcome_line(t: &cobalt_local::TableInfo) -> String {
+    let src = match &t.source {
+        TableSource::Result { title, .. } => format!("from {title}"),
+        TableSource::File { path } => format!("file {}", path.display()),
+        TableSource::Statement => "made by a statement".to_string(),
+        TableSource::Scratch { .. } => "scratch, kept across sessions".to_string(),
+        TableSource::OneLake { url } => format!("OneLake {url}"),
+        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } => format!("{table} in {}", path.display()),
+    };
+    let rows = if t.rows_known { format!("{} rows", crate::state::fmt_count(t.rows as u64)) } else { "rows on scan".to_string() };
+    format!("{}   {rows} · {} columns · {src}", t.name, t.columns.len())
+}
+
+/// The Forget menu entry's text for a table.
+pub fn local_forget_label(t: &cobalt_local::TableInfo) -> &'static str {
+    match t.source {
+        TableSource::Scratch { .. } => "Delete the scratch table…",
+        TableSource::Result { .. } => "Forget (the tab keeps its results)",
+        TableSource::File { .. } | TableSource::OneLake { .. } | TableSource::Sqlite { .. } | TableSource::DuckDb { .. } => "Forget (the data stays where it is)",
+        TableSource::Statement => "Drop",
+    }
+}
+
+/// The Forget confirmation's (title, body) for the table `name` (`info` = None when it is gone).
+pub fn local_forget_prompt(name: &str, info: Option<&cobalt_local::TableInfo>) -> (String, String) {
+    let forget = "Forget the table?".to_string();
+    match info.map(|t| &t.source) {
+        Some(TableSource::Scratch { path }) => ("Delete the scratch table?".to_string(), format!("{name} is deleted with its file:\n{}\nThis cannot be undone.", path.display())),
+        Some(TableSource::Result { title, .. }) => (forget, format!("{name} is forgotten; the tab {title} keeps its results and the table comes back the next time that tab runs.")),
+        Some(TableSource::File { path }) => (forget, format!("{name} is forgotten; the file stays:\n{}", path.display())),
+        Some(TableSource::OneLake { .. }) => (forget, format!("{name} is forgotten; nothing changes in the lakehouse.")),
+        Some(TableSource::Sqlite { path, table }) | Some(TableSource::DuckDb { path, table }) => (forget, format!("{name} is forgotten; {table} stays in\n{}", path.display())),
+        Some(TableSource::Statement) => ("Drop the table?".to_string(), format!("{name} was made by a statement and is dropped.")),
+        None => (forget, format!("{name} is no longer listed.")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

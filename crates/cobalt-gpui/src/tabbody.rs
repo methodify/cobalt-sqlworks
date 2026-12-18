@@ -258,21 +258,7 @@ fn local_welcome_pane(v: &mut CobaltView, i: usize, _window: &mut Window, cx: &m
         body = body.child(div().text_sm().text_color(cx.theme().muted_foreground).child("None yet. Run a query in any tab and come back; its result will be listed here by the tab's name."));
     }
     for (n, t) in tables.iter().enumerate() {
-        // TODO(shared): the egui pane matches `cobalt_local::TableSource`, which this crate cannot
-        // name (no cobalt-local dependency); its serde form (`kind` + fields) carries the same facts.
-        let src = serde_json::to_value(&t.source).unwrap_or_default();
-        let field = |k: &str| src.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-        let from = match src.get("kind").and_then(|k| k.as_str()) {
-            Some("result") => format!("from {}", field("title")),
-            Some("file") => format!("file {}", field("path")),
-            Some("statement") => "made by a statement".to_string(),
-            Some("scratch") => "scratch, kept across sessions".to_string(),
-            Some("one_lake") => format!("OneLake {}", field("url")),
-            Some("sqlite") | Some("duck_db") => format!("{} in {}", field("table"), field("path")),
-            _ => String::new(),
-        };
-        let rows = if t.rows_known { format!("{} rows", cobalt_workbench::state::fmt_count(t.rows as u64)) } else { "rows on scan".to_string() };
-        let label = format!("{}   {rows} · {} columns · {from}", t.name, t.columns.len());
+        let label = localq::local_welcome_line(t);
         let text = format!("SELECT *\nFROM {}\nLIMIT 100", localq::quote(&t.name));
         body = body.child(
             link_button(("local-welcome-table", n), ph::TABLE, label, format!("local welcome table {}", t.name))

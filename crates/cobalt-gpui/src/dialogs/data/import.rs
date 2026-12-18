@@ -5,6 +5,7 @@
 
 use super::*;
 use cobalt_workbench::state::{fmt_count, ImportDialog, ImportSource, Loadable};
+use cobalt_workbench::cobalt_import;
 use std::sync::atomic::Ordering;
 
 fn edit(v: &mut CobaltView, f: impl FnOnce(&mut ImportDialog)) {
@@ -26,35 +27,11 @@ fn reinspect(v: &mut CobaltView) {
     }
 }
 
-/// A table name from a file name.
-// TODO(shared): a copy of `cobalt_import::table_name_from` (cobalt-import is not a cobalt-gpui
-// dependency); the workbench could re-export it.
-fn table_name_from(path: &std::path::Path) -> String {
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("imported");
-    let mut out: String = stem.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect();
-    if out.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(true) {
-        out.insert(0, '_');
-    }
-    out
-}
-
-/// Bytes as "12.3 MB" (decimal units, as humansize::DECIMAL).
-fn fmt_bytes(n: u64) -> String {
-    const UNITS: [&str; 6] = ["B", "kB", "MB", "GB", "TB", "PB"];
-    let mut v = n as f64;
-    let mut u = 0;
-    while v >= 1000. && u < UNITS.len() - 1 {
-        v /= 1000.;
-        u += 1;
-    }
-    if u == 0 { format!("{n} B") } else { format!("{v:.2} {}", UNITS[u]) }
-}
-
 pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();
     // the existing table's columns, asked for by a change last frame
     if matches!(&v.wb.state.dialog, Dialog::Import(d) if d.want_existing_columns && d.existing) {
-        quiet_op(v, |s, c| ops::import_request_existing_columns(s, c));
+        quiet_op(v, ops::import_request_existing_columns);
     }
     let Dialog::Import(d0) = &v.wb.state.dialog else { return div().into_any_element() };
     let tabs = &v.wb.state.tabs;
@@ -77,9 +54,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     }
     let to_table = d.destination == 0;
     let running = d.running;
-    // TODO(shared): "is this CSV" by the format's label, since cobalt_import::FileFormat is not
-    // reachable from cobalt-gpui; an `Inspection::is_delimited()` would be cleaner.
-    let is_csv = d.inspection.as_ref().map(|i| !matches!(i.format.label().as_str(), "Parquet" | "Arrow IPC")).unwrap_or(true);
+    let is_csv = d.inspection.as_ref().map(|i| matches!(i.format, cobalt_import::FileFormat::Csv { .. })).unwrap_or(true);
 
     // ---- text boxes ----
     let path_in = (!is_results).then(|| ui.text("path", &mut d.path, "", false, window, cx));
@@ -142,7 +117,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                     edit(v, |d| {
                         d.path = p.to_string_lossy().to_string();
                         d.delimiter.clear();
-                        d.table_name = table_name_from(&p);
+                        d.table_name = cobalt_import::table_name_from(&p);
                     });
                     reinspect(v);
                 });
@@ -160,7 +135,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
             );
         }
         if let Some(ins) = &d.inspection {
-            let size = fmt_bytes(ins.file_bytes);
+            let size = cobalt_workbench::state::fmt_size(ins.file_bytes);
             let rows = ins.row_estimate.map(|n| format!("{}{} rows", if ins.estimate_is_exact { "" } else { "≈ " }, fmt_count(n))).unwrap_or_default();
             fmt_row = fmt_row.child(muted(format!("{size}{}{rows}", if rows.is_empty() { "" } else { " · " }), cx));
         }
@@ -181,7 +156,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                 None => {
                     // the built-in SQLite file: open its tab with the dialog set aside, then aim at it
                     let dialog = std::mem::take(&mut v.wb.state.dialog);
-                    let opened = v.op(|s, c| ops::open_scratch_tab(s, c), cx);
+                    let opened = v.op(ops::open_scratch_tab, cx);
                     v.wb.state.dialog = dialog;
                     if let Some(i) = opened {
                         edit(v, |d| {
@@ -334,7 +309,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let done_ok = matches!(d.result, Some(Ok(_)));
     let can = !running && (d.inspection.is_some() || is_results) && !done_ok && (connected || !to_table);
     let primary = if is_results { "Save rows" } else if to_table { "Import" } else { "Choose target…" };
-    let mut row_b = buttons().child(button("import-start", primary, can, |v, _, cx| v.op(|s, c| ops::start_import(s, c), cx), cx).primary());
+    let mut row_b = buttons().child(button("import-start", primary, can, |v, _, cx| v.op(ops::start_import, cx), cx).primary());
     if running {
         row_b = row_b.child(button("import-cancel", "Cancel import", true, |v, _, cx| {
             edit(v, |d| d.cancel.store(true, Ordering::Relaxed));
@@ -349,7 +324,19 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     if running {
         v.schedule_wake(std::time::Duration::from_millis(150), cx);
     }
-    card("import-dialog", title, 760., form, footer, cx)
+    // Escape: Cancel import while it runs, else Cancel / Close; Enter: the primary button when it can run
+    let keys = Keys::new(|v, _, cx| {
+        if let Dialog::Import(d) = &v.wb.state.dialog {
+            if d.running {
+                d.cancel.store(true, Ordering::Relaxed);
+                cx.notify();
+                return;
+            }
+        }
+        v.cancel_dialog(cx);
+    });
+    let keys = if can { keys.enter(|v, _, cx| v.op(ops::start_import, cx)) } else { keys };
+    card(v, "import-dialog", title, 760., form, footer, keys, cx)
 }
 
 /// Rows in a result-set preview.

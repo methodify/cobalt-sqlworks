@@ -1682,3 +1682,66 @@ fn save_to_servers(state: &mut AppState, cx: &Ctx, item_id: &str, target: SqlTar
     ops::open_connection_dialog_from(state, cx, profile, true, None);
     state.sidebar_view = SidebarView::Servers;
 }
+
+/// A pin's or recent item's kind from its stored item type (`SqlItemKind::parse` plus the old
+/// spellings).
+pub fn pin_kind(p: &FabricPin) -> Option<SqlItemKind> {
+    SqlItemKind::parse(&p.item_kind).or(match p.item_kind.as_str() {
+        "SqlDatabase" => Some(SqlItemKind::SqlDatabase),
+        "SqlEndpoint" => Some(SqlItemKind::SqlEndpoint),
+        _ => None,
+    })
+}
+
+/// A workspace's folders and the items that belong in them (already filtered by the search box).
+pub struct FolderContents<'a> {
+    pub folders: &'a [cobalt_fabric::Folder],
+    pub items: &'a [SqlItem],
+    pub notebooks: &'a [cobalt_fabric::FabricItem],
+    pub models: &'a [cobalt_fabric::FabricItem],
+    /// A search is on: folders holding a match open by themselves.
+    pub filtering: bool,
+}
+
+impl FolderContents<'_> {
+    /// The folder an item hangs under: its `folder_id` when that folder is known, else the root.
+    pub fn place<'b>(&self, folder_id: &'b Option<String>) -> Option<&'b str> {
+        folder_id.as_deref().filter(|id| self.folders.iter().any(|f| f.id == *id))
+    }
+    pub fn has_items(&self, folder: Option<&str>) -> bool {
+        self.items.iter().any(|i| self.place(&i.folder_id) == folder) || self.notebooks.iter().any(|i| self.place(&i.folder_id) == folder) || self.models.iter().any(|i| self.place(&i.folder_id) == folder)
+    }
+    /// Anything at all under `folder`, at any depth.
+    pub fn has_descendants(&self, folder: &str) -> bool {
+        self.has_items(Some(folder)) || self.folders.iter().filter(|f| f.parent_folder_id.as_deref() == Some(folder)).any(|f| self.has_descendants(&f.id))
+    }
+    pub fn count(&self, folder: &str) -> usize {
+        let here = self.items.iter().filter(|i| self.place(&i.folder_id) == Some(folder)).count() + self.notebooks.iter().filter(|i| self.place(&i.folder_id) == Some(folder)).count() + self.models.iter().filter(|i| self.place(&i.folder_id) == Some(folder)).count();
+        here + self.folders.iter().filter(|f| f.parent_folder_id.as_deref() == Some(folder)).map(|f| self.count(&f.id)).sum::<usize>()
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    fn folder(id: &str, name: &str, parent: Option<&str>) -> cobalt_fabric::Folder {
+        cobalt_fabric::Folder { id: id.into(), display_name: name.into(), workspace_id: "w".into(), parent_folder_id: parent.map(str::to_string) }
+    }
+    fn item(name: &str, folder: Option<&str>) -> cobalt_fabric::FabricItem {
+        cobalt_fabric::FabricItem { id: name.into(), workspace_id: "w".into(), display_name: name.into(), description: String::new(), item_type: "Notebook".into(), folder_id: folder.map(str::to_string) }
+    }
+
+    #[test]
+    fn items_hang_under_known_folders_and_fall_back_to_the_root() {
+        let folders = vec![folder("f1", "Finance", None), folder("f2", "Monthly", Some("f1")), folder("f3", "Empty", None)];
+        let notebooks = vec![item("nb_root", None), item("nb_fin", Some("f1")), item("nb_month", Some("f2")), item("nb_gone", Some("deleted-folder"))];
+        let c = FolderContents { folders: &folders, items: &[], notebooks: &notebooks, models: &[], filtering: false };
+        assert_eq!(c.place(&notebooks[1].folder_id), Some("f1"));
+        assert_eq!(c.place(&notebooks[3].folder_id), None, "an unknown folder id means the root");
+        assert!(c.has_items(None) && c.has_items(Some("f1")) && c.has_items(Some("f2")) && !c.has_items(Some("f3")));
+        assert!(c.has_descendants("f1") && !c.has_descendants("f3"));
+        assert_eq!(c.count("f1"), 2, "Finance holds its own notebook and Monthly's");
+        assert_eq!(c.count("f3"), 0);
+    }
+}

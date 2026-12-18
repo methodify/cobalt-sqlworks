@@ -36,32 +36,6 @@ fn set_engine(d: &mut ConnectionDialog, i: usize) {
     }
 }
 
-/// Fill the fields from the pasted connection string.
-// TODO(shared): the same code is inline in cobalt-app's connection_dialog; an
-// `ops::apply_dialog_connection_string(&mut ConnectionDialog)` would serve both.
-fn apply_conn_string(d: &mut ConnectionDialog) {
-    match d.profile.apply_connection_string(&d.conn_string) {
-        Ok(secrets) => {
-            d.auth_index = ops::auth_index_of(&d.profile.auth);
-            d.port_text = d.profile.port.map(|p| p.to_string()).unwrap_or_default();
-            if let Some(pw) = secrets.password {
-                d.password = pw;
-            }
-            if let Some(sec) = secrets.client_secret {
-                d.sp_secret = sec;
-            }
-            match &d.profile.auth {
-                AuthMethod::EntraInteractive { account_hint, .. } => d.account_hint = account_hint.clone().unwrap_or_default(),
-                AuthMethod::EntraServicePrincipal { client_id, .. } => d.sp_client_id = client_id.clone(),
-                _ => {}
-            }
-            d.conn_string_note = Some(if secrets.ignored.is_empty() { "Applied.".to_string() } else { format!("Applied; ignored: {}", secrets.ignored.join(", ")) });
-            d.error = None;
-        }
-        Err(e) => d.conn_string_note = Some(e),
-    }
-}
-
 /// Save, or Save & Connect (into the dialog's purpose, else a new tab).
 fn save(v: &mut CobaltView, connect: bool, window: &mut Window, cx: &mut Context<CobaltView>) {
     if connect {
@@ -195,14 +169,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                     }
                 }, cx)),
         ));
-        let text = if duck {
-            // TODO(shared): mirrors cobalt_duckdb::{is_installed, VERSION} (not a cobalt-gpui
-            // dependency); the workbench could expose `ops::duckdb_engine_status(cx)`.
-            let installed = std::fs::read_dir(duck_root.join("duckdb")).map(|rd| rd.flatten().any(|e| e.path().join(if cfg!(windows) { "duckdb.dll" } else if cfg!(target_os = "macos") { "libduckdb.dylib" } else { "libduckdb.so" }).is_file())).unwrap_or(false);
-            format!("No server, port or sign-in: the file is the database. {}", if installed { "DuckDB engine installed." } else { "The DuckDB engine (about 20 MB) downloads on the first connection." })
-        } else {
-            "No server, port or sign-in: the file is the database. Attached databases show in the tree.".to_string()
-        };
+        let text = ops::file_database_note(duck, &duck_root);
         form = form.child(note(text, cx));
     }
     if networked {
@@ -226,7 +193,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                                 .tooltip("Paste an ADO.NET / SqlClient connection string and click Apply to fill the fields above")
                                 .disabled(empty)
                                 .on_click(cx.listener(|v, _, _, cx| {
-                                    edit(v, apply_conn_string);
+                                    edit(v, ops::apply_dialog_connection_string);
                                     cx.notify();
                                 })),
                         ),
@@ -440,11 +407,17 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         buttons()
             .child(button("conn-save-connect", "Save & Connect", !testing, |v, w, cx| save(v, true, w, cx), cx).primary())
             .child(button("conn-save", "Save", true, |v, w, cx| save(v, false, w, cx), cx))
-            .child(button("conn-test", "Test connection", !testing, |v, _, cx| v.op(|s, c| ops::test_connection(s, c), cx), cx).loading(testing))
+            .child(button("conn-test", "Test connection", !testing, |v, _, cx| v.op(ops::test_connection, cx), cx).loading(testing))
             .child(button("cancel-dialog", "Cancel", true, |v, _, cx| cancel(v, cx), cx)),
     );
 
     let title = if d.is_new { "New connection" } else { "Edit connection" };
     let body = h_flex().items_start().gap_4().child(form).child(recent);
-    card("connection-dialog", title, 720., body, footer, cx)
+    let keys = Keys::new(|v, _, cx| cancel(v, cx)).enter(|v, window, cx| {
+        // Save & Connect, as the primary button (not while a test runs)
+        if matches!(&v.wb.state.dialog, Dialog::Connection(d) if !d.testing) {
+            save(v, true, window, cx);
+        }
+    });
+    card(v, "connection-dialog", title, 720., body, footer, keys, cx)
 }

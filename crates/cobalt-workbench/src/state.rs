@@ -1638,6 +1638,35 @@ pub struct FilesState {
     pub show_all: bool,
 }
 
+impl FilesState {
+    /// Sorted entries of a directory (folders first, hidden names skipped) with their kinds,
+    /// cached until Refresh.
+    pub fn entries(&mut self, dir: &std::path::Path) -> Vec<(PathBuf, bool, crate::actions::FileKind)> {
+        use crate::actions::FileKind;
+        if let Some(e) = self.cache.get(dir) {
+            return e.clone();
+        }
+        let show_all = self.show_all;
+        let mut out: Vec<(PathBuf, bool, FileKind)> = std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                    .map(|e| {
+                        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                        let path = e.path();
+                        let kind = FileKind::of(&path, is_dir);
+                        (path, is_dir, kind)
+                    })
+                    .filter(|(_, is_dir, kind)| *is_dir || show_all || *kind != FileKind::Other)
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.file_name().cmp(&b.0.file_name())));
+        self.cache.insert(dir.to_path_buf(), out.clone());
+        out
+    }
+}
+
 /// Downloads, suggestions and pending actions of the font manager (Settings › Fonts).
 #[derive(Default)]
 pub struct FontsState {
@@ -2718,6 +2747,25 @@ pub fn fmt_count(n: u64) -> String {
         out.push(ch);
     }
     out
+}
+
+/// Bytes in decimal units (`12.3 MB`), as file sizes and table sizes show.
+pub fn fmt_size(n: u64) -> String {
+    humansize::format_size(n, humansize::DECIMAL)
+}
+
+/// Bytes in binary steps (`12 KB`, `3.4 MB`, `1.25 GB`), as the Lakehouse and Local panes show.
+pub fn fmt_bytes(n: u64) -> String {
+    let f = n as f64;
+    if n < 1024 {
+        format!("{n} B")
+    } else if f < 1024.0 * 1024.0 {
+        format!("{:.0} KB", f / 1024.0)
+    } else if f < 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.1} MB", f / 1048576.0)
+    } else {
+        format!("{:.2} GB", f / 1073741824.0)
+    }
 }
 
 /// An idle stretch for people: "6 h 12 min", "3 min", "45 s".

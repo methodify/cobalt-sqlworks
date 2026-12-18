@@ -9,10 +9,10 @@
 use super::{copy_eff, eff, header, icon_button, input_el, list, pane, run_op, url_eff, Eff, Line, Menu, Row};
 use crate::app::CobaltView;
 use crate::kit::{self, ph};
-use cobalt_core::tabular::TabularTarget;
+use cobalt_fabric::{FabricItem, SqlItem, SqlItemKind, WorkspaceKind};
 use cobalt_store::FabricPin;
 use cobalt_workbench::actions::{ModelAction, TreeAction};
-use cobalt_workbench::fabric::{self, FabricAction, FabricStatus};
+use cobalt_workbench::fabric::{self, pin_kind, FabricAction, FabricStatus, FolderContents};
 use cobalt_workbench::state::{AppState, Loadable};
 use cobalt_workbench::studio::Insights;
 use gpui_kit::component::{button::{Button, ButtonVariants as _}, h_flex, spinner::Spinner, theme::Theme, v_flex, ActiveTheme as _, Sizable as _};
@@ -27,69 +27,19 @@ fn act(a: FabricAction) -> Eff {
     })
 }
 
-/// A SQL item's fields the pane reads (`cobalt_fabric::SqlItem` is not nameable here yet).
-struct Item {
-    id: String,
-    name: String,
-    kind: &'static str,
-    folder_id: Option<String>,
-}
-
-/// A notebook's or semantic model's fields (`cobalt_fabric::FabricItem`).
-struct Other {
-    id: String,
-    name: String,
-    folder_id: Option<String>,
-    portal_url: String,
-    target: TabularTarget,
-}
-
-macro_rules! item_of {
-    ($i:expr) => {
-        Item { id: $i.id.clone(), name: $i.display_name.clone(), kind: $i.kind.label(), folder_id: $i.folder_id.clone() }
-    };
-}
-
-macro_rules! other_of {
-    ($state:expr, $m:expr) => {
-        Other { id: $m.id.clone(), name: $m.display_name.clone(), folder_id: $m.folder_id.clone(), portal_url: $m.portal_url(), target: $state.fabric.model_target($m) }
-    };
-}
-
-// TODO(deps): `cobalt_fabric::SqlItemKind` by name once cobalt-gpui depends on cobalt-fabric;
-// until then a kind travels as its `label()`.
-const LAKEHOUSE: &str = "Lakehouse (SQL endpoint)";
-const SQL_DATABASE: &str = "SQL database";
-const SQL_ENDPOINT: &str = "SQL endpoint";
-
-fn kind_icon(label: &str) -> &'static str {
-    match label {
-        "Warehouse" | "Warehouse snapshot" | "Mirrored warehouse" => ph::WAREHOUSE,
-        LAKEHOUSE => ph::DROP,
-        SQL_DATABASE => ph::DATABASE,
-        "Mirrored database" | "Mirrored catalog" => ph::COPY,
-        _ => ph::PLUG,
+fn kind_icon(kind: SqlItemKind) -> &'static str {
+    match kind {
+        SqlItemKind::Warehouse | SqlItemKind::WarehouseSnapshot | SqlItemKind::MirroredWarehouse => ph::WAREHOUSE,
+        SqlItemKind::Lakehouse => ph::DROP,
+        SqlItemKind::SqlDatabase => ph::DATABASE,
+        SqlItemKind::MirroredDatabase | SqlItemKind::MirroredCatalog => ph::COPY,
+        SqlItemKind::SqlEndpoint => ph::PLUG,
     }
-}
-
-/// A pin's kind label from its stored item type (`SqlItemKind::parse` plus the old spellings).
-fn pin_kind(p: &FabricPin) -> Option<&'static str> {
-    Some(match p.item_kind.as_str() {
-        "Warehouse" => "Warehouse",
-        "Lakehouse" => LAKEHOUSE,
-        "SQLDatabase" | "SqlDatabase" => SQL_DATABASE,
-        "MirroredDatabase" => "Mirrored database",
-        "MirroredWarehouse" => "Mirrored warehouse",
-        "MirroredCatalog" | "MirroredAzureDatabricksCatalog" => "Mirrored catalog",
-        "WarehouseSnapshot" => "Warehouse snapshot",
-        "SQLEndpoint" | "SqlEndpoint" => SQL_ENDPOINT,
-        _ => return None,
-    })
 }
 
 pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
     // as the egui shell: restore pins and the cache once, refresh when stale (no sign-in prompt)
-    let ((), toasts) = v.wb.with_cx(|s, c| fabric::on_panel_shown(s, c));
+    let ((), toasts) = v.wb.with_cx(fabric::on_panel_shown);
     v.add_toasts(toasts);
     let theme = cx.theme().clone();
     let studio = v.wb.settings.features.fabric_studio;
@@ -250,16 +200,16 @@ fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Lin
             for w in ws {
                 let items = state.fabric.items.get(&w.id);
                 let matches_ws = filter.is_empty() || w.display_name.to_lowercase().contains(&filter);
-                let matching_items: Vec<Item> = items
+                let matching_items: Vec<SqlItem> = items
                     .and_then(|l| l.get())
-                    .map(|v| v.iter().filter(|i| !i.kind.is_child_endpoint() && (matches_ws || i.display_name.to_lowercase().contains(&filter))).map(|i| item_of!(i)).collect())
+                    .map(|v| v.iter().filter(|i| !i.kind.is_child_endpoint() && (matches_ws || i.display_name.to_lowercase().contains(&filter))).cloned().collect())
                     .unwrap_or_default();
                 if !filter.is_empty() && !matches_ws && matching_items.is_empty() {
                     continue;
                 }
                 let expanded = state.fabric.expanded.contains(&w.id) || (!filter.is_empty() && !matching_items.is_empty());
                 let capacity = w.capacity_id.as_ref().and_then(|c| state.fabric.capacities.get(c));
-                let personal = format!("{:?}", w.kind) == "Personal";
+                let personal = w.kind == WorkspaceKind::Personal;
                 let subtitle = match (personal, capacity, &w.capacity_region) {
                     (true, _, _) => "personal".to_string(),
                     (_, Some(c), Some(r)) => format!("{} · {r}", if c.sku.is_empty() { c.display_name.clone() } else { c.sku.clone() }),
@@ -287,10 +237,10 @@ fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Lin
                 }
                 match items {
                     Some(Loadable::Loaded(_)) => {
-                        let keep = |n: &Other| matches_ws || n.name.to_lowercase().contains(&filter);
-                        let notebooks: Vec<Other> = state.fabric.notebooks.get(&w.id).and_then(|l| l.get()).map(|v| v.iter().map(|m| other_of!(state, m)).filter(|n| keep(n)).collect()).unwrap_or_default();
-                        let models: Vec<Other> = state.fabric.semantic_models.get(&w.id).and_then(|l| l.get()).map(|v| v.iter().map(|m| other_of!(state, m)).filter(|n| keep(n)).collect()).unwrap_or_default();
-                        let folders: Vec<(String, String, Option<String>)> = state.fabric.folders.get(&w.id).map(|f| f.iter().map(|f| (f.id.clone(), f.display_name.clone(), f.parent_folder_id.clone())).collect()).unwrap_or_default();
+                        let keep = |n: &&FabricItem| matches_ws || n.display_name.to_lowercase().contains(&filter);
+                        let notebooks: Vec<FabricItem> = state.fabric.notebooks.get(&w.id).and_then(|l| l.get()).map(|v| v.iter().filter(keep).cloned().collect()).unwrap_or_default();
+                        let models: Vec<FabricItem> = state.fabric.semantic_models.get(&w.id).and_then(|l| l.get()).map(|v| v.iter().filter(keep).cloned().collect()).unwrap_or_default();
+                        let folders = state.fabric.folders.get(&w.id).cloned().unwrap_or_default();
                         let contents = FolderContents { folders: &folders, items: &matching_items, notebooks: &notebooks, models: &models, filtering: !filter.is_empty() && !matches_ws };
                         folder_children(state, theme, studio, &contents, None, 1, lines, pending);
                     }
@@ -312,40 +262,12 @@ fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Lin
 }
 
 
-/// A workspace's folders and the items that belong in them (already filtered by the search box).
-struct FolderContents<'a> {
-    /// `(id, name, parent id)`
-    folders: &'a [(String, String, Option<String>)],
-    items: &'a [Item],
-    notebooks: &'a [Other],
-    models: &'a [Other],
-    /// A search is on: folders holding a match open by themselves.
-    filtering: bool,
-}
-
-// TODO(shared): a copy of `FolderContents` in `cobalt-app/src/ui/fabric.rs`.
-impl FolderContents<'_> {
-    /// The folder an item hangs under: its `folder_id` when that folder is known, else the root.
-    fn place<'b>(&self, folder_id: &'b Option<String>) -> Option<&'b str> {
-        folder_id.as_deref().filter(|id| self.folders.iter().any(|f| f.0 == *id))
-    }
-    fn has_items(&self, folder: Option<&str>) -> bool {
-        self.items.iter().any(|i| self.place(&i.folder_id) == folder) || self.notebooks.iter().any(|i| self.place(&i.folder_id) == folder) || self.models.iter().any(|i| self.place(&i.folder_id) == folder)
-    }
-    fn has_descendants(&self, folder: &str) -> bool {
-        self.has_items(Some(folder)) || self.folders.iter().filter(|f| f.2.as_deref() == Some(folder)).any(|f| self.has_descendants(&f.0))
-    }
-    fn count(&self, folder: &str) -> usize {
-        let here = self.items.iter().filter(|i| self.place(&i.folder_id) == Some(folder)).count() + self.notebooks.iter().filter(|i| self.place(&i.folder_id) == Some(folder)).count() + self.models.iter().filter(|i| self.place(&i.folder_id) == Some(folder)).count();
-        here + self.folders.iter().filter(|f| f.2.as_deref() == Some(folder)).map(|f| self.count(&f.0)).sum::<usize>()
-    }
-}
-
 /// The rows under `folder` (`None` = the workspace root): subfolders first, then SQL items,
 /// notebooks and semantic models, each at `depth`.
 #[allow(clippy::too_many_arguments)]
 fn folder_children(state: &AppState, theme: &Theme, studio: bool, c: &FolderContents<'_>, folder: Option<&str>, depth: usize, lines: &mut Vec<Line>, pending: &mut Vec<FabricAction>) {
-    for (id, name, _) in c.folders.iter().filter(|f| f.2.as_deref() == folder) {
+    for f in c.folders.iter().filter(|f| f.parent_folder_id.as_deref() == folder) {
+        let (id, name) = (&f.id, &f.display_name);
         if c.filtering && !c.has_descendants(id) {
             continue;
         }
@@ -365,13 +287,13 @@ fn folder_children(state: &AppState, theme: &Theme, studio: bool, c: &FolderCont
     }
     for it in c.items.iter().filter(|i| c.place(&i.folder_id) == folder) {
         let pinned = state.fabric.is_pinned(&it.id);
-        item_row(state, theme, studio, &it.id, &it.name, Some(it.kind), None, pinned, true, depth, true, lines, pending);
+        item_row(state, theme, studio, &it.id, &it.display_name, Some(it.kind), None, pinned, true, depth, true, lines, pending);
         // a SQL database's analytics endpoint lives under it (shown with its contents)
-        if it.kind == SQL_DATABASE && state.fabric.expanded_items.contains(&it.id) {
+        if it.kind == SqlItemKind::SqlDatabase && state.fabric.expanded_items.contains(&it.id) {
             let ep = state.fabric.item(&it.id).and_then(|db| state.fabric.endpoint_child(db)).map(|ep| ep.id.clone());
             if let Some(ep) = ep {
                 let ep_pinned = state.fabric.is_pinned(&ep);
-                item_row(state, theme, studio, &ep, "SQL analytics endpoint", Some(SQL_ENDPOINT), None, ep_pinned, true, depth + 1, true, lines, pending);
+                item_row(state, theme, studio, &ep, "SQL analytics endpoint", Some(SqlItemKind::SqlEndpoint), None, ep_pinned, true, depth + 1, true, lines, pending);
             }
         }
     }
@@ -387,10 +309,10 @@ fn folder_children(state: &AppState, theme: &Theme, studio: bool, c: &FolderCont
             menu: vec![
                 Menu::item("Open notebook", act(FabricAction::OpenNotebook { item_id: nb.id.clone(), copy: false })),
                 Menu::item("Open a copy", act(FabricAction::OpenNotebook { item_id: nb.id.clone(), copy: true })),
-                Menu::item("Open in Fabric portal", url_eff(nb.portal_url.clone())),
+                Menu::item("Open in Fabric portal", url_eff(nb.portal_url())),
             ],
-            a11y: format!("fabric notebook {}", nb.name),
-            ..Row::tree(depth, "", nb.name.clone())
+            a11y: format!("fabric notebook {}", nb.display_name),
+            ..Row::tree(depth, "", nb.display_name.clone())
         }));
     }
     for m in c.models.iter().filter(|i| c.place(&i.folder_id) == folder) {
@@ -398,9 +320,10 @@ fn folder_children(state: &AppState, theme: &Theme, studio: bool, c: &FolderCont
     }
 }
 
-fn model_row(state: &AppState, theme: &Theme, m: &Other, depth: usize, lines: &mut Vec<Line>) {
+fn model_row(state: &AppState, theme: &Theme, m: &FabricItem, depth: usize, lines: &mut Vec<Line>) {
+    let target = state.fabric.model_target(m);
     let expanded = state.fabric.expanded_models.contains(&m.id);
-    let key = m.target.key();
+    let key = target.key();
     let catalog = state.model_catalogs.get(&key);
     let sub = match catalog {
         Some(Loadable::Loaded(c)) => format!("semantic model · {} tables · {} measures", c.tables.len(), c.measure_count()),
@@ -419,33 +342,33 @@ fn model_row(state: &AppState, theme: &Theme, m: &Other, depth: usize, lines: &m
             Menu::item("Explore", act(FabricAction::Explore { item_id: m.id.clone() })),
             Menu::item(if expanded { "Hide model" } else { "Explore model" }, act(FabricAction::ToggleModel { item_id: m.id.clone() })),
             Menu::Sep,
-            Menu::item("Copy connection string", copy_eff(m.target.connection_string())),
-            Menu::item("Open in Fabric portal", url_eff(m.portal_url.clone())),
+            Menu::item("Copy connection string", copy_eff(target.connection_string())),
+            Menu::item("Open in Fabric portal", url_eff(m.portal_url())),
         ],
-        a11y: format!("fabric semantic model {}", m.name),
-        ..Row::tree(depth, "", m.name.clone())
+        a11y: format!("fabric semantic model {}", m.display_name),
+        ..Row::tree(depth, "", m.display_name.clone())
     }));
     if expanded {
         let wrap: super::model_tree::Wrap = Rc::new(|a: ModelAction| act(FabricAction::Model(a)));
-        super::model_tree::lines(theme, &m.target, catalog, &state.model_tree_expanded, state.model_show_hidden, depth + 1, &wrap, lines);
+        super::model_tree::lines(theme, &target, catalog, &state.model_tree_expanded, state.model_show_hidden, depth + 1, &wrap, lines);
     }
 }
 
 /// One item row. `expandable` rows get a chevron that opens the inline object explorer.
 #[allow(clippy::too_many_arguments)]
-fn item_row(state: &AppState, theme: &Theme, studio: bool, item_id: &str, name: &str, kind: Option<&'static str>, subtitle: Option<&str>, pinned: bool, known: bool, depth: usize, expandable: bool, lines: &mut Vec<Line>, pending: &mut Vec<FabricAction>) {
+fn item_row(state: &AppState, theme: &Theme, studio: bool, item_id: &str, name: &str, kind: Option<SqlItemKind>, subtitle: Option<&str>, pinned: bool, known: bool, depth: usize, expandable: bool, lines: &mut Vec<Line>, pending: &mut Vec<FabricAction>) {
     let expanded = expandable && state.fabric.expanded_items.contains(item_id);
     let provisioning = state.fabric.details.get(item_id).and_then(|d| d.get()).and_then(|t| t.provisioning.clone());
     let not_ready = provisioning.as_deref().map(|p| !p.eq_ignore_ascii_case("Success")).unwrap_or(false);
     let sub = match (subtitle, kind) {
-        (Some(s), Some(k)) => format!("{k} · {s}"),
+        (Some(s), Some(k)) => format!("{} · {s}", k.label()),
         (Some(s), None) => s.to_string(),
-        (None, Some(k)) => k.to_string(),
+        (None, Some(k)) => k.label().to_string(),
         _ => String::new(),
     };
     let sub = if not_ready { format!("{sub} · provisioning") } else if !known { format!("{sub} · not found") } else { sub };
     let id = item_id.to_string();
-    let is_lakehouse = kind == Some(LAKEHOUSE);
+    let is_lakehouse = kind == Some(SqlItemKind::Lakehouse);
     let mut menu = vec![Menu::item_if("Open query", known, act(FabricAction::Open { item_id: id.clone() }))];
     if expandable {
         menu.push(Menu::item_if(if expanded { "Collapse" } else { "Explore objects" }, known, act(FabricAction::ToggleItem { item_id: id.clone() })));
@@ -462,7 +385,7 @@ fn item_row(state: &AppState, theme: &Theme, studio: bool, item_id: &str, name: 
         menu.push(Menu::item("New Spark SQL query", act(FabricAction::SparkQuery { item_id: id.clone() })));
         menu.push(Menu::item_if("Export results here…", known, act(FabricAction::ExportHere { item_id: id.clone() })));
     }
-    let insights = matches!(kind, Some(LAKEHOUSE | "Warehouse" | SQL_ENDPOINT | "Mirrored database"));
+    let insights = matches!(kind, Some(SqlItemKind::Lakehouse | SqlItemKind::Warehouse | SqlItemKind::SqlEndpoint | SqlItemKind::MirroredDatabase));
     if insights && studio {
         let subs: Vec<Menu> = Insights::ALL.into_iter().map(|k| Menu::named(k.title(), format!("fabric studio insights {}", k.key()), known, act(FabricAction::Insights { item_id: id.clone(), kind: k }))).collect();
         menu.push(Menu::Sub("Query Insights".into(), Rc::new(subs)));

@@ -4,24 +4,11 @@
 //! local copy, insert a read cell). Nothing is synced unless asked.
 
 pub use cobalt_workbench::actions::LakehouseAction;
-use crate::state::{AppState, LakehousePane};
+use crate::state::{fmt_bytes, AppState, LakehousePane};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::{icon_button, section_title, tree_row, TreeRow};
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icons;
-
-pub fn fmt_bytes(n: u64) -> String {
-    let f = n as f64;
-    if n < 1024 {
-        format!("{n} B")
-    } else if f < 1024.0 * 1024.0 {
-        format!("{:.0} KB", f / 1024.0)
-    } else if f < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", f / 1048576.0)
-    } else {
-        format!("{:.2} GB", f / 1073741824.0)
-    }
-}
 
 pub fn show(ui: &mut Ui, state: &mut AppState, theme: &Theme) -> Vec<LakehouseAction> {
     let mut actions = Vec::new();
@@ -280,7 +267,7 @@ fn files_children(ui: &mut Ui, theme: &Theme, sql_tab: bool, pane: &LakehousePan
                         _ => icons::FILE,
                     };
                     let r = tree_row(ui, theme, TreeRow { depth, expandable: false, expanded: false, loading: false, icon, icon_color: if is_local { Some(theme.accent) } else { None }, label: &e.name, detail: Some(&detail), selected: false, color_dot: None, kind: "file" });
-                    let read_code = if sql_tab { format!("Files/{rel}") } else { read_cell_code(&rel, &ext) };
+                    let read_code = if sql_tab { format!("Files/{rel}") } else { cobalt_workbench::notebook::read_cell_code(&rel, &ext) };
                     r.response.dnd_set_drag_payload(format!("Files/{rel}"));
                     let resp = r.response.on_hover_text(format!("Files/{rel}\nDrag into a cell for the path; double-click for a cell that reads it."));
                     if resp.double_clicked() {
@@ -312,18 +299,5 @@ fn files_children(ui: &mut Ui, theme: &Theme, sql_tab: bool, pane: &LakehousePan
                 }
             }
         }
-    }
-}
-
-/// A PySpark cell that reads the file by its extension.
-fn read_cell_code(rel: &str, ext: &str) -> String {
-    match ext {
-        "csv" | "tsv" => format!("df = spark.read.option(\"header\", True).option(\"inferSchema\", True){}.csv(\"Files/{rel}\")\ndisplay(df)", if ext == "tsv" { ".option(\"sep\", \"\\t\")" } else { "" }),
-        "parquet" => format!("df = spark.read.parquet(\"Files/{rel}\")\ndisplay(df)"),
-        "json" | "jsonl" => format!("df = spark.read.json(\"Files/{rel}\")\ndisplay(df)"),
-        "orc" => format!("df = spark.read.orc(\"Files/{rel}\")\ndisplay(df)"),
-        "avro" => format!("df = spark.read.format(\"avro\").load(\"Files/{rel}\")\ndisplay(df)"),
-        "txt" | "md" | "log" => format!("with open(\"/lakehouse/default/Files/{rel}\") as f:\n    print(f.read()[:2000])"),
-        _ => format!("df = spark.read.format(\"binaryFile\").load(\"Files/{rel}\")\ndisplay(df.drop(\"content\"))"),
     }
 }

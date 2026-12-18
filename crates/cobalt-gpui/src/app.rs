@@ -20,7 +20,7 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::{Editor, EditorState, Input, InputState},
-    table::{DataTable, TableState},
+    table::{DataTable, TableSelection, TableState},
     v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
 };
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -28,6 +28,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 actions!(cobalt, [CopyCells]);
@@ -48,6 +49,82 @@ pub(crate) struct TabUi {
     pub(crate) queue: Queue,
     /// The result set (index into `run.result_sets`) the grid shows.
     pub(crate) shown: Option<usize>,
+    /// What the grid last refreshed for (set, rows, sort, totals, column look).
+    refreshed: Option<GridKey>,
+    /// The stacked and canvas layouts: a plain table for each other visible set, by set index.
+    pub(crate) others: HashMap<usize, OtherGrid>,
+}
+
+/// A table showing a result set other than the active one (stacked and canvas layouts).
+pub(crate) struct OtherGrid {
+    pub(crate) grid: Entity<TableState<Grid>>,
+    queue: Queue,
+    refreshed: Option<GridKey>,
+}
+
+/// When any of these change, the table rebuilds its columns and row count.
+#[derive(Clone, PartialEq)]
+struct GridKey {
+    rs: usize,
+    generation: u64,
+    rows: usize,
+    sort: String,
+    totals: bool,
+    look: (bool, usize, usize),
+}
+
+impl GridKey {
+    fn of(g: &Grid, s: &cobalt_workbench::state::ResultSetView) -> Self {
+        GridKey {
+            rs: Arc::as_ptr(&s.rs) as *const () as usize,
+            generation: s.rs.generation(),
+            rows: s.rs.visible_count(),
+            sort: format!("{:?}", s.grid.view.sort),
+            totals: s.grid.totals.is_some(),
+            look: (g.look.gutter, g.look.frozen, g.look.widths.len()),
+        }
+    }
+}
+
+/// Show set `s` in table `grid`, refreshing the table only when what it shows changed.
+fn show_set(grid: &Entity<TableState<Grid>>, s: Option<&cobalt_workbench::state::ResultSetView>, fmt: &cobalt_results::CellFormatter, last: &mut Option<GridKey>, cx: &mut App) {
+    grid.update(cx, |g, cx| {
+        let key = match s {
+            Some(s) => {
+                g.delegate_mut().set(&s.rs, fmt, &s.grid.view.sort, s.grid.totals.is_some());
+                Some(GridKey::of(g.delegate(), s))
+            }
+            None => {
+                g.delegate_mut().clear();
+                None
+            }
+        };
+        if key != *last {
+            *last = key;
+            g.refresh(cx);
+        }
+    });
+}
+
+/// The data sets shown side by side or one under another, and how many across
+/// (`None`: the tabs layout, one set at a time).
+fn tiled_sets(run: &cobalt_workbench::state::RunView) -> Option<(Vec<usize>, usize)> {
+    use cobalt_sql::directives::Layout;
+    let data: Vec<usize> = run.result_sets.iter().enumerate().filter(|(_, s)| !s.is_plan).map(|(i, _)| i).collect();
+    if let Some(m) = run.maximized.filter(|m| data.contains(m)) {
+        return Some((vec![m], 1));
+    }
+    if data.len() < 2 {
+        return None;
+    }
+    match run.layout {
+        Layout::Tabs => None,
+        Layout::Stacked => Some((data, 1)),
+        Layout::Canvas { columns } => {
+            let n = data.len();
+            Some((data, columns.clamp(1, n)))
+        }
+    }
 }
 
 struct Toast {
@@ -282,7 +359,7 @@ impl CobaltView {
                 let g = Grid::default();
                 let queue = g.queue.clone();
                 let grid = cx.new(|cx| TableState::new(g, window, cx).cell_selectable(true).sortable(true));
-                TabUi { editor, synced: text, grid, queue, shown: None }
+                TabUi { editor, synced: text, grid, queue, shown: None, refreshed: None, others: HashMap::new() }
             });
             if t.text != ui.synced {
                 ui.synced = t.text.clone();
@@ -291,15 +368,20 @@ impl CobaltView {
             }
             ui.shown = t.run.as_ref().and_then(shown_set);
             let set = t.run.as_ref().zip(ui.shown).map(|(r, i)| &r.result_sets[i]);
-            ui.grid.update(cx, |g, cx| {
-                match set {
-                    Some(s) => {
-                        g.delegate_mut().set(&s.rs, &fmt, &s.grid.view.sort, s.grid.totals.is_some());
-                    }
-                    None => g.delegate_mut().clear(),
-                }
-                g.refresh(cx);
-            });
+            show_set(&ui.grid, set, &fmt, &mut ui.refreshed, cx);
+            // the other visible sets of a stacked or canvas layout
+            let others: Vec<usize> = t.run.as_ref().and_then(tiled_sets).map(|(sets, _)| sets.into_iter().filter(|s| Some(*s) != ui.shown).collect()).unwrap_or_default();
+            ui.others.retain(|k, _| others.contains(k));
+            for set in others {
+                let o = ui.others.entry(set).or_insert_with(|| {
+                    let g = Grid::default();
+                    let queue = g.queue.clone();
+                    let grid = cx.new(|cx| TableState::new(g, window, cx).cell_selectable(true).sortable(true));
+                    OtherGrid { grid, queue, refreshed: None }
+                });
+                let s = t.run.as_ref().and_then(|r| r.result_sets.get(set));
+                show_set(&o.grid, s, &fmt, &mut o.refreshed, cx);
+            }
         }
         for id in fresh {
             if let Some(editor) = self.tabs.get(&id).map(|u| u.editor.clone()) {
@@ -364,13 +446,25 @@ impl CobaltView {
         let Some(i) = self.active_index() else { return };
         let id = self.wb.state.tabs[i].id;
         let Some(ui) = self.tabs.get(&id) else { return };
-        let cmds: Vec<GridCmd> = ui.queue.borrow_mut().drain(..).collect();
-        let Some(set) = ui.shown else { return };
-        if cmds.is_empty() {
-            return;
+        // a table of another set was used: that set becomes the active one
+        let mut other: Vec<(usize, Vec<GridCmd>, TableSelection)> = Vec::new();
+        for (set, o) in &ui.others {
+            let cmds: Vec<GridCmd> = o.queue.borrow_mut().drain(..).collect();
+            if !cmds.is_empty() {
+                other.push((*set, cmds, o.grid.read(cx).selection()));
+            }
         }
-        let selection = ui.grid.read(cx).selection();
-        crate::grid::apply(self, i, set, cmds, selection, cx);
+        let cmds: Vec<GridCmd> = ui.queue.borrow_mut().drain(..).collect();
+        let main = ui.shown.filter(|_| !cmds.is_empty()).map(|set| (set, cmds, ui.grid.read(cx).selection()));
+        for (set, cmds, selection) in other {
+            if let Some(r) = self.wb.state.tabs[i].run.as_mut() {
+                r.active_set = Some(set);
+            }
+            crate::grid::apply(self, i, set, cmds, selection, cx);
+        }
+        if let Some((set, cmds, selection)) = main {
+            crate::grid::apply(self, i, set, cmds, selection, cx);
+        }
     }
 
     pub(crate) fn active_index(&self) -> Option<usize> {
@@ -1120,6 +1214,70 @@ impl CobaltView {
         bar.into_any_element()
     }
 
+    /// The stacked and canvas layouts (and a maximized set): every visible set at once, each with
+    /// a header line. The active set has the full grid and its tools; the others a plain table
+    /// that makes its set the active one when used.
+    fn render_tiled(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let t = &self.wb.state.tabs[i];
+        let id = t.id;
+        let Some((sets, across)) = t.run.as_ref().and_then(tiled_sets) else { return div().into_any_element() };
+        let shown = self.tabs.get(&id).and_then(|u| u.shown);
+        let n = sets.len();
+        let mut cells: Vec<AnyElement> = Vec::new();
+        for (k, &set) in sets.iter().enumerate() {
+            let run = self.wb.state.tabs[i].run.as_ref().unwrap();
+            let rs = &run.result_sets[set].rs;
+            let rows = if rs.visible_count() != rs.row_count() { format!("{} of {} rows", fmt_count(rs.visible_count() as u64), fmt_count(rs.row_count() as u64)) } else { format!("{} rows", fmt_count(rs.row_count() as u64)) };
+            let rows = match &run.export_target {
+                Some(target) => format!("preview of the first {} rows  ·  {} {target}", fmt_count(rs.row_count() as u64), if run.is_live() { "streaming to" } else { "exported to" }),
+                None => rows,
+            };
+            let active = Some(set) == shown;
+            let header = div()
+                .id(("set-header", k))
+                .px_2()
+                .h(px(20.))
+                .text_xs()
+                .text_color(if active && n > 1 { theme.primary } else { theme.muted_foreground })
+                .child(format!("Result {}  ·  {rows}", set + 1))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    if let Some(r) = v.active_index().and_then(|i| v.wb.state.tabs.get_mut(i)).and_then(|t| t.run.as_mut()) {
+                        r.active_set = Some(set);
+                    }
+                    cx.notify();
+                }));
+            // each cell its own id scope: the tables inside would otherwise share element ids
+            let mut cell = v_flex().id(("set-cell", set)).flex_1().min_w_0().min_h(px(if across > 1 { 200. } else { 160. })).when(k + 1 < n, |c| c.border_b_1().border_color(theme.border)).child(header);
+            let alt = crate::setviews::render(self, i, set, window, cx);
+            if let Some(el) = alt {
+                cell = cell.child(div().flex_1().min_h_0().child(el));
+            } else if active {
+                if let Some(g) = self.tabs.get(&id).map(|u| u.grid.clone()) {
+                    cell = cell.child(div().flex_1().min_h_0().child(DataTable::new(&g).stripe(true)));
+                }
+            } else if let Some(g) = self.tabs.get(&id).and_then(|u| u.others.get(&set)).map(|o| o.grid.clone()) {
+                cell = cell.child(div().flex_1().min_h_0().child(DataTable::new(&g).stripe(true)));
+            }
+            if active {
+                cell = cell.children(crate::grid::extras(self, i, set, window, cx));
+            }
+            cells.push(cell.into_any_element());
+        }
+        let mut col = v_flex().id("tiled-sets").flex_1().min_h_0().overflow_y_scroll();
+        let mut cells = cells.into_iter();
+        let mut r = 0usize;
+        loop {
+            let row: Vec<AnyElement> = cells.by_ref().take(across).collect();
+            if row.is_empty() {
+                break;
+            }
+            col = col.child(h_flex().id(("set-row", r)).flex_1().min_h_0().gap_1().items_stretch().children(row));
+            r += 1;
+        }
+        col.into_any_element()
+    }
+
     fn render_results(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let t = &self.wb.state.tabs[i];
@@ -1173,7 +1331,8 @@ impl CobaltView {
             RunViewState::Failed => ("Completed with errors", theme.danger),
             RunViewState::Cancelled => ("Cancelled", theme.muted_foreground),
         };
-        strip = strip.child(div().text_xs().text_color(color).child(status));
+        strip = strip.child(div().text_xs().text_color(color).child(status)).child(div().flex_1());
+        // the layout and side buttons are on the tools row under the grid (grid::extras)
         if run.state == RunViewState::Paused {
             strip = strip.child(Button::new("fetch-more").xsmall().ghost().label("Fetch the rest").on_click(cx.listener(|v, _, _, cx| {
                 if let Some(i) = v.active_index() {
@@ -1196,6 +1355,7 @@ impl CobaltView {
                 let text = if run.is_live() { "Waiting for results…" } else if run.rows_affected.is_empty() { "The query returned no result sets." } else { "Command(s) completed successfully." };
                 div().flex_1().p_4().text_sm().text_color(theme.muted_foreground).child(text).into_any_element()
             }
+            ResultsTab::Results if tiled_sets(run).is_some() => self.render_tiled(i, window, cx),
             ResultsTab::Results => {
                 let mut col = v_flex().flex_1().min_h_0();
                 // one set at a time, a tab for each

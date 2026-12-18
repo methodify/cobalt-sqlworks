@@ -4,7 +4,7 @@
 use super::{buttons, card, closed, note};
 use crate::app::CobaltView;
 use cobalt_workbench::state::Dialog;
-use cobalt_workbench::{fabric, notebook, ops};
+use cobalt_workbench::{fabric, localq, notebook, ops};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex, ActiveTheme as _,
@@ -132,7 +132,7 @@ pub fn empty_scratch(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> An
             buttons()
                 .child(Button::new("empty-go").danger().label("Empty").on_click(cx.listener(|v, _, window, cx| {
                     v.wb.state.dialog = Dialog::None;
-                    v.op(|s, c| ops::empty_scratch(s, c), cx);
+                    v.op(ops::empty_scratch, cx);
                     closed(v, window, cx);
                 })))
                 .child(cancel_button(cx)),
@@ -190,20 +190,7 @@ pub fn forget_local(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
     let Dialog::ConfirmForgetLocal { name } = &v.wb.state.dialog else { unreachable!() };
     let name = name.clone();
     let info = v.wb.local.tables().into_iter().find(|t| t.name == name);
-    // TODO(shared): the egui dialog matches `cobalt_local::TableSource`, which this crate cannot
-    // name (no cobalt-local dependency); its serde form (`kind` + fields) carries the same facts.
-    let src = info.as_ref().and_then(|t| serde_json::to_value(&t.source).ok()).unwrap_or_default();
-    let field = |k: &str| src.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-    let forget = "Forget the table?".to_string();
-    let (title, body) = match src.get("kind").and_then(|k| k.as_str()) {
-        Some("scratch") => ("Delete the scratch table?".to_string(), format!("{name} is deleted with its file:\n{}\nThis cannot be undone.", field("path"))),
-        Some("result") => (forget, format!("{name} is forgotten; the tab {} keeps its results and the table comes back the next time that tab runs.", field("title"))),
-        Some("file") => (forget, format!("{name} is forgotten; the file stays:\n{}", field("path"))),
-        Some("one_lake") => (forget, format!("{name} is forgotten; nothing changes in the lakehouse.")),
-        Some("sqlite") | Some("duck_db") => (forget, format!("{name} is forgotten; {} stays in\n{}", field("table"), field("path"))),
-        Some("statement") => ("Drop the table?".to_string(), format!("{name} was made by a statement and is dropped.")),
-        _ => (forget, format!("{name} is no longer listed.")),
-    };
+    let (title, body) = localq::local_forget_prompt(&name, info.as_ref());
     card(v, title, 420., window, cx)
         .child(v_flex().children(body.lines().map(|l| note(l.to_string(), cx))))
         .child(

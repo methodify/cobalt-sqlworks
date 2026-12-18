@@ -7,12 +7,11 @@ use super::theme::Theme;
 pub use cobalt_workbench::actions::ModelAction;
 use crate::state::Loadable;
 use cobalt_core::tabular::{dax_column_ref, dax_measure_ref, dax_table_ref, Column, Measure, ModelCatalog, Table, TabularTarget};
+use cobalt_workbench::tabularq::{column_hover, first_line, measure_hover, short_card, table_hover};
 use egui::{RichText, Ui};
 use egui_phosphor::regular as ph;
 use std::collections::HashSet;
 use std::sync::Arc;
-
-const MAX_HOVER_EXPR: usize = 600;
 
 /// Draw the model explorer for `target` at `depth`. `expanded` holds open node ids.
 pub fn show(ui: &mut Ui, theme: &Theme, target: &TabularTarget, catalog: Option<&Loadable<Arc<ModelCatalog>>>, expanded: &HashSet<String>, show_hidden: bool, depth: usize, actions: &mut Vec<ModelAction>) {
@@ -37,10 +36,6 @@ pub fn show(ui: &mut Ui, theme: &Theme, target: &TabularTarget, catalog: Option<
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
-}
-
-fn first_line(s: &str) -> String {
-    s.lines().next().unwrap_or("").chars().take(90).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -103,10 +98,6 @@ fn tree(ui: &mut Ui, theme: &Theme, target: &TabularTarget, cat: &ModelCatalog, 
             }
         }
     }
-}
-
-fn short_card(c: &str) -> &'static str {
-    if c.to_ascii_lowercase().starts_with("many") { "*" } else { "1" }
 }
 
 fn muted(ui: &mut Ui, theme: &Theme, depth: usize, text: &str) {
@@ -227,30 +218,6 @@ fn table_node(ui: &mut Ui, theme: &Theme, target: &TabularTarget, cat: &ModelCat
     }
 }
 
-fn table_hover(t: &Table) -> String {
-    let mut s = format!("{}\n{} columns · {} measures · {} hierarchies", t.name, t.columns.len(), t.measures.len(), t.hierarchies.len());
-    if let Some(sm) = &t.storage_mode {
-        s.push_str(&format!("\nstorage: {sm}"));
-    }
-    if let Some(d) = t.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        s.push_str(&format!("\n\n{d}"));
-    }
-    if let Some(e) = t.expression.as_deref().filter(|e| !e.trim().is_empty()) {
-        s.push_str(&format!("\n\ncalculated table:\n{}", clip(e)));
-    }
-    s
-}
-
-fn clip(e: &str) -> String {
-    if e.chars().count() > MAX_HOVER_EXPR {
-        let mut s: String = e.chars().take(MAX_HOVER_EXPR).collect();
-        s.push('…');
-        s
-    } else {
-        e.to_string()
-    }
-}
-
 fn column_row(ui: &mut Ui, theme: &Theme, target: &TabularTarget, t: &Table, c: &Column, depth: usize, actions: &mut Vec<ModelAction>) {
     let icon = if c.key {
         ph::KEY
@@ -293,35 +260,6 @@ fn column_row(ui: &mut Ui, theme: &Theme, target: &TabularTarget, t: &Table, c: 
             ui.close();
         }
     });
-}
-
-fn column_hover(t: &Table, c: &Column) -> String {
-    let mut s = format!("{}\n{}", dax_column_ref(&t.name, &c.name), c.data_type.label());
-    if c.key {
-        s.push_str(" · key");
-    }
-    if c.hidden {
-        s.push_str(" · hidden");
-    }
-    if let Some(f) = c.format_string.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nformat: {f}"));
-    }
-    if let Some(sb) = c.sort_by_column.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nsort by: {sb}"));
-    }
-    if let Some(sm) = c.summarize_by.as_deref().filter(|f| !f.is_empty() && *f != "Default") {
-        s.push_str(&format!("\nsummarize by: {sm}"));
-    }
-    if let Some(f) = c.display_folder.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nfolder: {f}"));
-    }
-    if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        s.push_str(&format!("\n\n{d}"));
-    }
-    if let Some(e) = c.expression.as_deref().filter(|e| !e.trim().is_empty()) {
-        s.push_str(&format!("\n\n= {}", clip(e)));
-    }
-    s
 }
 
 fn measure_row(ui: &mut Ui, theme: &Theme, target: &TabularTarget, t: &Table, m: &Measure, depth: usize, actions: &mut Vec<ModelAction>) {
@@ -386,20 +324,3 @@ fn cat_tables_for_menu(t: &Table) -> Vec<Table> {
     vec![t.clone()]
 }
 
-fn measure_hover(t: &Table, m: &Measure) -> String {
-    let mut s = format!("{} · {}\n{}", dax_measure_ref(&m.name), t.name, m.data_type.label());
-    if let Some(f) = m.format_string.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nformat: {f}"));
-    }
-    if let Some(f) = m.display_folder.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nfolder: {f}"));
-    }
-    if let Some(d) = m.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        s.push_str(&format!("\n\n{d}"));
-    }
-    match m.expression.as_deref().filter(|e| !e.trim().is_empty()) {
-        Some(e) => s.push_str(&format!("\n\n= {}", clip(e))),
-        None => s.push_str("\n\n(expression not visible with this access)"),
-    }
-    s
-}

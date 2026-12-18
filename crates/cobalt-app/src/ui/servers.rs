@@ -1,7 +1,7 @@
 //! The Servers view: groups → profiles → databases → folders → objects → columns/keys/indexes.
 
 pub use cobalt_workbench::actions::TreeAction;
-use crate::state::{fmt_count, DbNode, Folder, Library, Loadable, SubFolder};
+use crate::state::{fmt_count, fmt_size, DbNode, Folder, Library, Loadable, SubFolder};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::{icon_for_object, tree_row, TreeRow};
 use cobalt_core::*;
@@ -194,16 +194,7 @@ fn local_root(ui: &mut Ui, theme: &Theme, v: &LocalRootView<'_>, filter: &str, a
         if !filter.is_empty() && !t.name.to_lowercase().contains(filter) {
             continue;
         }
-        let src = match &t.source {
-            cobalt_local::TableSource::Result { title, .. } => title.clone(),
-            cobalt_local::TableSource::File { path } => path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-            cobalt_local::TableSource::Statement => "made by a statement".to_string(),
-            cobalt_local::TableSource::Scratch { .. } => "scratch (kept across sessions)".to_string(),
-            cobalt_local::TableSource::OneLake { .. } => "OneLake".to_string(),
-            cobalt_local::TableSource::Sqlite { path, table } | cobalt_local::TableSource::DuckDb { path, table } => format!("{table} in {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
-        };
-        let rows = if t.rows_known { format!("{} rows", crate::state::fmt_count(t.rows as u64)) } else { "rows on scan".to_string() };
-        let detail = format!("{rows} · {} cols · {src}{}", t.columns.len(), if t.live { " · arriving" } else { "" });
+        let detail = cobalt_workbench::localq::local_tree_detail(t);
         let expanded = v.open.contains(&t.name);
         let r = tree_row(ui, theme, TreeRow { depth: 1, expandable: true, expanded, loading: t.live, icon: icons::TABLE, icon_color: None, label: &t.name, detail: Some(&detail), selected: false, color_dot: None, kind: "table" });
         r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("local table {}", t.name)));
@@ -798,7 +789,7 @@ fn describe_ui(ui: &mut Ui, theme: &Theme, obj: &ObjectRef, cols: Option<&Loadab
         ui.label(RichText::new(obj.qualified()).strong());
         ui.label(RichText::new(obj.kind.label()).small().color(theme.text_muted));
         if let Some(Loadable::Loaded(s)) = stats {
-            ui.label(RichText::new(format!("{} row{} · {}", fmt_count(s.rows), if s.rows == 1 { "" } else { "s" }, humansize::format_size(s.reserved_bytes, humansize::DECIMAL))).small().color(theme.text_faint));
+            ui.label(RichText::new(format!("{} row{} · {}", fmt_count(s.rows), if s.rows == 1 { "" } else { "s" }, fmt_size(s.reserved_bytes))).small().color(theme.text_faint));
         } else if matches!(stats, Some(Loadable::Loading)) {
             ui.label(RichText::new("counting…").small().color(theme.text_faint));
         }

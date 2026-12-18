@@ -5,14 +5,13 @@
 use super::menu::{it, Item};
 use super::tree::{Row, RowKind, Tint};
 use cobalt_core::tabular::{dax_column_ref, dax_measure_ref, dax_table_ref, Column, Measure, ModelCatalog, TabularDataType, TabularTarget, Table};
+use cobalt_workbench::tabularq::{column_hover, first_line, measure_hover, short_card, table_hover};
 use cobalt_workbench::actions::{ModelAction, TreeAction};
 use cobalt_workbench::state::Loadable;
 use cobalt_workbench::tabularq;
 use crate::kit::ph;
 use std::collections::HashSet;
 use std::sync::Arc;
-
-const MAX_HOVER_EXPR: usize = 600;
 
 #[derive(Clone, Debug)]
 pub enum ModelRow {
@@ -44,10 +43,6 @@ fn muted(depth: usize, text: &str, parent: &str) -> Row {
     let mut r = Row::note(depth, "", text, parent);
     r.label_tint = Some(Tint::Faint);
     r
-}
-
-fn first_line(s: &str) -> String {
-    s.lines().next().unwrap_or("").chars().take(90).collect()
 }
 
 /// The explorer's rows for `target` at `depth`. `expanded` holds open node ids.
@@ -116,10 +111,6 @@ fn tree(out: &mut Vec<Row>, target: &TabularTarget, cat: &Arc<ModelCatalog>, exp
     }
 }
 
-fn short_card(c: &str) -> &'static str {
-    if c.to_ascii_lowercase().starts_with("many") { "*" } else { "1" }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn table(out: &mut Vec<Row>, target: &TabularTarget, cat: &Arc<ModelCatalog>, key: &str, t: &Table, expanded: &HashSet<String>, show_hidden: bool, depth: usize, parent: &str) {
     let id = format!("{key}/t/{}", t.name);
@@ -164,30 +155,6 @@ fn table(out: &mut Vec<Row>, target: &TabularTarget, cat: &Arc<ModelCatalog>, ke
     }
 }
 
-fn table_hover(t: &Table) -> String {
-    let mut s = format!("{}\n{} columns · {} measures · {} hierarchies", t.name, t.columns.len(), t.measures.len(), t.hierarchies.len());
-    if let Some(sm) = &t.storage_mode {
-        s.push_str(&format!("\nstorage: {sm}"));
-    }
-    if let Some(d) = t.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        s.push_str(&format!("\n\n{d}"));
-    }
-    if let Some(e) = t.expression.as_deref().filter(|e| !e.trim().is_empty()) {
-        s.push_str(&format!("\n\ncalculated table:\n{}", clip(e)));
-    }
-    s
-}
-
-fn clip(e: &str) -> String {
-    if e.chars().count() > MAX_HOVER_EXPR {
-        let mut s: String = e.chars().take(MAX_HOVER_EXPR).collect();
-        s.push('…');
-        s
-    } else {
-        e.to_string()
-    }
-}
-
 fn column_row(out: &mut Vec<Row>, target: &TabularTarget, t: &Table, c: &Column, depth: usize, parent: &str) {
     let icon = if c.key {
         ph::KEY
@@ -209,35 +176,6 @@ fn column_row(out: &mut Vec<Row>, target: &TabularTarget, t: &Table, c: &Column,
     out.push(row(ModelRow::Column { target: target.clone(), table: t.name.clone(), column: c.name.clone() }, depth, icon, c.name.clone(), sub, format!("column {}[{}]", t.name, c.name), parent).tip(column_hover(t, c)));
 }
 
-fn column_hover(t: &Table, c: &Column) -> String {
-    let mut s = format!("{}\n{}", dax_column_ref(&t.name, &c.name), c.data_type.label());
-    if c.key {
-        s.push_str(" · key");
-    }
-    if c.hidden {
-        s.push_str(" · hidden");
-    }
-    if let Some(f) = c.format_string.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nformat: {f}"));
-    }
-    if let Some(sb) = c.sort_by_column.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nsort by: {sb}"));
-    }
-    if let Some(sm) = c.summarize_by.as_deref().filter(|f| !f.is_empty() && *f != "Default") {
-        s.push_str(&format!("\nsummarize by: {sm}"));
-    }
-    if let Some(f) = c.display_folder.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nfolder: {f}"));
-    }
-    if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        s.push_str(&format!("\n\n{d}"));
-    }
-    if let Some(e) = c.expression.as_deref().filter(|e| !e.trim().is_empty()) {
-        s.push_str(&format!("\n\n= {}", clip(e)));
-    }
-    s
-}
-
 fn measure_row(out: &mut Vec<Row>, target: &TabularTarget, cat: &Arc<ModelCatalog>, t: &Table, m: &Measure, depth: usize, parent: &str) {
     let mut sub = String::from("measure");
     if let Some(f) = m.format_string.as_deref().filter(|f| !f.is_empty()) {
@@ -247,24 +185,6 @@ fn measure_row(out: &mut Vec<Row>, target: &TabularTarget, cat: &Arc<ModelCatalo
         sub.push_str(" · hidden");
     }
     out.push(row(ModelRow::Measure { target: target.clone(), cat: cat.clone(), table: t.name.clone(), measure: m.name.clone() }, depth, ph::SIGMA, m.name.clone(), sub, format!("measure {}", m.name), parent).tip(measure_hover(t, m)));
-}
-
-fn measure_hover(t: &Table, m: &Measure) -> String {
-    let mut s = format!("{} · {}\n{}", dax_measure_ref(&m.name), t.name, m.data_type.label());
-    if let Some(f) = m.format_string.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nformat: {f}"));
-    }
-    if let Some(f) = m.display_folder.as_deref().filter(|f| !f.is_empty()) {
-        s.push_str(&format!("\nfolder: {f}"));
-    }
-    if let Some(d) = m.description.as_deref().filter(|d| !d.trim().is_empty()) {
-        s.push_str(&format!("\n\n{d}"));
-    }
-    match m.expression.as_deref().filter(|e| !e.trim().is_empty()) {
-        Some(e) => s.push_str(&format!("\n\n= {}", clip(e))),
-        None => s.push_str("\n\n(expression not visible with this access)"),
-    }
-    s
 }
 
 /// A single click.

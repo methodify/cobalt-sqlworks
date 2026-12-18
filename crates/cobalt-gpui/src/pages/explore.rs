@@ -154,11 +154,7 @@ fn sync(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &mut Context<Co
         let CobaltView { wb, pages_ui, .. } = &mut *v;
         let t = &mut wb.state.tabs[idx];
         let Some(ex) = t.explore.as_deref_mut() else { return };
-        if !pages_ui.explore.contains_key(&tab) {
-            let ui = ExUi::new(&ex.spec, window, cx);
-            pages_ui.explore.insert(tab, ui);
-        }
-        let ui = pages_ui.explore.get_mut(&tab).unwrap();
+        let ui = pages_ui.explore.entry(tab).or_insert_with(|| ExUi::new(&ex.spec, window, cx));
         // title
         let typed = ui.title.read(cx).value().to_string();
         if typed != ui.title_synced {
@@ -221,10 +217,8 @@ fn sync(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &mut Context<Co
                 }
                 FilterOp::Contains { text } | FilterOp::StartsWith { text } => *text = ed.text_a.clone(),
                 FilterOp::RelativeDate { last, .. } => *last = ed.last_n,
-                FilterOp::In { .. } | FilterOp::NotIn { .. } => {
-                    if !ex.distinct.contains_key(&(ed.table.clone(), ed.column.clone())) {
-                        load_distinct = Some((ed.table.clone(), ed.column.clone()));
-                    }
+                FilterOp::In { .. } | FilterOp::NotIn { .. } if !ex.distinct.contains_key(&(ed.table.clone(), ed.column.clone())) => {
+                    load_distinct = Some((ed.table.clone(), ed.column.clone()));
                 }
                 _ => {}
             }

@@ -1,36 +1,12 @@
 //! Query history sidebar.
 
 use crate::state::AppState;
+pub use cobalt_workbench::actions::HistoryAction;
+use cobalt_workbench::ops::history_time_ago as time_ago;
 use crate::ui::theme::Theme;
 use crate::ui::widgets::{icon_button, section_title};
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icons;
-
-#[derive(Debug, Clone)]
-pub enum HistoryAction {
-    Refresh,
-    OpenInTab(i64),
-    Run(i64),
-    Star(i64, bool),
-    Delete(i64),
-    ClearAll,
-    Copy(String),
-}
-
-fn time_ago(t: chrono::DateTime<chrono::Utc>) -> String {
-    let d = chrono::Utc::now() - t;
-    if d.num_seconds() < 60 {
-        "just now".into()
-    } else if d.num_minutes() < 60 {
-        format!("{} min ago", d.num_minutes())
-    } else if d.num_hours() < 24 {
-        format!("{} h ago", d.num_hours())
-    } else if d.num_days() < 7 {
-        format!("{} d ago", d.num_days())
-    } else {
-        t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()
-    }
-}
 
 pub fn show(ui: &mut Ui, state: &mut AppState, theme: &Theme) -> Vec<HistoryAction> {
     let mut actions = Vec::new();

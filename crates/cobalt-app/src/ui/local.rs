@@ -8,29 +8,9 @@ use crate::state::AppState;
 use crate::ui::theme::Theme;
 use crate::ui::widgets::{icon_button, section_title, tree_row, TreeRow};
 use cobalt_local::{TableInfo, TableSource};
+use cobalt_workbench::localq;
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icons;
-
-/// Groups in display order.
-fn group_of(t: &TableInfo) -> usize {
-    match t.source {
-        TableSource::Result { .. } => 0,
-        TableSource::File { .. } => 1,
-        TableSource::Scratch { .. } => 2,
-        TableSource::OneLake { .. } => 3,
-        TableSource::Sqlite { .. } | TableSource::DuckDb { .. } => 4,
-        TableSource::Statement => 5,
-    }
-}
-
-const GROUPS: [(&str, &str); 6] = [
-    ("Results", "live with their tabs: a table goes when its tab closes or runs again"),
-    ("Files and Delta", "read on every scan; nothing is copied"),
-    ("Scratch", "kept across sessions as Parquet in the app data folder"),
-    ("OneLake", "lakehouse tables read with your Fabric sign-in"),
-    ("Databases", "tables of SQLite and DuckDB database files, read from the file on every scan"),
-    ("Made by statements", "CREATE TABLE … AS in a Local tab; gone when the app closes"),
-];
 
 fn icon_of(t: &TableInfo) -> &'static str {
     match t.source {
@@ -47,53 +27,6 @@ fn icon_of(t: &TableInfo) -> &'static str {
         TableSource::Sqlite { .. } | TableSource::DuckDb { .. } => icons::FILE_SQL,
         TableSource::Statement => icons::CODE,
     }
-}
-
-fn source_text(t: &TableInfo) -> String {
-    match &t.source {
-        TableSource::Result { title, set, .. } => {
-            if *set == 0 {
-                format!("result of {title}")
-            } else {
-                format!("result set {} of {title}", set + 1)
-            }
-        }
-        TableSource::File { path } => path.display().to_string(),
-        TableSource::Scratch { path } => format!("scratch table, {}", path.display()),
-        TableSource::OneLake { url } => url.clone(),
-        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } => format!("{table} in {}", path.display()),
-        TableSource::Statement => "made by a statement in a Local tab".to_string(),
-    }
-}
-
-fn detail_of(t: &TableInfo) -> String {
-    let mut parts = Vec::new();
-    if t.live {
-        parts.push("streaming…".to_string());
-    } else if t.rows_known {
-        parts.push(format!("{} rows", group_digits(t.rows)));
-    } else {
-        parts.push("rows on scan".to_string());
-    }
-    parts.push(format!("{} cols", t.columns.len()));
-    if let Some(b) = t.memory_bytes {
-        parts.push(crate::ui::lakehouse::fmt_bytes(b as u64));
-    } else if let Some(b) = t.file_bytes {
-        parts.push(crate::ui::lakehouse::fmt_bytes(b));
-    }
-    parts.join(" · ")
-}
-
-fn group_digits(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 pub fn show(ui: &mut Ui, state: &mut AppState, tables: &[TableInfo], theme: &Theme) -> Vec<LocalAction> {
@@ -127,7 +60,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, tables: &[TableInfo], theme: &The
         });
         let memory: u64 = tables.iter().filter_map(|t| t.memory_bytes).map(|b| b as u64).sum();
         let scratch = tables.iter().filter(|t| matches!(t.source, TableSource::Scratch { .. })).count();
-        let mut summary = format!("{} tables · {} in memory", tables.len(), crate::ui::lakehouse::fmt_bytes(memory));
+        let mut summary = format!("{} tables · {} in memory", tables.len(), crate::state::fmt_bytes(memory));
         if scratch > 0 {
             summary.push_str(&format!(" · {scratch} scratch"));
         }
@@ -146,8 +79,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, tables: &[TableInfo], theme: &The
         let filter = state.local_filter.trim().to_lowercase();
         let active_local = state.active().map(|t| t.local.is_some()).unwrap_or(false);
         egui::ScrollArea::vertical().id_salt("local-tables").auto_shrink([false, false]).show(ui, |ui| {
-            for (g, (title, hint)) in GROUPS.iter().enumerate() {
-                let mut rows: Vec<&TableInfo> = tables.iter().filter(|t| group_of(t) == g).collect();
+            for (g, (title, hint)) in localq::LOCAL_GROUPS.iter().enumerate() {
+                let mut rows: Vec<&TableInfo> = tables.iter().filter(|t| localq::local_group(t) == g).collect();
                 if !filter.is_empty() {
                     rows.retain(|t| t.name.to_lowercase().contains(&filter) || t.columns.iter().any(|c| c.name.to_lowercase().contains(&filter)));
                 }
@@ -171,7 +104,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, tables: &[TableInfo], theme: &The
 
 fn table_row(ui: &mut Ui, state: &mut AppState, theme: &Theme, t: &TableInfo, active_local: bool, filter: &str, actions: &mut Vec<LocalAction>) {
     let expanded = state.local_expanded.contains(&t.name);
-    let detail = detail_of(t);
+    let detail = localq::local_detail(t);
     let color = if t.live { Some(theme.accent) } else { None };
     let r = tree_row(ui, theme, TreeRow { depth: 0, expandable: true, expanded, loading: t.live, icon: icon_of(t), icon_color: color, label: &t.name, detail: Some(&detail), selected: false, color_dot: None, kind: "local table" });
     if r.toggle || r.response.clicked() {
@@ -182,7 +115,7 @@ fn table_row(ui: &mut Ui, state: &mut AppState, theme: &Theme, t: &TableInfo, ac
     }
     let is_result = matches!(t.source, TableSource::Result { .. });
     let is_scratch = matches!(t.source, TableSource::Scratch { .. });
-    let source = source_text(t);
+    let source = localq::local_source_text(t);
     r.response.clone().on_hover_text(format!("{source}\nDouble-click: a Local query tab over it. Drag a column name into the editor from the Servers tree's Local root."));
     r.response.context_menu(|ui| {
         if ui.button(format!("{} Query (new Local tab)", icons::LIGHTNING)).clicked() {
@@ -219,12 +152,7 @@ fn table_row(ui: &mut Ui, state: &mut AppState, theme: &Theme, t: &TableInfo, ac
             ui.close();
         }
         ui.separator();
-        let label = match t.source {
-            TableSource::Scratch { .. } => format!("{} Delete the scratch table…", icons::TRASH),
-            TableSource::Result { .. } => format!("{} Forget (the tab keeps its results)", icons::TRASH),
-            TableSource::File { .. } | TableSource::OneLake { .. } | TableSource::Sqlite { .. } | TableSource::DuckDb { .. } => format!("{} Forget (the data stays where it is)", icons::TRASH),
-            TableSource::Statement => format!("{} Drop", icons::TRASH),
-        };
+        let label = format!("{} {}", icons::TRASH, localq::local_forget_label(t));
         if ui.button(label).clicked() {
             actions.push(LocalAction::Forget(t.name.clone()));
             ui.close();

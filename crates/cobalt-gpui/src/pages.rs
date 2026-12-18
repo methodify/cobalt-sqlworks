@@ -94,6 +94,7 @@ pub(crate) fn page_focus(v: &mut CobaltView, cx: &mut Context<CobaltView>) -> Fo
 }
 
 /// The grid entity for `key`, created on first use and showing `rs` (sorted by `sort`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn grid_for(ui: &mut State, key: GridKey, rs: &Arc<ResultSet>, fmt: &CellFormatter, sort: &[SortKey], totals: bool, window: &mut Window, cx: &mut Context<CobaltView>) -> Entity<TableState<Grid>> {
     ui.seen.insert(key.clone());
     let g = ui.grids.entry(key).or_insert_with(|| {

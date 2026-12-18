@@ -13,6 +13,7 @@ use crate::app::CobaltView;
 use crate::keymap::Cmd;
 use crate::kit::{icon, ph};
 use cobalt_core::{RunId, TabId};
+use cobalt_notebook::{CellKind, CellLanguage};
 use cobalt_workbench::actions::ResultsAction;
 use cobalt_workbench::commands::Command;
 use cobalt_workbench::copy::CopyKind;
@@ -37,44 +38,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Run `$body` with `$k` bound to a cell kind (`Markdown` when `$md`, else `Code`) for notebook
-/// tab `$idx`.
-// TODO(shared): cobalt-gpui does not depend on cobalt-notebook, so `CellKind` cannot be named
-// here. The value is taken from a cell of that kind; when there is none, the shared Add Code /
-// Add Markdown command makes one, which is taken out again. With the dependency this is
-// `let $k = if $md { CellKind::Markdown } else { CellKind::Code };`.
-macro_rules! with_kind {
-    ($v:expr, $idx:expr, $md:expr, |$k:ident| $body:expr) => {{
-        let want = if $md { "markdown" } else { "code" };
-        let mut found = $v.wb.state.tabs.get($idx).and_then(|t| t.notebook.as_deref()).and_then(|nb| nb.nb.cells.iter().map(|c| c.kind).find(|k| k.as_str() == want));
-        if found.is_none() && $v.wb.state.active_tab == Some($idx) {
-            let (sel, n) = $v.wb.state.tabs[$idx].notebook.as_deref().map(|nb| (nb.selected, nb.cells.len())).unwrap_or((0, 0));
-            let cmd = if $md { Command::AddMarkdownCell } else { Command::AddCodeCell };
-            let _ = $v.wb.with_cx(|s, c| cobalt_workbench::dispatch::dispatch(s, c, cmd, false));
-            if let Some(nb) = $v.wb.state.tabs.get_mut($idx).and_then(|t| t.notebook.as_deref_mut()) {
-                let at = nb.selected;
-                if nb.cells.len() == n + 1 && nb.nb.cells.get(at).map(|c| c.kind.as_str() == want).unwrap_or(false) {
-                    found = Some(nb.nb.cells[at].kind);
-                    nb.nb.cells.remove(at);
-                    nb.cells.remove(at);
-                    nb.selected = sel;
-                }
-            }
-        }
-        if let Some($k) = found {
-            $body;
-        }
-    }};
-}
-
-/// A `CellLanguage` value (`Python` when `$py`, else `Sql`), read off a copy of the first cell.
-// TODO(shared): with cobalt-notebook as a dependency this is `CellLanguage::Python` / `Sql`.
-macro_rules! lang_value {
-    ($nb:expr, $py:expr) => {{
-        let mut c = $nb.nb.cells[0].clone();
-        c.source = if $py { "%%pyspark\n".to_string() } else { "%%sql\n".to_string() };
-        $nb.nb.cell_language(&c)
-    }};
+/// The cell kind for a Markdown (`true`) or code cell.
+fn kind_of(markdown: bool) -> CellKind {
+    if markdown { CellKind::Markdown } else { CellKind::Code }
 }
 
 /// Per-tab widget state: one editor per cell.
@@ -153,13 +119,13 @@ fn command(v: &mut CobaltView, c: Command, window: &mut Window, cx: &mut Context
 /// Insert a cell of `kind` at `at` (focused).
 fn insert(v: &mut CobaltView, idx: usize, at: usize, markdown: bool, cx: &mut Context<CobaltView>) {
     pull(v, None, cx);
-    with_kind!(v, idx, markdown, |k| nbops::insert_cell(&mut v.wb.state, idx, at, k, true));
+    nbops::insert_cell(&mut v.wb.state, idx, at, kind_of(markdown), true);
     cx.notify();
 }
 
 fn set_kind(v: &mut CobaltView, idx: usize, at: usize, markdown: bool, cx: &mut Context<CobaltView>) {
     pull(v, None, cx);
-    with_kind!(v, idx, markdown, |k| nbops::set_kind(&mut v.wb.state, idx, at, k));
+    nbops::set_kind(&mut v.wb.state, idx, at, kind_of(markdown));
     cx.notify();
 }
 
@@ -167,7 +133,7 @@ fn set_kind(v: &mut CobaltView, idx: usize, at: usize, markdown: bool, cx: &mut 
 fn set_language(v: &mut CobaltView, idx: usize, at: usize, python: bool, cx: &mut Context<CobaltView>) {
     set_kind(v, idx, at, false, cx);
     let Some(nb) = v.wb.state.tabs.get(idx).and_then(|t| t.notebook.as_deref()) else { return };
-    let lang = lang_value!(nb, python);
+    let lang = if python { CellLanguage::Python } else { CellLanguage::Sql };
     let lang = if nb.nb.default_language() == lang { None } else { Some(lang) };
     nbops::set_language(&mut v.wb.state, idx, at, lang);
     cx.notify();
@@ -177,7 +143,7 @@ fn set_language(v: &mut CobaltView, idx: usize, at: usize, python: bool, cx: &mu
 fn run_and_advance(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut Context<CobaltView>) {
     pull(v, None, cx);
     let Some(nb) = nb_mut(v, idx) else { return };
-    let is_md = nb.nb.cells[i].kind.as_str() == "markdown";
+    let is_md = nb.nb.cells[i].kind == CellKind::Markdown;
     if is_md {
         nb.cells[i].md_editing = false;
     }
@@ -185,7 +151,7 @@ fn run_and_advance(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window
     let mut to_page = false;
     if !last {
         nb.selected = i + 1;
-        let rendered_md = nb.nb.cells[i + 1].kind.as_str() == "markdown" && !nb.cells[i + 1].md_editing;
+        let rendered_md = nb.nb.cells[i + 1].kind == CellKind::Markdown && !nb.cells[i + 1].md_editing;
         nb.cells[i + 1].editor.request_focus = !rendered_md;
         to_page = rendered_md;
     }
@@ -206,7 +172,7 @@ fn run_and_advance(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window
 fn run_and_insert(v: &mut CobaltView, idx: usize, i: usize, cx: &mut Context<CobaltView>) {
     pull(v, None, cx);
     let Some(nb) = nb_mut(v, idx) else { return };
-    if nb.nb.cells[i].kind.as_str() == "markdown" {
+    if nb.nb.cells[i].kind == CellKind::Markdown {
         nb.cells[i].md_editing = false;
     } else {
         v.op(|s, c| nbops::run_cells(s, c, idx, vec![i]), cx);
@@ -263,7 +229,7 @@ fn sync(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &mut Context<Co
             let text = cell.source.clone();
             ui.editor.update(cx, |e, cx| e.set_value(text, window, cx));
         }
-        if std::mem::take(&mut nb.cells[i].editor.request_focus) && (cell.kind.as_str() != "markdown" || nb.cells[i].md_editing) {
+        if std::mem::take(&mut nb.cells[i].editor.request_focus) && (cell.kind != CellKind::Markdown || nb.cells[i].md_editing) {
             focus_now = Some(ui.editor.clone());
         }
         // a chart saved with the cell comes back on open and after a re-run; its settings go
@@ -427,7 +393,7 @@ fn command_mode_key(v: &mut CobaltView, idx: usize, ev: &KeyDownEvent, window: &
             }
         }
         "enter" => {
-            if nb.nb.cells[sel].kind.as_str() == "markdown" {
+            if nb.nb.cells[sel].kind == CellKind::Markdown {
                 nb.cells[sel].md_editing = true;
             }
             nb.cells[sel].editor.request_focus = true;
@@ -1229,7 +1195,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
             // Escape leaves the cell editor (command mode); a Markdown cell renders again
             pull(v, None, cx);
             if let Some(nb) = nb_mut(v, idx) {
-                if nb.nb.cells[i].kind.as_str() == "markdown" {
+                if nb.nb.cells[i].kind == CellKind::Markdown {
                     nb.cells[i].md_editing = false;
                 }
             }

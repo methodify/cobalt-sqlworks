@@ -1848,6 +1848,19 @@ fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// A PySpark cell that reads a lakehouse file (`rel` under `Files/`) by its extension.
+pub fn read_cell_code(rel: &str, ext: &str) -> String {
+    match ext {
+        "csv" | "tsv" => format!("df = spark.read.option(\"header\", True).option(\"inferSchema\", True){}.csv(\"Files/{rel}\")\ndisplay(df)", if ext == "tsv" { ".option(\"sep\", \"\\t\")" } else { "" }),
+        "parquet" => format!("df = spark.read.parquet(\"Files/{rel}\")\ndisplay(df)"),
+        "json" | "jsonl" => format!("df = spark.read.json(\"Files/{rel}\")\ndisplay(df)"),
+        "orc" => format!("df = spark.read.orc(\"Files/{rel}\")\ndisplay(df)"),
+        "avro" => format!("df = spark.read.format(\"avro\").load(\"Files/{rel}\")\ndisplay(df)"),
+        "txt" | "md" | "log" => format!("with open(\"/lakehouse/default/Files/{rel}\") as f:\n    print(f.read()[:2000])"),
+        _ => format!("df = spark.read.format(\"binaryFile\").load(\"Files/{rel}\")\ndisplay(df.drop(\"content\"))"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -171,7 +171,7 @@ fn changelog(v: &mut CobaltView, slot: usize, cx: &mut Context<CobaltView>) -> A
         .when(pending, |d| d.child(Spinner::new().small()))
         .child(Button::new("changelog-refresh").xsmall().label("Refresh").disabled(pending).on_click(cx.listener(|v, _, _, cx| {
             v.wb.state.changelog.fetched = None;
-            v.op(|s, c| update::fetch_changelog(s, c), cx);
+            v.op(update::fetch_changelog, cx);
         })))
         .child(Button::new("changelog-github").xsmall().label("Open on GitHub").on_click(|_, _, cx| cx.open_url(update::CHANGELOG_PAGE)));
     let body = v_flex()
@@ -401,11 +401,14 @@ fn shadows(v: &mut CobaltView, slot: usize, cx: &mut Context<CobaltView>) -> Any
 /// that covers them (download, open Settings › Fonts, not now, never).
 fn font_suggestion(v: &mut CobaltView, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
     let s = v.wb.state.fonts.suggest.clone()?;
+    let reg = cobalt_workbench::font_packs::registry();
+    let Some(e) = reg.entries.iter().find(|e| e.id == s.entry_id) else {
+        v.wb.state.fonts.suggest = None;
+        return None;
+    };
     let theme = cx.theme().clone();
     let scripts: Vec<&str> = s.packs.iter().map(|p| p.name()).collect();
-    // TODO(shared): the font registry (names, sizes) is `cobalt-app/src/fonts.rs`; until it moves
-    // to the workbench the card names the pack by its id
-    let name = s.entry_id.clone();
+    let about = format!("{} ({}, Noto project, OFL licence) covers it. Download it into Cobalt's data folder?", e.name, cobalt_workbench::font_packs::human_size(e.total_size()));
     let card = v_flex()
         .id("font-suggestion")
         .role(Role::Dialog)
@@ -422,7 +425,7 @@ fn font_suggestion(v: &mut CobaltView, cx: &mut Context<CobaltView>) -> Option<A
         .border_color(theme.border)
         .shadow_lg()
         .child(h_flex().gap_2().font_weight(FontWeight::SEMIBOLD).child(icon(ph::TEXT_AA)).child(format!("Some text uses {} and no font on this computer draws it", scripts.join(", "))))
-        .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{name} (Noto project, OFL licence) covers it. Download it into Cobalt's data folder?")))
+        .child(div().text_xs().text_color(theme.muted_foreground).child(about))
         .child(
             h_flex()
                 .gap_2()

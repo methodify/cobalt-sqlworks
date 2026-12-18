@@ -20,7 +20,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
-    input::{Input, InputState},
+    input::{Enter, Escape, Input, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
 };
@@ -43,6 +43,10 @@ pub struct State {
     fields: HashMap<String, Field>,
     /// Small per-dialog memories (the file last inspected, the table last looked up).
     memo: HashMap<&'static str, String>,
+    /// The card's own focus: Enter and Escape reach it when no box has focus.
+    focus: Option<FocusHandle>,
+    /// The dialog took focus once (its first box, else the card).
+    focused: bool,
 }
 
 /// One text box and the text last exchanged with the dialog struct.
@@ -59,7 +63,13 @@ impl State {
             self.key = Some(key);
             self.fields.clear();
             self.memo.clear();
+            self.focused = false;
         }
+    }
+
+    /// The card's focus handle (made on first use).
+    fn card_focus(&mut self, cx: &mut App) -> FocusHandle {
+        self.focus.get_or_insert_with(|| cx.focus_handle()).clone()
     }
 
     /// The text box `name`, synced with `val` both ways.
@@ -127,13 +137,23 @@ impl State {
 
 /// The dialog for `state.dialog` when it is one of the four drawn here.
 pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
-    match &v.wb.state.dialog {
-        Dialog::Connection(_) => Some(connection::render(v, window, cx)),
-        Dialog::Import(_) => Some(import::render(v, window, cx)),
-        Dialog::Export(_) => Some(export::render(v, window, cx)),
-        Dialog::TabularProfile { .. } => Some(tabular::render(v, window, cx)),
-        _ => None,
+    let el = match &v.wb.state.dialog {
+        Dialog::Connection(_) => connection::render(v, window, cx),
+        Dialog::Import(_) => import::render(v, window, cx),
+        Dialog::Export(_) => export::render(v, window, cx),
+        Dialog::TabularProfile { .. } => tabular::render(v, window, cx),
+        _ => return None,
+    };
+    // focus once when the dialog opens: the card, unless the dialog focused one of its boxes
+    let st = &mut v.dialogs_ui.data;
+    if !st.focused {
+        st.focused = true;
+        let boxed = st.fields.values().any(|f| f.input.read(cx).focus_handle(cx).is_focused(window));
+        if !boxed {
+            st.card_focus(cx).focus(window, cx);
+        }
     }
+    Some(el)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -147,15 +167,42 @@ fn quiet_op<R>(v: &mut CobaltView, f: impl FnOnce(&mut cobalt_workbench::state::
     r
 }
 
-/// The dialog frame: a title, a scrolling body and a footer.
-fn card(id: &'static str, title: impl Into<SharedString>, width: f32, body: impl IntoElement, footer: impl IntoElement, cx: &App) -> AnyElement {
-    let theme = cx.theme();
+/// What Enter and Escape do in a dialog.
+type KeyHandler = Rc<dyn Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>)>;
+
+/// Enter runs the dialog's primary action (when it has one that can run now); Escape its Cancel.
+struct Keys {
+    enter: Option<KeyHandler>,
+    escape: KeyHandler,
+}
+
+impl Keys {
+    fn new(escape: impl Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>) + 'static) -> Self {
+        Keys { enter: None, escape: Rc::new(escape) }
+    }
+    fn enter(mut self, enter: impl Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>) + 'static) -> Self {
+        self.enter = Some(Rc::new(enter));
+        self
+    }
+}
+
+/// The dialog frame: a title, a scrolling body and a footer. Enter and Escape inside it run
+/// `keys` (as `dialogs/forms` does); an open drop-down menu takes Escape for itself first, since
+/// key bindings reach the focused menu before the card's key listener.
+#[allow(clippy::too_many_arguments)]
+fn card(v: &mut CobaltView, id: &'static str, title: impl Into<SharedString>, width: f32, body: impl IntoElement, footer: impl IntoElement, keys: Keys, cx: &mut Context<CobaltView>) -> AnyElement {
+    let focus = v.dialogs_ui.data.card_focus(cx);
+    let theme = cx.theme().clone();
     let title = title.into();
+    let Keys { enter, escape } = keys;
+    let (enter2, escape2) = (enter.clone(), escape.clone());
     v_flex()
         .id(id)
         .role(Role::Dialog)
         .aria_label(title.clone())
         .test_support()
+        .track_focus(&focus)
+        .key_context("CobaltDialog")
         .w(px(width))
         .max_h(relative(0.92))
         .p_4()
@@ -165,6 +212,27 @@ fn card(id: &'static str, title: impl Into<SharedString>, width: f32, body: impl
         .border_1()
         .border_color(theme.border)
         .shadow_lg()
+        .on_action(cx.listener(move |v, _: &Enter, window, cx| {
+            if let Some(f) = &enter {
+                f(v, window, cx);
+            }
+        }))
+        .on_action(cx.listener(move |v, _: &Escape, window, cx| escape(v, window, cx)))
+        .on_key_down(cx.listener(move |v, e: &KeyDownEvent, window, cx| {
+            let m = &e.keystroke.modifiers;
+            if m.control || m.alt || m.platform || m.shift {
+                return;
+            }
+            match e.keystroke.key.as_str() {
+                "enter" => match &enter2 {
+                    Some(f) => f(v, window, cx),
+                    None => return,
+                },
+                "escape" => escape2(v, window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+        }))
         .child(div().text_lg().child(title))
         .child(v_flex().id((id, 1usize)).min_h_0().overflow_y_scroll().gap_2().child(body))
         .child(footer)

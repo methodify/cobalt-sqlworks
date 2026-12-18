@@ -1,14 +1,15 @@
 //! A database's objects under a Fabric item's row (the inline object explorer): folders, tables
 //! and views with their columns, procedures and functions, each with the Servers tree's verbs.
 //! Rows raise `TreeAction`s through `FabricAction::Tree`, as the egui panel does.
-// TODO(shared): the egui panel draws this with `ui/servers.rs::database_children`; when the GPUI
-// Servers tree grows an object explorer, both should draw from one flattening. Script as… is
-// left out here (its `ScriptKind` lives in cobalt-driver, not a cobalt-gpui dependency yet).
+// The egui panel draws this with `ui/servers.rs::database_children`; the GPUI Servers tree
+// flattens databases with its own row model (`servers/tree.rs`), so this is a second, smaller
+// flattening over the same state and actions.
 
 use super::{state_eff, Eff, Line, Menu, Row};
 use crate::kit::ph;
 use cobalt_core::catalog::{ObjectKind, ObjectRef};
 use cobalt_core::ConnectionProfile;
+use cobalt_driver::ScriptKind;
 use cobalt_workbench::actions::TreeAction;
 use cobalt_workbench::ops;
 use cobalt_workbench::state::{AppState, Folder, Loadable, SubFolder};
@@ -116,6 +117,15 @@ fn object(state: &AppState, theme: &Theme, p: &ConnectionProfile, db: &str, obj:
     if obj.kind == ObjectKind::Table {
         menu.push(Menu::item("Edit Data", wrap(TreeAction::EditData { profile: pid, obj: obj.clone() })));
     }
+    menu.push(Menu::Sep);
+    let kinds: &[(ScriptKind, &str)] = match obj.kind {
+        ObjectKind::Table => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
+        ObjectKind::View => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
+        ObjectKind::Procedure | ObjectKind::ScalarFunction | ObjectKind::TableFunction | ObjectKind::AggregateFunction => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Execute, "EXECUTE")],
+        _ => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP")],
+    };
+    let script: Vec<Menu> = kinds.iter().map(|(kind, label)| Menu::item(format!("{label} to new tab"), wrap(TreeAction::Script { profile: pid, obj: obj.clone(), kind: *kind }))).collect();
+    menu.push(Menu::Sub("Script as".into(), std::rc::Rc::new(script)));
     menu.push(Menu::Sep);
     let quoted = ops::quoted_object(Some(p), obj);
     menu.push(Menu::item("Copy name", wrap(TreeAction::CopyText(quoted.clone()))));

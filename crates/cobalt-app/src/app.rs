@@ -9,7 +9,6 @@ use crate::ui::theme::Theme;
 use cobalt_core::{Settings, ThemeChoice};
 use cobalt_workbench::workbench::{SettingsChange, Tick, Workbench};
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub struct CobaltApp {
@@ -170,109 +169,14 @@ impl CobaltApp {
         follow_settings_with(ctx, wb, keymap, theme, applied_theme, applied_scale, change);
     }
 
-    /// The font manager's housekeeping: pending downloads / removals / registry fetches, finished
-    /// downloads (reload the fonts), and the suggestion when a script has no font here.
-    fn font_manager_tick(&mut self, ctx: &egui::Context) {
-        use crate::state::{FontAction, FontSuggest, ToastKind};
-        let dir = crate::fonts::fonts_dir(&self.wb.paths);
-        let actions = std::mem::take(&mut self.wb.state.fonts.actions);
-        for a in actions {
-            match a {
-                FontAction::Download(id) => {
-                    if self.wb.state.fonts.downloads.contains_key(&id) {
-                        continue;
-                    }
-                    if let Some(e) = crate::fonts::registry().entries.into_iter().find(|e| e.id == id) {
-                        let progress = Arc::new(parking_lot::Mutex::new(crate::update::DownloadProgress::default()));
-                        self.wb.state.fonts.downloads.insert(id, Arc::clone(&progress));
-                        crate::fonts::download(&self.wb.session, ctx.clone(), e, dir.clone(), progress);
-                    }
-                }
-                FontAction::Remove(id) => {
-                    if let Some(e) = crate::fonts::registry().entries.iter().find(|e| e.id == id) {
-                        match crate::fonts::remove(e, &dir) {
-                            Ok(()) => {
-                                self.toasts.info(format!("{} removed", e.name));
-                                let mut s = self.wb.settings.clone();
-                                if s.fonts.ui_font == id {
-                                    s.fonts.ui_font.clear();
-                                }
-                                if s.fonts.mono_font == id {
-                                    s.fonts.mono_font.clear();
-                                }
-                                if s != self.wb.settings {
-                                    self.apply_settings(ctx, s);
-                                }
-                                crate::fonts::reload(ctx, &self.wb.settings, &self.wb.paths);
-                            }
-                            Err(err) => {
-                                self.toasts.error(err);
-                            }
-                        }
-                    }
-                }
-                FontAction::Refresh => {
-                    let done = Arc::new(parking_lot::Mutex::new(None));
-                    self.wb.state.fonts.registry_fetch = Some(Arc::clone(&done));
-                    self.wb.state.fonts.registry_note = Some("Fetching the list…".into());
-                    crate::fonts::fetch_registry(&self.wb.session, ctx.clone(), done);
-                }
-            }
-        }
-        let finished: Vec<(String, Result<std::path::PathBuf, String>)> = self.wb.state.fonts.downloads.iter().filter_map(|(id, p)| p.lock().finished.clone().map(|r| (id.clone(), r))).collect();
-        for (id, r) in finished {
-            self.wb.state.fonts.downloads.remove(&id);
-            let name = crate::fonts::registry().entries.iter().find(|e| e.id == id).map(|e| e.name.clone()).unwrap_or(id.clone());
-            match r {
-                Ok(_) => {
-                    crate::fonts::reload(ctx, &self.wb.settings, &self.wb.paths);
-                    self.toasts.success(format!("{name} installed; text in its scripts now draws"));
-                    if self.wb.state.fonts.suggest.as_ref().map(|s| s.entry_id == id).unwrap_or(false) {
-                        self.wb.state.fonts.suggest = None;
-                    }
-                }
-                Err(e) => {
-                    self.toasts.error(format!("{name}: {e}"));
-                }
-            }
-        }
-        if let Some(d) = self.wb.state.fonts.registry_fetch.clone() {
-            if let Some(r) = d.lock().take() {
-                self.wb.state.fonts.registry_fetch = None;
-                self.wb.state.fonts.registry_note = Some(match r {
-                    Ok(n) => format!("List refreshed from cobaltsql.org: {n} packs"),
-                    Err(e) => format!("Could not fetch the list ({e}); the bundled list is in use"),
-                });
-            }
-        }
-        for p in crate::fonts::take_missing() {
-            if !self.wb.settings.fonts.suggest_downloads {
-                continue;
-            }
-            let reg = crate::fonts::registry();
-            let Some(e) = reg.entries.iter().find(|e| e.kind == "fallback" && e.covers(p) && !e.is_installed(&dir)) else { continue };
-            if self.wb.state.fonts.declined.contains(&e.id) || self.wb.state.fonts.downloads.contains_key(&e.id) {
-                continue;
-            }
-            match &mut self.wb.state.fonts.suggest {
-                Some(s) if s.entry_id == e.id => {
-                    if !s.packs.contains(&p) {
-                        s.packs.push(p);
-                    }
-                }
-                Some(_) => {}
-                None => self.wb.state.fonts.suggest = Some(FontSuggest { packs: vec![p], entry_id: e.id.clone() }),
-            }
-        }
-        let _ = ToastKind::Info;
-    }
-
     /// One frame of logic: the workbench's tick, then what it asks of the window.
     fn logic(&mut self, ctx: &egui::Context) {
-        self.font_manager_tick(ctx);
         // files dropped on the window (the OS drag-and-drop; the hover overlay is in ui/shell.rs)
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        let Tick { toasts, raise_window, close, settings } = self.wb.tick(&dropped);
+        let Tick { toasts, raise_window, close, settings, fonts_reload } = self.wb.tick(&dropped);
+        if fonts_reload {
+            crate::fonts::reload(ctx, &self.wb.settings, &self.wb.paths);
+        }
         self.show_toasts(toasts);
         if raise_window {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));

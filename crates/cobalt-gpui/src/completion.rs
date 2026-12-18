@@ -152,7 +152,7 @@ pub fn refresh(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
                 len + c.removed == c.len_before + c.expanded.len()
                     && cur == c.start + c.expanded.len()
                     && s.text().is_char_boundary(c.start)
-                    && s.text().slice(c.start..cur).to_string() == c.expanded
+                    && s.text().slice(c.start..cur) == c.expanded
             });
             if let Some(c) = landed {
                 let range = c.start + c.stop.0..c.start + c.stop.1;

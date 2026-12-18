@@ -277,6 +277,7 @@ fn sync(f: &mut Field, value: &str, shows: &dyn Fn(&str) -> bool, window: &mut W
 
 /// A drop-down choice (the egui `ComboBox`): a button showing the current option's label and a
 /// menu of the options; picking one calls `set`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dropdown<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     a11y: impl Into<SharedString>,
