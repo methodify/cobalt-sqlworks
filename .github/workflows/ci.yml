@@ -28,4 +28,4 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
       - name: Check the dev-only agent feature still compiles
-        run: cargo check -p cobalt-app --features agent --locked
+        run: cargo check -p cobalt-gpui --features agent --locked
