@@ -26,3 +26,8 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         _ => forms::render(v, window, cx),
     }
 }
+
+/// Cancel the open dialog (Escape that reached the window, the dialog's focus being elsewhere).
+pub fn cancel(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) {
+    forms::cancel(v, window, cx);
+}

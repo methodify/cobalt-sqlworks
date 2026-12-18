@@ -159,6 +159,17 @@ Recorded here as they are made, with the reason.
   - Names in the sidebars, the welcome pane's buttons, plan node counts and the About window
     no longer run past their boxes. The chart fits its pane and labels its value axis only as
     far as the height allows. The dashboard toolbar wraps.
-  - Kept as they are: the results tools at the bottom of the pane (the founder likes them),
-    the getting-started pane hiding the toolbar on an empty tab (as in egui), and Escape not
-    closing a column profile window (egui's does not either).
+  - Kept as they are: the results tools at the bottom of the pane (the founder likes them)
+    and the getting-started pane hiding the toolbar on an empty tab (as in egui).
+- **Dialogs, 2026-12-18 (the founder's second pass).** A dialog that looks modal is modal:
+  every dialog, Settings, About, Keyboard shortcuts and What's new sit over a dimmed window
+  that takes no pointer input (a triple-click behind Execution options used to select editor
+  text), and Escape or a click outside closes them as Cancel does. The palette and a column's
+  filter popup close on a click outside too; menus opened from the popup keep it open. The
+  tool windows (column profile, top values, filter builder, row form, conditional formatting,
+  cell viewer, Spark log, lakehouse shadows) stay beside the work, take the keyboard when they
+  open, and close on Escape, also after a click elsewhere (`floats.rs`). Also: the OS title bar
+  follows the app's theme, the palette is as tall as its list in whole rows, and a run with
+  no result set to show (an estimated plan) keeps the history row under its message.
+  `scripts/gpui-dialogs.sh` checks all of it (21 checks). The renderer draws a translucent
+  pure black as nothing, so the dimming is a near black.

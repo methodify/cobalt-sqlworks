@@ -17,7 +17,10 @@ uia() { target/debug/cobalt-uia.exe --pid "$PID" "$@"; }
 pause() { powershell -NoProfile -Command "Start-Sleep -Milliseconds ${1:-600}" </dev/null; }
 # cobalt-uia shot draws the window's own pixels (PrintWindow), so a window in front does not matter
 shot() { pause "${2:-700}"; uia shot "$OUT/$1.png" | grep -q '"ok":true' && echo "shot $1" || echo "SHOT FAILED $1"; }
-wait_run() { A invoke wait_run --quiet --args '{"timeout_ms":20000}' >/dev/null 2>&1; }
+# wait for the active tab's run to finish (up to 20 s)
+wait_run() { sleep 0.4; for _ in $(seq 80); do
+  s=$(A invoke state --quiet | python -c "import json,sys; d=json.load(sys.stdin)['invoked']['result']; r=(d['tabs'][d['active_tab']].get('run') or {}); print(r.get('state', 'none'))" 2>/dev/null)
+  case "$s" in running|cancelling|'') sleep 0.25 ;; *) return ;; esac; done; }
 size() { powershell -NoProfile -Command "
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool MoveWindow(System.IntPtr h,int x,int y,int w,int ht,bool r); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(System.IntPtr h,int c);'
 \$h=(Get-Process -Id $PID).MainWindowHandle; [W.U]::ShowWindow(\$h,1)|Out-Null; [W.U]::MoveWindow(\$h,40,40,$1,$2,\$true)|Out-Null" </dev/null; }

@@ -39,6 +39,10 @@ interprocess = { version = "2", optional = true }
 # chart images (Copy image / Save PNG): the same resvg and features gpui 0.3 already builds, so no new crates
 resvg = { version = "=0.49.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 
+[target.'cfg(windows)'.dependencies]
+# the window handle, for the title bar's dark mode (the version gpui already builds)
+raw-window-handle = "0.6"
+
 [features]
 # The dev agent channel (egui_agent's wire protocol on a named pipe). Never in a release build.
 agent = ["dep:interprocess", "cobalt-workbench/agent"]

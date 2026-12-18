@@ -98,7 +98,8 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         .role(Role::List)
         .aria_label("palette results")
         .test_support()
-        .max_h(px(400.))
+        // whole rows (28 px each), so the last one shown is never cut in half
+        .max_h(px(28. * 14.))
         .overflow_y_scroll()
         .track_scroll(&scroll)
         .children(items.iter().enumerate().map(|(i, (_, item, text, detail))| {
@@ -192,7 +193,10 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
             .top_0()
             .left_0()
             .size_full()
+            .occlude()
             .flex()
+            // the card is as tall as its list, not the window
+            .items_start()
             .justify_center()
             .pt(px(80.))
             .on_mouse_down(

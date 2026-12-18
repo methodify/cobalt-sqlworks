@@ -204,7 +204,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
                 .child(v_flex().id(SharedString::from(format!("settings-page-{tab:?}"))).flex_1().h_full().min_w_0().overflow_y_scroll().pr_3().gap_2().text_sm().child(page)),
         )
         .child(footer);
-    Some(crate::app::modal(card.into_any_element()))
+    Some(crate::app::modal(card.into_any_element(), cx))
 }
 
 fn close(v: &mut CobaltView, cx: &mut Context<CobaltView>) {

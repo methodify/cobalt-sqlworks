@@ -63,6 +63,16 @@ pub(crate) fn banners(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Conte
     out
 }
 
+/// The history row alone, for a run with no result set to show (so the other runs stay in
+/// reach); `None` when the tab has no other runs.
+pub(crate) fn history_bar(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+    if v.wb.state.tabs[idx].past_runs.is_empty() {
+        return None;
+    }
+    let theme = cx.theme().clone();
+    Some(h_flex().id("results-tools").h(px(28.)).px_1().gap_1().border_t_1().border_color(theme.border).bg(theme.sidebar).child(history(v, idx, cx)).into_any_element())
+}
+
 /// The tools row: run history chips on the left, the set's tools on the right.
 pub(crate) fn bar(v: &mut CobaltView, idx: usize, set: usize, _window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();

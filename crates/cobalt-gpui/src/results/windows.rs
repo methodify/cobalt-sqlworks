@@ -3,7 +3,7 @@
 //! cell viewer. Each edits the workbench's `GridState` (or raises a `ResultsAction`), the way
 //! the egui windows do.
 
-use super::{act, clip, count, float_window, icon_button, plain_fmt, rgb, view, view_fmt, view_mut};
+use super::{act, clip, count, float_window, icon_button, popup_window, plain_fmt, rgb, view, view_fmt, view_mut};
 use crate::app::CobaltView;
 use crate::kit::ph;
 use cobalt_core::condfmt::{CmpOp, CondRule, Rgb};
@@ -214,7 +214,7 @@ fn filter_popup(v: &mut CobaltView, idx: usize, set: usize, slot: usize, window:
                 }))),
         )
         .into_any_element();
-    Some(float_window(SharedString::from(format!("filter-popup-{set}")), format!("Filter: {name}"), slot, 320., body, move |v, _, _| {
+    Some(popup_window(SharedString::from(format!("filter-popup-{set}")), format!("Filter: {name}"), slot, 320., body, move |v, _, _| {
         if let Some(vw) = view_mut(v, idx, set) {
             vw.grid.filter_popup = None;
         }

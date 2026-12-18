@@ -1550,7 +1550,12 @@ impl CobaltView {
         let body: AnyElement = match pane {
             ResultsTab::Results if data_sets.is_empty() => {
                 let text = if run.is_live() { "Waiting for results…" } else if run.rows_affected.is_empty() { "The query returned no result sets." } else { "Command(s) completed successfully." };
-                div().flex_1().p_4().text_sm().text_color(theme.muted_foreground).child(text).into_any_element()
+                let message = div().flex_1().p_4().text_sm().text_color(theme.muted_foreground).child(text);
+                // the history stays, so another run is a click away
+                match crate::grid::results::tools::history_bar(self, i, cx) {
+                    Some(bar) => v_flex().flex_1().min_h_0().child(message).child(bar).into_any_element(),
+                    None => message.into_any_element(),
+                }
             }
             ResultsTab::Results if tiled_sets(run).is_some() => self.render_tiled(i, window, cx),
             ResultsTab::Results => {
@@ -1832,7 +1837,7 @@ impl CobaltView {
         // the dialogs module draws every dialog but these two
         if !matches!(self.wb.state.dialog, Dialog::None | Dialog::Password { .. } | Dialog::ChangeConnection { .. }) {
             if let Some(el) = crate::dialogs::render(self, window, cx) {
-                return Some(modal(el));
+                return Some(modal(el, cx));
             }
         }
         let body = match &self.wb.state.dialog {
@@ -1922,7 +1927,7 @@ impl CobaltView {
                 cx.stop_propagation();
             }
         });
-        Some(modal(div().key_context("CobaltDialog").on_key_down(keys).child(body).into_any_element()))
+        Some(modal(div().key_context("CobaltDialog").on_key_down(keys).child(body).into_any_element(), cx))
     }
 
     pub(crate) fn submit_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1938,6 +1943,28 @@ impl CobaltView {
         self.password_for = None;
         self.op(ops::submit_password, cx);
         self.sync_tabs(window, cx);
+    }
+
+    /// Escape that reached the window: close the open dialog, Settings or the palette, else the
+    /// newest floating window. False when nothing was open.
+    fn escape_fallback(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.wb.state.palette_open {
+            self.wb.state.palette_open = false;
+            self.wb.state.palette_query.clear();
+        } else if self.wb.state.settings_open {
+            self.wb.state.settings_open = false;
+            self.wb.state.settings_draft = None;
+        } else if !matches!(self.wb.state.dialog, Dialog::None) {
+            if matches!(self.wb.state.dialog, Dialog::Password { .. } | Dialog::ChangeConnection { .. }) {
+                self.dialog_key("escape", window, cx);
+            } else {
+                crate::dialogs::cancel(self, window, cx);
+            }
+        } else {
+            return crate::floats::close_top(self, window, cx);
+        }
+        cx.notify();
+        true
     }
 
     pub(crate) fn cancel_dialog(&mut self, cx: &mut Context<Self>) {
@@ -2021,6 +2048,7 @@ impl CobaltView {
 impl Render for CobaltView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.pump(window, cx);
+        crate::floats::begin();
         let theme = cx.theme().clone();
         let main = v_flex().flex_1().h_full().min_w_0().child(self.render_main(window, cx));
         let sidebar = self.render_sidebar(window, cx);
@@ -2028,6 +2056,7 @@ impl Render for CobaltView {
         let dialog = self.render_dialog(window, cx);
         let mut overlays = crate::grid::overlays(self, window, cx);
         overlays.extend(crate::overlays::render(self, window, cx));
+        crate::floats::end(self, window, cx);
         let toasts = self.render_toasts(cx);
         let menu_bar = self.render_menu_bar(cx);
         let fallbacks = self.fonts_ui.fallbacks.clone();
@@ -2044,6 +2073,19 @@ impl Render for CobaltView {
             .bg(theme.background)
             .text_color(theme.foreground)
             .on_action(cx.listener(|v, c: &Cmd, window, cx| v.command(c.0, window, cx)))
+            // Escape that nothing else used: close what is open (a dialog whose focus went
+            // elsewhere, then the newest floating window)
+            .on_action(cx.listener(|v, _: &gpui_kit::component::input::Escape, window, cx| {
+                if !v.escape_fallback(window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
+                let m = &e.keystroke.modifiers;
+                if e.keystroke.key == "escape" && !(m.control || m.alt || m.platform || m.shift) && v.escape_fallback(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|v, _: &CopyCells, _, cx| {
                 if let Some(ui) = v.wb.state.active().and_then(|t| v.tabs.get(&t.id)) {
                     ui.queue.borrow_mut().push(GridCmd::Copy(cobalt_workbench::copy::CopyKind::Tsv));
@@ -2071,9 +2113,29 @@ impl CobaltView {
     }
 }
 
-/// A dialog body centred over a dimmed window.
-pub(crate) fn modal(body: AnyElement) -> AnyElement {
-    div().absolute().size_full().flex().items_center().justify_center().bg(gpui::black().opacity(0.35)).child(body).into_any_element()
+/// A dialog body centred over a dimmed window. The window behind takes no pointer input; a click
+/// on the dimmed part is the dialog's Escape (its Cancel), sent to the dialog's focus so each
+/// dialog cancels its own way (the window's fallback closes it when the focus is elsewhere).
+pub(crate) fn modal(body: AnyElement, cx: &mut Context<CobaltView>) -> AnyElement {
+    div()
+        .id("modal-backdrop")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        // near black: the renderer draws a translucent pure black (lightness 0) as nothing
+        .bg(gpui::hsla(0., 0., 0.02, 0.3))
+        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, window, cx| {
+            window.dispatch_action(Box::new(gpui_kit::component::input::Escape), cx);
+            cx.stop_propagation();
+        }))
+        // the card takes its own clicks (and keeps them from the backdrop)
+        .child(div().occlude().child(body))
+        .into_any_element()
 }
 
 /// The result set the grid shows: the active one in the tabs layout, else the first.
