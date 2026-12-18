@@ -1,0 +1,33 @@
+[package]
+name = "cobalt-gpui"
+description = "Cobalt SQL Works on GPUI (Slate 6): the GPUI front end over cobalt-workbench"
+version.workspace = true
+edition.workspace = true
+# gpui 0.3 needs Rust 1.100 (str::trim_prefix); the egui app keeps the workspace minimum
+rust-version = "1.100"
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "cobalt-gpui"
+path = "src/main.rs"
+
+[dependencies]
+cobalt-workbench.workspace = true
+cobalt-core.workspace = true
+cobalt-results.workspace = true
+cobalt-sql.workspace = true
+cobalt-plan.workspace = true
+cobalt-store.workspace = true
+gpui-kit = { version = "=1.0.0", features = ["tree-sitter-sql"] }
+futures-channel = "0.3"
+futures-util.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+interprocess = { version = "2", optional = true }
+
+[features]
+# The dev agent channel (egui_agent's wire protocol on a named pipe). Never in a release build.
+agent = ["dep:interprocess", "cobalt-workbench/agent"]

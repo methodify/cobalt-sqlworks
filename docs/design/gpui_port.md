@@ -56,3 +56,23 @@ Recorded here as they are made, with the reason.
   Checked by `scripts/uia/smoke.txt` and `scripts/agent-smoke.sh` on the egui app. For running a
   test copy beside a working one, dev builds take `COBALT_HOME` (one folder for everything) and
   `scripts/uia/fresh.sh` seeds it with the connection library only.
+- **Shared verbs and commands, 2026-12-17.** The agent verbs moved to `cobalt-workbench/src/agent.rs`
+  (61 of 71; the ten that push egui input or read egui state stay in `cobalt-app`), reached through a
+  `Front` trait. The command table (`COMMANDS`, shortcuts as text such as `"Ctrl+Shift+P"`) and the
+  command dispatcher (`dispatch.rs`) moved too; editor, focus and window commands come back to the
+  front end as `Dispatched::Front`. *Why:* each front end then only binds keys and draws.
+- **Step C under way 2026-12-17.** `crates/cobalt-gpui` runs end to end: Servers tree, query tabs,
+  gpui-kit's SQL editor, the editor toolbar on the shared commands, the results grid (gpui-kit
+  `DataTable` over `ResultSet`, virtual rows, sort, copy, totals, record view), Results / Messages /
+  Plan tabs, a plan viewer (operator boxes from `cobalt-plan`'s layout, findings, properties), status
+  bar, toasts, the password and connection-chooser dialogs, and the agent pipe (`--features agent`,
+  the same NDJSON protocol as egui_agent, so `scripts/agent-*.sh` work against it). Notes:
+  - gpui 0.3 needs Rust 1.100; `cobalt-gpui` sets `rust-version = "1.100"` and the rest of the
+    workspace keeps its minimum.
+  - `gpui_platform_web` pins `unicode-properties =0.1.3`, which egui 0.37 cannot share; a vendored
+    copy relaxes the pin (`vendor/gpui_platform_web/COBALT-PATCH.md`).
+  - Icons are the Phosphor font the egui app uses, loaded into GPUI (`kit.rs`), so glyphs match.
+  - A masked gpui-kit input exposes no value to UI Automation (by design), so the password box
+    cannot be filled with `cobalt-uia set`; the GPUI agent pipe has a `password` verb instead.
+  - The rest of the UI is split into modules with fixed entry points (`servers`, `panes`, `dialogs`,
+    `overlays`, `pages`, `setviews`) so it can be ported in parallel.

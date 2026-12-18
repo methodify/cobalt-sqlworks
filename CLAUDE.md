@@ -29,10 +29,12 @@ crates/cobalt-store     SQLite: connection library, history (FTS5), tab snapshot
 crates/cobalt-auth      Entra PKCE loopback / device code / az CLI / service principal, keyring
 crates/cobalt-export    CSV/TSV/JSON/JSONL/XML/Markdown/Excel/Parquet/Arrow; cobalt-export-delta = delta-rs
 crates/cobalt-workbench the UI-free core: state, ops, session actors (tokio), Fabric, Spark, notebooks; front ends reach it through host::Host
-crates/cobalt-app       the egui binary: ui/, app.rs (egui host), commands/keymap, fonts, agent verbs; re-exports the workbench modules
+crates/cobalt-app       the egui binary: ui/, app.rs (egui host), keymap, fonts, egui-only agent verbs; re-exports the workbench modules
+crates/cobalt-gpui      the GPUI front end (Slate 6, docs/design/gpui_port.md): app.rs (window), one module per area; builds with Rust 1.100
 tools/cobalt-uia        drives any AccessKit app through Windows UI Automation (Slate 6 parity checks); scripts/uia/
 vendor/tiberius-ng      vendored TDS driver + COBALT-PATCH.md
-vendor/egui-phosphor    egui-phosphor 0.14 with its egui pin bumped to 0.37 (D012)
+vendor/egui-phosphor    egui-phosphor 0.14 with its egui pin bumped to 0.37 (D012); cobalt-gpui reads its font and codepoints
+vendor/gpui_platform_web gpui's web platform crate with its unicode-properties pin relaxed (COBALT-PATCH.md)
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)
 site/                   GitHub Pages homepage (static; lists the latest release via the GitHub API)
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)
@@ -48,7 +50,11 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
 - Dev binary: `target/debug/cobalt.exe`. Launch for agent driving: `bash scripts/launch.sh`
   (kills, builds, starts with `COBALT_AGENT=1`, pipe `cobalt.agent`). Then
   `egui-agent-cli --pipe cobalt.agent invoke state --quiet`, `... invoke connect --args '{"profile":"local"}'`, etc.
-  Verbs are listed at the top of `crates/cobalt-app/src/agent.rs`.
+  Verbs are listed at the top of `crates/cobalt-workbench/src/agent.rs` (shared by both front ends; the
+  egui-only input verbs are in `crates/cobalt-app/src/agent.rs`).
+- GPUI build: `cargo +1.100.0 build -p cobalt-gpui --features agent` (gpui needs Rust 1.100). Run a test copy beside
+  a working Cobalt with `bash scripts/uia/fresh.sh target/debug/cobalt-gpui.exe` (pipe `cobalt.test`, data in
+  `target/uia-home`); drive it with `COBALT_PIPE=cobalt.test bash scripts/agent-smoke.sh` or `cobalt-uia`.
 - Test DB: Docker `cobalt-mssql` (SQL Server 2022, localhost:1433, sa / `Cobalt!Dev2026pw`,
   db `cobalt_test` from `tests/seed.sql`). Driver integration tests:
   `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver -- --test-threads=1`.

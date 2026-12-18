@@ -1,0 +1,15 @@
+# cobalt-uia smoke with UI Automation patterns only (invoke, set value): no keyboard or mouse, so
+# it also runs while the Windows session is locked. Front-end neutral like smoke.txt.
+invoke "name=server: local"
+try wait "name^=Password for local;role=edit" 3000
+try set "name^=Password for local;role=edit" Cobalt!Dev2026pw
+try invoke "role=button;name=Connect"
+wait "name=database: cobalt_test" 15000
+set "role=edit;name=editor" SELECT TOP (5) name, object_id FROM sys.objects ORDER BY object_id
+value "role=edit;name=editor"
+invoke "role=button;name=Run"
+try invoke "role=button;name~=local   cobalt_test"
+try wait "name^=Password for local;role=edit" 3000
+try set "name^=Password for local;role=edit" Cobalt!Dev2026pw
+try invoke "role=button;name=Connect"
+wait "name~=5 rows" 20000
