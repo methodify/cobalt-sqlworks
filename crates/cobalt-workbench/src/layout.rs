@@ -361,6 +361,29 @@ impl Layout {
         }
     }
 
+    /// Set the ratios of the split at `path` from the sizes a front end measured. They are
+    /// normalized to sum to one; a list of the wrong length, or with no positive total, is ignored.
+    pub fn set_ratios(&mut self, path: &[usize], sizes: &[f32]) {
+        let total: f32 = sizes.iter().map(|s| s.max(0.0)).sum();
+        if total <= 0.0 || !total.is_finite() {
+            return;
+        }
+        if let Some(Node::Split { ratios, .. }) = self.node_at_mut(path) {
+            if ratios.len() == sizes.len() {
+                // raise any share under the minimum, taking the difference from the others in
+                // proportion to what each has above the minimum
+                let mut next: Vec<f32> = sizes.iter().map(|s| s.max(0.0) / total).collect();
+                let short: f32 = next.iter().map(|r| (MIN_RATIO - r).max(0.0)).sum();
+                let spare: f32 = next.iter().map(|r| (r - MIN_RATIO).max(0.0)).sum();
+                if short > 0.0 && spare > short {
+                    next = next.iter().map(|&r| if r < MIN_RATIO { MIN_RATIO } else { r - short * (r - MIN_RATIO) / spare }).collect();
+                }
+                *ratios = next;
+                self.bump();
+            }
+        }
+    }
+
     pub fn equalize_split(&mut self, path: &[usize]) {
         if let Some(Node::Split { children, ratios, .. }) = self.node_at_mut(path) {
             let share = 1.0 / children.len() as f32;
@@ -623,6 +646,14 @@ mod tests {
         assert!(matches!(l.root(), Node::Split { ratios, .. } if ratios[1] >= MIN_RATIO - 1e-6));
         l.equalize();
         assert!(matches!(l.root(), Node::Split { ratios, .. } if (ratios[0] - 0.5).abs() < 1e-5));
+        // a front end's measured sizes become ratios; a wrong count changes nothing
+        l.set_ratios(&[], &[300.0, 100.0]);
+        assert!(matches!(l.root(), Node::Split { ratios, .. } if (ratios[0] - 0.75).abs() < 1e-5));
+        l.set_ratios(&[], &[1.0, 1.0, 1.0]);
+        assert!(matches!(l.root(), Node::Split { ratios, .. } if (ratios[0] - 0.75).abs() < 1e-5));
+        l.set_ratios(&[], &[1000.0, 0.0]);
+        assert!(matches!(l.root(), Node::Split { ratios, .. } if ratios[1] >= MIN_RATIO - 1e-6 && (ratios.iter().sum::<f32>() - 1.0).abs() < 1e-5));
+        l.equalize();
         l.toggle_maximize(GroupId(2));
         assert_eq!(l.maximized(), Some(GroupId(2)));
         let json = l.to_json();

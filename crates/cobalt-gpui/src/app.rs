@@ -705,15 +705,29 @@ impl CobaltView {
         use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
         match node {
             Node::Group(g) => self.render_group(*g, window, cx),
-            Node::Split { axis, children, .. } => {
-                let id = SharedString::from(format!("split-{path:?}"));
+            Node::Split { axis, children, ratios } => {
+                // The saved ratios start each panel at its share (a relative basis); the group's
+                // state is keyed by them, so a ratio changed elsewhere (equalize, a loaded layout)
+                // lays the split out afresh. A drag writes the measured sizes back as ratios.
+                let id = SharedString::from(format!("split-{path:?}-{}", ratio_key(ratios)));
                 let mut grp = match axis {
                     Axis::Row => h_resizable(id),
                     Axis::Col => v_resizable(id),
                 };
+                let at = path.clone();
+                let view = cx.entity().downgrade();
+                grp = grp.on_resize(move |state, _, cx| {
+                    let sizes: Vec<f32> = state.read(cx).sizes().iter().map(|s| s.as_f32()).collect();
+                    let at = at.clone();
+                    let _ = view.update(cx, |v, cx| {
+                        v.wb.state.layout.set_ratios(&at, &sizes);
+                        cx.notify();
+                    });
+                });
                 for (i, c) in children.iter().enumerate() {
                     path.push(i);
-                    grp = grp.child(resizable_panel().child(self.render_node(c, path, window, cx)));
+                    let share = ratios.get(i).copied().unwrap_or(1.0 / children.len() as f32);
+                    grp = grp.child(resizable_panel().flex_basis(relative(share)).child(self.render_node(c, path, window, cx)));
                     path.pop();
                 }
                 grp.into_any_element()
@@ -1084,12 +1098,26 @@ impl CobaltView {
             self.render_results(i, window, cx)
         } else {
             let results = self.render_results(i, window, cx);
-            let split = SharedString::from(format!("results-split-{}", id.0));
-            if side {
-                h_resizable(split).child(resizable_panel().child(editor_el)).child(resizable_panel().child(results)).into_any_element()
-            } else {
-                v_resizable(split).child(resizable_panel().size(px(260.)).child(editor_el)).child(resizable_panel().child(results)).into_any_element()
-            }
+            // the results' share is the tab's `results_fraction`, saved with the tab
+            let frac = self.wb.state.tabs[i].results_fraction.clamp(0.1, 0.92);
+            let split = SharedString::from(format!("results-split-{}-{}", id.0, ratio_key(&[frac])));
+            let view = cx.entity().downgrade();
+            let grp = if side { h_resizable(split) } else { v_resizable(split) };
+            grp.on_resize(move |state, _, cx| {
+                let sizes: Vec<f32> = state.read(cx).sizes().iter().map(|s| s.as_f32()).collect();
+                let total: f32 = sizes.iter().sum();
+                if sizes.len() == 2 && total > 0.0 {
+                    let _ = view.update(cx, |v, cx| {
+                        if let Some(t) = v.wb.state.tabs.iter_mut().find(|t| t.id == id) {
+                            t.results_fraction = (sizes[1] / total).clamp(0.1, 0.92);
+                        }
+                        cx.notify();
+                    });
+                }
+            })
+            .child(resizable_panel().flex_basis(relative(1.0 - frac)).child(editor_el))
+            .child(resizable_panel().flex_basis(relative(frac)).child(results))
+            .into_any_element()
         };
         v_flex().size_full().min_h_0().child(toolbar).children(params).child(div().flex_1().min_h_0().bg(theme.background).child(body)).into_any_element()
     }
@@ -1908,4 +1936,9 @@ fn drop_zones(gid: cobalt_workbench::layout::GroupId, theme: &gpui_kit::componen
 /// A connection colour as a GPUI colour.
 pub(crate) fn rgb_hsla(c: cobalt_core::Color) -> Hsla {
     gpui::rgb(((c.0 as u32) << 16) | ((c.1 as u32) << 8) | c.2 as u32).into()
+}
+
+/// A key for a split's saved ratios, in thousandths, so the panel group's state follows them.
+fn ratio_key(ratios: &[f32]) -> String {
+    ratios.iter().map(|r| ((r * 1000.0).round() as i32).to_string()).collect::<Vec<_>>().join("_")
 }
