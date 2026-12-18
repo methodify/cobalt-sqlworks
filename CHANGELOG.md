@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The window opens where you left it.** Cobalt remembers the window's size and place (and whether
+  it was maximized) when it closes, as the egui app did. If that place is no longer on a display,
+  the window opens centred at its last size.
+
 ## 0.19.1 — 2026-12-18
 
 - **Long forms keep what you typed.** In New connection (and Edit), Import, Export, and the

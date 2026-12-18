@@ -21,7 +21,7 @@ dst = sqlite3.connect(sys.argv[2])
 src.backup(dst)
 for t in ["tab_snapshots", "history", "fabric_cache", "fabric_recent", "fabric_pins", "catalog_cache", "recent_connections"]:
     dst.execute(f"DELETE FROM {t}")
-dst.execute("DELETE FROM kv WHERE key IN ('layout', 'fabric.account_profile')")
+dst.execute("DELETE FROM kv WHERE key IN ('layout', 'window', 'fabric.account_profile')")
 dst.commit()
 PY
 fi

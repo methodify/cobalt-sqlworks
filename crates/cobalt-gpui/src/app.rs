@@ -778,6 +778,7 @@ impl CobaltView {
     fn front_command(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.active_index() else {
             if cmd == Command::Quit {
+                crate::save_window(&self.wb.store, window);
                 self.wb.shutdown();
                 window.remove_window();
             }
@@ -786,6 +787,7 @@ impl CobaltView {
         let editor = self.tabs.get(&self.wb.state.tabs[i].id).map(|u| u.editor.clone());
         match cmd {
             Command::Quit => {
+                crate::save_window(&self.wb.store, window);
                 self.shutdown(cx);
                 window.remove_window();
             }
