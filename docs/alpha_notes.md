@@ -1266,3 +1266,20 @@ The full list is in `CHANGELOG.md`. To try the highlights:
 If any of the automatic extras gets in your way, turn it off. The IntelliSense extras are in
 **Settings › Editor**. Plan findings, the plan minimap, PostgreSQL and DuckDB plan graphs, and the
 foreign-key query are under **Settings › Advanced › Features**.
+
+## 0.18.0: queries that remember their view, Fabric Studio
+
+The full list is in `CHANGELOG.md`. To try the highlights:
+
+1. **A chart that comes back.** Run a query, choose **Chart**, and set it up. A `-- cobalt chart …`
+   line appears above the statement. Save the file, open it later, and run it: the chart is back.
+   **Pivot** and number formats work the same way.
+2. **Layouts.** Run a script with three `SELECT`s and switch the results toolbar to tabs or canvas.
+3. **Fabric Studio.** In the Fabric panel, right-click a workspace for **Inventory** or **Lineage**.
+   On a lakehouse, choose **Check SQL endpoint drift**. On a warehouse or SQL endpoint, open
+   **Query Insights › Frequent queries**, then right-click a `last_run_command` cell and choose
+   **Open cell as query**.
+
+Lineage reads every item's definition, so a large workspace takes a few minutes; the panel footer
+shows progress. If directives or the reports get in your way, turn them off in **Settings ›
+Editor** and **Settings › Advanced › Features**.

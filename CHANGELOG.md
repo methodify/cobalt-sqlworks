@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 — 2026-12-17
 
 - **Fabric Studio.** Reports about a Fabric workspace as a whole, each one a result tab you can
   filter, chart, pivot, export, or copy as Markdown. Everything reads; nothing changes an item.
