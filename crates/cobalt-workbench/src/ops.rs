@@ -1848,7 +1848,10 @@ pub fn keep_past_run(t: &mut EditorTab, run: RunView) {
     if run.is_live() || (run.result_sets.is_empty() && !run.has_error()) || run.export_target.is_some() {
         return;
     }
-    t.past_runs.insert(0, crate::state::PastRun { run, starred: false });
+    // by time, newest first: the run that goes back may be older than the ones kept (it was an
+    // earlier run brought into view)
+    let at = t.past_runs.iter().position(|p| p.run.started_at <= run.started_at).unwrap_or(t.past_runs.len());
+    t.past_runs.insert(at, crate::state::PastRun { run, starred: false });
     while t.past_runs.iter().filter(|p| !p.starred).count() > crate::state::PAST_RUNS_KEPT {
         if let Some(i) = t.past_runs.iter().rposition(|p| !p.starred) {
             t.past_runs.remove(i);
@@ -1856,7 +1859,8 @@ pub fn keep_past_run(t: &mut EditorTab, run: RunView) {
     }
 }
 
-/// Swap an earlier run into view; the current one takes its place in the strip.
+/// Swap an earlier run into view; the one that was in view goes back among the earlier runs at
+/// its own time (the strip, [`crate::state::EditorTab::run_chips`], keeps its order).
 pub fn show_past_run(state: &mut AppState, idx: usize, i: usize) {
     let Some(t) = state.tabs.get_mut(idx) else { return };
     if t.is_running() || i >= t.past_runs.len() {
@@ -1866,7 +1870,8 @@ pub fn show_past_run(state: &mut AppState, idx: usize, i: usize) {
     let starred = past.starred;
     if let Some(cur) = t.run.replace(past.run) {
         // the run that was current goes back in at the same place, keeping the order by time
-        t.past_runs.push(crate::state::PastRun { run: cur, starred: false });
+        // with its star: a starred run stays starred when another one is shown
+        t.past_runs.push(crate::state::PastRun { run: cur, starred: t.current_run_starred });
         t.past_runs.sort_by(|a, b| b.run.started_at.cmp(&a.run.started_at));
     }
     t.current_run_starred = starred;

@@ -665,7 +665,32 @@ pub enum RunMode {
     EstimatedPlan,
 }
 
+/// One chip of a tab's run history: the run in view (`past: None`) or an earlier one.
+pub struct RunChip<'a> {
+    pub run: &'a RunView,
+    /// Index into `past_runs`; `None` for the run in view.
+    pub past: Option<usize>,
+    pub starred: bool,
+    /// The newest run of the tab.
+    pub latest: bool,
+}
+
 impl EditorTab {
+    /// The run history as one timeline, newest first: the run in view sits at its own time
+    /// among the earlier ones, so showing another run moves the highlight, not the chips.
+    pub fn run_chips(&self) -> Vec<RunChip<'_>> {
+        let mut out: Vec<RunChip<'_>> = self.past_runs.iter().enumerate().map(|(i, p)| RunChip { run: &p.run, past: Some(i), starred: p.starred, latest: false }).collect();
+        if let Some(cur) = self.run.as_ref() {
+            out.push(RunChip { run: cur, past: None, starred: self.current_run_starred, latest: false });
+        }
+        // stable: equal times keep the run in view after the stored ones
+        out.sort_by(|a, b| b.run.started_at.cmp(&a.run.started_at));
+        if let Some(first) = out.first_mut() {
+            first.latest = true;
+        }
+        out
+    }
+
     pub fn new(untitled_index: usize) -> Self {
         Self {
             id: TabId::new(),

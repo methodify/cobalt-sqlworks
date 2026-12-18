@@ -75,8 +75,8 @@ pub(crate) fn bar(v: &mut CobaltView, idx: usize, set: usize, _window: &mut Wind
         .border_color(theme.border)
         .bg(theme.sidebar)
         .child(history(v, idx, cx))
-        .child(div().flex_1())
-        .child(tools(v, idx, set, cx))
+        .child(div().flex_1().min_w(px(8.)))
+        .child(div().flex_shrink_0().child(tools(v, idx, set, cx)))
         .into_any_element()
 }
 
@@ -210,7 +210,7 @@ pub(crate) fn toggle_chart(v: &mut CobaltView, idx: usize, set: usize) {
     view.pivot = None;
 }
 
-/// One line of chips: the current run first, then earlier ones (newest first). Click shows a
+/// One line of chips, the tab's runs newest first, the one in view highlighted. Click shows a
 /// run, the star keeps it past the history limit, × forgets it. Hover shows the script.
 fn history(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();
@@ -219,13 +219,12 @@ fn history(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyE
         return div().into_any_element();
     }
     let live = t.is_running();
-    let mut chips: Vec<(String, bool, bool, String, Option<usize>)> = Vec::new();
-    if let Some(cur) = t.run.as_ref() {
-        chips.push((format!("Current · {}", cur.chip_label()), true, t.current_run_starred, cur.script.clone(), None));
-    }
-    for (i, p) in t.past_runs.iter().enumerate() {
-        chips.push((p.run.chip_label(), false, p.starred, p.run.script.clone(), Some(i)));
-    }
+    // one timeline, newest first; the run in view is the highlighted chip
+    let chips: Vec<(String, bool, bool, String, Option<usize>)> = t
+        .run_chips()
+        .into_iter()
+        .map(|c| (if c.latest { format!("Latest · {}", c.run.chip_label()) } else { c.run.chip_label() }, c.past.is_none(), c.starred, c.run.script.clone(), c.past))
+        .collect();
     h_flex()
         .id("run-history")
         .gap_1()
@@ -236,7 +235,7 @@ fn history(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyE
                 .id("run-history-icon")
                 .text_color(theme.muted_foreground)
                 .child(crate::kit::icon(ph::CLOCK_COUNTER_CLOCKWISE))
-                .tooltip(|window, cx| Tooltip::new("This tab's runs: the current one and up to five earlier ones (starred runs stay)").build(window, cx)),
+                .tooltip(|window, cx| Tooltip::new("This tab's runs, newest first: the highlighted one is in view; click another to show it (up to five earlier runs are kept, starred ones stay)").build(window, cx)),
         )
         .children(chips.into_iter().enumerate().map(|(n, (label, current, starred, script, past))| {
             let a11y = match past {

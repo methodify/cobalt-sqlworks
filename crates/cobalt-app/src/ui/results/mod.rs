@@ -804,24 +804,26 @@ fn run_history_strip(ui: &mut Ui, tab: &crate::state::EditorTab, theme: &Theme, 
                 });
                 (r.inner, star.unwrap())
             };
-            if let Some(cur) = tab.run.as_ref() {
-                let (_, star) = chip(ui, format!("Current · {}", cur.chip_label()), true, tab.current_run_starred, &cur.script, "run current".into());
+            // one timeline, newest first; the run in view is the highlighted chip
+            for c in tab.run_chips() {
+                let label = if c.latest { format!("Latest · {}", c.run.chip_label()) } else { c.run.chip_label() };
+                let a11y = match c.past {
+                    None => "run current".to_string(),
+                    Some(i) => format!("run past {i}"),
+                };
+                let (l, star) = chip(ui, label, c.past.is_none(), c.starred, &c.run.script, a11y);
                 if star.clicked() {
-                    actions.push(ResultsAction::StarRun(None));
+                    actions.push(ResultsAction::StarRun(c.past));
                 }
-            }
-            for (i, p) in tab.past_runs.iter().enumerate() {
-                let (l, star) = chip(ui, p.run.chip_label(), false, p.starred, &p.run.script, format!("run past {i}"));
-                if l.clicked() && !live {
-                    actions.push(ResultsAction::ShowPastRun(i));
-                }
-                if star.clicked() {
-                    actions.push(ResultsAction::StarRun(Some(i)));
-                }
-                let x = ui.add(egui::Button::new(RichText::new(icons::X).size(10.0).color(theme.text_faint)).frame(false));
-                x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("run past {i} forget")));
-                if x.on_hover_text("Forget this run").clicked() {
-                    actions.push(ResultsAction::ForgetPastRun(i));
+                if let Some(i) = c.past {
+                    if l.clicked() && !live {
+                        actions.push(ResultsAction::ShowPastRun(i));
+                    }
+                    let x = ui.add(egui::Button::new(RichText::new(icons::X).size(10.0).color(theme.text_faint)).frame(false));
+                    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("run past {i} forget")));
+                    if x.on_hover_text("Forget this run").clicked() {
+                        actions.push(ResultsAction::ForgetPastRun(i));
+                    }
                 }
             }
         });
