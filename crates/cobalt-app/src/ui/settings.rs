@@ -347,7 +347,7 @@ pub fn show(ctx: &egui::Context, draft: &mut Settings, theme: &Theme, paths_info
             egui::Grid::new("keybindings").num_columns(3).spacing([10.0, 3.0]).striped(true).show(ui, |ui| {
                 for c in COMMANDS {
                     ui.label(c.label);
-                    let default_text = c.default_key.map(shortcut_label).unwrap_or_default();
+                    let default_text = commands::default_shortcut(c).map(shortcut_label).unwrap_or_default();
                     let mut text = draft.keybindings.get(c.id).cloned().unwrap_or_else(|| default_text.clone());
                     let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(150.0).hint_text("unbound"));
                     if r.changed() {

@@ -9,10 +9,13 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::new_without_default, clippy::result_unit_err)]
 
 pub mod actions;
+#[cfg(feature = "agent")]
+pub mod agent;
 pub mod commands;
 pub mod copy;
 pub mod dashboard;
 pub mod delta_schema;
+pub mod dispatch;
 pub mod drop;
 pub mod editor_core;
 pub mod editor_text;
@@ -29,6 +32,7 @@ pub mod localq;
 pub mod notebook;
 pub mod onelake_tokens;
 pub mod ops;
+pub mod plan;
 pub mod runtime;
 pub mod sail_catalog;
 pub mod session;
@@ -41,12 +45,15 @@ pub mod update;
 pub mod workbench;
 
 pub mod results {
-    //! Result-grid logic: filters, row links, pivots, conditional formats, column profiles.
+    //! Result-grid logic: filters, row links, pivots, conditional formats, column profiles,
+    //! chart data, selection summaries.
+    pub mod chart;
     pub mod condfmt;
     pub mod filters;
     pub mod pivotview;
     pub mod profile;
     pub mod rowform;
+    pub mod summary;
 }
 
 pub use host::Host;

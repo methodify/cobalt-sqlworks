@@ -23,8 +23,8 @@ pub struct CobaltApp {
     pub theme: Theme,
     pub keymap: Keymap,
     pub toasts: egui_notify::Toasts,
-    applied_scale: f32,
-    applied_theme: Option<bool>,
+    pub(crate) applied_scale: f32,
+    pub(crate) applied_theme: Option<bool>,
     pub perf: PerfStats,
     /// Diagnostics: request a repaint every frame until this instant (the `spin` agent verb), so
     /// the measured fps is the renderer's real maximum.
@@ -166,20 +166,8 @@ impl CobaltApp {
 
     /// The egui side of new settings: fonts, keymap, theme, zoom.
     fn follow_settings(&mut self, ctx: &egui::Context, change: SettingsChange) {
-        if change.fonts {
-            crate::fonts::reload(ctx, &self.wb.settings, &self.wb.paths);
-        }
-        self.keymap = Keymap::from_settings(&self.wb.settings);
-        if change.theme || self.applied_theme.is_none() {
-            let system_dark = ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true);
-            self.theme = Theme::for_choice(self.wb.settings.appearance.theme, system_dark);
-            ctx.set_visuals(self.theme.visuals());
-            self.applied_theme = Some(self.theme.is_dark());
-        }
-        if (self.wb.settings.appearance.ui_scale - self.applied_scale).abs() > 0.001 {
-            ctx.set_zoom_factor(self.wb.settings.appearance.ui_scale);
-            self.applied_scale = self.wb.settings.appearance.ui_scale;
-        }
+        let CobaltApp { wb, keymap, theme, applied_theme, applied_scale, .. } = self;
+        follow_settings_with(ctx, wb, keymap, theme, applied_theme, applied_scale, change);
     }
 
     /// The font manager's housekeeping: pending downloads / removals / registry fetches, finished
@@ -316,6 +304,25 @@ impl CobaltApp {
             self.follow_settings(ctx, change);
         }
         self.flush_toasts(toasts);
+    }
+}
+
+/// The egui side of new settings over the app's parts (the agent's `settings` verb borrows them
+/// apart from the workbench): fonts, keymap, theme, zoom.
+pub(crate) fn follow_settings_with(ctx: &egui::Context, wb: &Workbench, keymap: &mut Keymap, theme: &mut Theme, applied_theme: &mut Option<bool>, applied_scale: &mut f32, change: SettingsChange) {
+    if change.fonts {
+        crate::fonts::reload(ctx, &wb.settings, &wb.paths);
+    }
+    *keymap = Keymap::from_settings(&wb.settings);
+    if change.theme || applied_theme.is_none() {
+        let system_dark = ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true);
+        *theme = Theme::for_choice(wb.settings.appearance.theme, system_dark);
+        ctx.set_visuals(theme.visuals());
+        *applied_theme = Some(theme.is_dark());
+    }
+    if (wb.settings.appearance.ui_scale - *applied_scale).abs() > 0.001 {
+        ctx.set_zoom_factor(wb.settings.appearance.ui_scale);
+        *applied_scale = wb.settings.appearance.ui_scale;
     }
 }
 

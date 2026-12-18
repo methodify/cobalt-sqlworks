@@ -44,19 +44,7 @@ pub enum ChartAction {
     Close,
 }
 
-/// Make sure the chart's data matches its spec and the view; rebuilds when either moved.
-pub fn ensure_data(view: &mut ResultSetView, fmt: &CellFormatter) {
-    let rs = view.rs.clone();
-    let Some(c) = view.chart.as_mut() else { return };
-    let gen = rs.generation();
-    if c.built_for.as_ref().map(|(s, g)| *s == c.spec && *g == gen).unwrap_or(false) {
-        return;
-    }
-    let t0 = std::time::Instant::now();
-    c.data = Some(Arc::new(chart::chart_data(&rs, &c.spec, fmt)));
-    c.build_ms = t0.elapsed().as_millis() as u64;
-    c.built_for = Some((c.spec.clone(), gen));
-}
+pub use cobalt_workbench::results::chart::ensure_data;
 
 /// The strip and the chart. Returns what the caller must do (capture, close). `in_notebook`
 /// adds "Keep in notebook" (the picture saved with the cell's outputs).

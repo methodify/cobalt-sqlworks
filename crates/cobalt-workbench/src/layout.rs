@@ -2,7 +2,7 @@
 //! editor and results of its active tab; a split is a row (side by side) or a column (stacked)
 //! of children, each a group or another split, with draggable ratios. The tree holds tab ids,
 //! never indices: `AppState.tabs` stays the flat owner of every tab, and `AppState.active_tab`
-//! is kept as the derived index of the active group's active tab (see `shell::sync_layout`).
+//! is kept as the derived index of the active group's active tab (see [`sync_layout`]).
 //!
 //! Invariants after every mutation (`normalize`): every id in the tree names a live group, no
 //! group is empty unless it is the only one, no split has fewer than two children, nested
@@ -495,6 +495,23 @@ impl Layout {
         l.generation = 1;
         Some(l)
     }
+}
+
+/// Keep the editor groups and `active_tab` agreeing: new tabs join the active group, closed
+/// ones leave, and an `active_tab` set anywhere in the app drives the active group.
+pub fn sync_layout(state: &mut crate::state::AppState, at_end: bool) {
+    // a preview tab that was edited, run or pinned is kept
+    for t in state.tabs.iter_mut() {
+        if t.preview && (t.is_dirty() || t.run.is_some() || t.pinned) {
+            t.preview = false;
+        }
+    }
+    let ids: Vec<TabId> = state.tabs.iter().map(|t| t.id).collect();
+    state.layout.sync(&ids, at_end);
+    if let Some(id) = state.active_tab.and_then(|i| state.tabs.get(i)).map(|t| t.id) {
+        state.layout.set_active_tab(id);
+    }
+    state.active_tab = state.layout.active_tab().and_then(|id| state.tab_index(id));
 }
 
 #[cfg(test)]

@@ -4,46 +4,12 @@ use crate::state::{EditorTab, PlanView};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::icon_button;
 use cobalt_core::Settings;
-use cobalt_plan::{IconCategory, LayoutOptions, OpIcon, Severity, Statement};
+use cobalt_plan::{IconCategory, OpIcon, Severity, Statement};
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icons;
 use std::sync::Arc;
 
-const NODE_W: f32 = 168.0;
-const NODE_H: f32 = 66.0;
-
-/// The Features switch `plan_findings` (set each frame by the app).
-pub static PLAN_FINDINGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-pub fn ensure_parsed(pv: &mut PlanView) {
-    if pv.parsed.is_none() && pv.error.is_none() {
-        match cobalt_plan::parse(&pv.xml) {
-            Ok(p) => pv.parsed = Some(Arc::new(p)),
-            Err(e) => pv.error = Some(e.to_string()),
-        }
-        pv.layout = None;
-    }
-    if pv.layout.is_none() {
-        if let Some(p) = &pv.parsed {
-            let stmts = p.all_statements();
-            if let Some(s) = stmts.get(pv.shown_statement.min(stmts.len().saturating_sub(1))) {
-                let l = cobalt_plan::layout(s, &LayoutOptions { node_w: NODE_W, node_h: NODE_H, h_gap: 70.0, v_gap: 18.0 });
-                pv.layout = Some(Arc::new(l));
-            }
-        }
-    }
-    let shown = pv.shown_statement;
-    if !PLAN_FINDINGS.load(std::sync::atomic::Ordering::Relaxed) {
-        pv.insights = None;
-    } else if pv.insights.as_ref().is_none_or(|(i, _)| *i != shown) {
-        if let Some(p) = &pv.parsed {
-            let stmts = p.all_statements();
-            if let Some(s) = stmts.get(shown.min(stmts.len().saturating_sub(1))) {
-                pv.insights = Some((shown, Arc::new(cobalt_plan::analyze(s))));
-            }
-        }
-    }
-}
+pub use cobalt_workbench::plan::{ensure_parsed, set_compare, PLAN_FINDINGS};
 
 fn severity_color(theme: &Theme, s: Severity) -> Color32 {
     match s {
@@ -167,20 +133,6 @@ fn category_color(theme: &Theme, c: IconCategory) -> Color32 {
         IconCategory::Scalar => theme.plan.cat_scalar,
         IconCategory::Other => theme.plan.cat_other,
     }
-}
-
-/// Put `plan` beside this one.
-pub fn set_compare(pv: &mut PlanView, plan: Arc<cobalt_plan::Plan>, label: String) {
-    let mut other = PlanView::from_plan(plan);
-    other.statement_index = 10_000 + pv.statement_index; // its own canvas ids
-    other.show_properties = false;
-    other.show_top_ops = false;
-    // the same statement position when the other plan has one
-    other.shown_statement = pv.shown_statement.min(other.parsed.as_ref().map(|p| p.all_statements().len().saturating_sub(1)).unwrap_or(0));
-    ensure_parsed(&mut other);
-    pv.compare = Some(Box::new(other));
-    pv.compare_label = label;
-    pv.zoom = 0.0;
 }
 
 pub fn show(ui: &mut Ui, tab: &mut EditorTab, theme: &Theme, settings: &Settings, others: &[(String, Arc<cobalt_plan::Plan>)]) {
