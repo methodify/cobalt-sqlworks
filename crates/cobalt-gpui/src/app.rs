@@ -7,7 +7,7 @@ use crate::host::Wake;
 
 use cobalt_workbench::actions::{ResultsAction, TreeAction};
 use cobalt_workbench::ops;
-use cobalt_workbench::state::{fmt_count, ConnState, Dialog, ResultsTab, RunMode, RunViewState, Selection, ToastKind};
+use cobalt_workbench::state::{fmt_count, ConnState, Dialog, ResultsTab, RunMode, RunViewState, ToastKind};
 use cobalt_core::TabId;
 use cobalt_workbench::commands::Command;
 use cobalt_workbench::dispatch::Dispatched;
@@ -21,7 +21,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Editor, EditorState, Input, InputState},
     tab::{Tab, TabBar},
-    table::{ColumnSort, DataTable, TableSelection, TableState},
+    table::{DataTable, TableState},
     v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
 };
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -77,6 +77,7 @@ pub struct CobaltView {
     pub(crate) overlays_ui: crate::overlays::State,
     pub(crate) pages_ui: crate::pages::State,
     pub(crate) setviews_ui: crate::setviews::State,
+    pub(crate) grid_ui: crate::grid::State,
 }
 
 impl CobaltView {
@@ -98,6 +99,7 @@ impl CobaltView {
             overlays_ui: Default::default(),
             pages_ui: Default::default(),
             setviews_ui: Default::default(),
+            grid_ui: Default::default(),
         };
         view.listen(wakes, cx);
         view.add_toasts(startup);
@@ -263,37 +265,8 @@ impl CobaltView {
         if cmds.is_empty() {
             return;
         }
-        let selection = match ui.grid.read(cx).selection() {
-            TableSelection::None => Selection::None,
-            TableSelection::Row(r) => Selection::Rows { r0: r, r1: r },
-            TableSelection::Column(c) => Selection::Cols { c0: c, c1: c },
-            TableSelection::Cell(r, c) => Selection::Cells { r0: r, c0: c, r1: r, c1: c },
-        };
-        let Some(view) = self.wb.state.tabs[i].run.as_mut().and_then(|r| r.result_sets.get_mut(set)) else { return };
-        view.grid.selection = selection.clone();
-        let spec0 = view.grid.view.clone();
-        for cmd in cmds {
-            let action = match cmd {
-                GridCmd::Sort { col, sort } => {
-                    let mut spec = spec0.clone();
-                    spec.sort = match sort {
-                        ColumnSort::Ascending => vec![cobalt_results::SortKey { column: col, descending: false }],
-                        ColumnSort::Descending => vec![cobalt_results::SortKey { column: col, descending: true }],
-                        ColumnSort::Default => vec![],
-                    };
-                    ResultsAction::ApplyView { set, spec }
-                }
-                GridCmd::Copy(kind) => ResultsAction::Copy { set, kind },
-                GridCmd::Export => ResultsAction::Export { set, selection_only: false },
-                GridCmd::Totals(kind) => ResultsAction::SetTotals { set, kind },
-                GridCmd::Record { row } => ResultsAction::OpenRecord { set, row, col: 0 },
-            };
-            self.op(|s, c| ops::results_action(s, c, i, action), cx);
-            // the selection is set again for the next one (ops clear it on a view change)
-            if let Some(v) = self.wb.state.tabs[i].run.as_mut().and_then(|r| r.result_sets.get_mut(set)) {
-                v.grid.selection = selection.clone();
-            }
-        }
+        let selection = ui.grid.read(cx).selection();
+        crate::grid::apply(self, i, set, cmds, selection, cx);
     }
 
     pub(crate) fn active_index(&self) -> Option<usize> {
@@ -777,7 +750,6 @@ impl CobaltView {
                 }
                 let alt = shown.and_then(|set| crate::setviews::render(self, i, set, window, cx));
                 let ui = self.tabs.get(&self.wb.state.tabs[i].id);
-                let run = self.wb.state.tabs[i].run.as_ref().unwrap();
                 match alt {
                     Some(el) => col = col.child(div().flex_1().min_h_0().child(el)),
                     None => {
@@ -787,26 +759,7 @@ impl CobaltView {
                     }
                 }
                 if let Some(set) = shown {
-                    let v = &run.result_sets[set];
-                    if let Some(tot) = &v.grid.totals {
-                        let parts: Vec<String> = v.rs.columns.iter().zip(&tot.values).filter(|(_, val)| !val.is_empty()).map(|(c, val)| format!("{} {val}", c.name)).collect();
-                        col = col.child(
-                            div()
-                                .id("totals")
-                                .role(Role::Status)
-                                .aria_label(format!("totals {}", tot.kind.label()))
-                                .test_support()
-                                .px_2()
-                                .py_1()
-                                .border_t_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .child(format!("{}: {}", tot.kind.label(), parts.join("  ·  "))),
-                        );
-                    }
-                    if let Some((row, _)) = v.grid.viewer.filter(|_| v.grid.viewer_record) {
-                        col = col.child(self.render_record(set, row, cx));
-                    }
+                    col = col.children(crate::grid::extras(self, i, set, window, cx));
                 }
                 col.into_any_element()
             }
@@ -879,40 +832,6 @@ impl CobaltView {
         }
         let pv = &run.plans[shown];
         col.child(crate::plan::render(pv, crate::plan::PlanAt { tab, plan: shown }, cx)).into_any_element()
-    }
-
-    /// One row as a record: every column, one per line (context menu → View row as record).
-    fn render_record(&self, set: usize, row: usize, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let Some(v) = self.wb.state.active().and_then(|t| t.run.as_ref()).and_then(|r| r.result_sets.get(set)) else { return div().into_any_element() };
-        let fmt = &self.wb.state.formatter;
-        let lines: Vec<(String, String)> = v.rs.columns.iter().enumerate().map(|(c, col)| (col.name.clone(), v.rs.cell_text(row, c, fmt).to_string())).collect();
-        v_flex()
-            .id("record")
-            .role(Role::Group)
-            .aria_label(format!("record row {}", row + 1))
-            .test_support()
-            .max_h(px(240.))
-            .overflow_y_scroll()
-            .border_t_1()
-            .border_color(theme.border)
-            .p_2()
-            .gap_0p5()
-            .text_sm()
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(format!("Row {}", row + 1)))
-                    .child(Button::new("close-record").xsmall().ghost().label("Close").on_click(cx.listener(move |v, _, _, cx| {
-                        if let Some(view) = v.active_index().and_then(|i| v.wb.state.tabs.get_mut(i)).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
-                            view.grid.viewer = None;
-                            view.grid.viewer_record = false;
-                        }
-                        cx.notify();
-                    }))),
-            )
-            .children(lines.into_iter().map(|(name, value)| h_flex().gap_3().child(div().w(px(180.)).text_color(theme.muted_foreground).child(name)).child(div().flex_1().child(value))))
-            .into_any_element()
     }
 
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1124,7 +1043,8 @@ impl Render for CobaltView {
         let sidebar = self.render_sidebar(window, cx);
         let status = self.render_status(cx);
         let dialog = self.render_dialog(window, cx);
-        let overlays = crate::overlays::render(self, window, cx);
+        let mut overlays = crate::grid::overlays(self, window, cx);
+        overlays.extend(crate::overlays::render(self, window, cx));
         let toasts = self.render_toasts(cx);
         v_flex()
             .id("cobalt")
