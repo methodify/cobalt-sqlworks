@@ -676,7 +676,7 @@ fn tab_strip(ui: &mut Ui, f: &mut Frame<'_>, gid: GroupId) -> f32 {
                     }
                     let a11y_title = if dup(&plain_title) { format!("tab {title} (group {gid})") } else { format!("tab {title}") };
                     resp.widget_info(|| {
-                        let mut w = egui::WidgetInfo::labeled(egui::Role::Button, true, a11y_title.clone());
+                        let mut w = egui::WidgetInfo::labeled(egui::Role::Tab, true, a11y_title.clone());
                         w.selected = Some(active && is_active_group);
                         w
                     });

@@ -1,0 +1,17 @@
+[package]
+name = "cobalt-uia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Drive any AccessKit app (Cobalt on egui or GPUI) through Windows UI Automation, for verification"
+
+[[bin]]
+name = "cobalt-uia"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+uiautomation = { version = "0.26", default-features = false, features = ["pattern", "input", "screenshot"] }

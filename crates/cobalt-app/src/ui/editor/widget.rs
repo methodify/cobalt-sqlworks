@@ -261,7 +261,12 @@ impl<'a> CodeEditor<'a> {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
         // interact under our own id so egui keeps keyboard focus on it across frames
         let mut response = ui.interact(rect, id, Sense::click_and_drag() | Sense::FOCUSABLE);
-        response.widget_info(|| WidgetInfo::labeled(egui::Role::TextInput, true, "editor"));
+        // the text goes to accessibility too, so screen readers and cobalt-uia can read the script
+        response.widget_info(|| {
+            let mut info = WidgetInfo::labeled(egui::Role::TextInput, true, "editor");
+            info.current_text_value = Some(text.to_string());
+            info
+        });
         let origin = rect.min + Vec2::new(margin.left as f32, margin.top as f32);
 
         // drag-and-drop from the Servers tree: a bracketed object name lands at the pointer

@@ -19,6 +19,7 @@ members = [
     "crates/cobalt-notebook",
     "crates/cobalt-runtime",
     "crates/cobalt-app",
+    "tools/cobalt-uia",
 ]
 
 [workspace.package]

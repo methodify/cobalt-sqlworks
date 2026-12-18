@@ -32,10 +32,11 @@ pub fn show(ctx: &egui::Context, f: &mut Frame<'_>) {
             let mut submit = false;
             let mut cancel = false;
             let (_, close) = modal(ctx, theme, "pw", 380.0, |ui| {
-                ui.heading(format!("Password for {}", profile.display_name()));
+                let heading = ui.heading(format!("Password for {}", profile.display_name()));
                 ui.label(RichText::new(format!("{} on {}", profile.auth.user_name().unwrap_or(""), profile.server)).color(theme.text_muted));
                 ui.add_space(8.0);
-                let r = ui.add(egui::TextEdit::singleline(&mut password).password(true).desired_width(f32::INFINITY).id(egui::Id::unique("pw-field")));
+                // labelled by the heading, so a screen reader (and cobalt-uia) finds the box by name
+                let r = ui.add(egui::TextEdit::singleline(&mut password).password(true).desired_width(f32::INFINITY).id(egui::Id::unique("pw-field"))).labelled_by(heading.id);
                 r.request_focus();
                 if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     submit = true;
