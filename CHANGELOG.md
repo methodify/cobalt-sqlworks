@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.19.2 — 2026-12-18
 
+- **Self-update installs again.** **Download and install**, and **Install now** after a download,
+  closed Cobalt without starting the installer (only closing the window yourself did). They now
+  start it, and they save your open tabs on the way out, which that path had skipped. If you're on
+  0.19.0 or 0.19.1, choose **Install when I close Cobalt** and close the window to get this
+  release.
 - **The window opens where you left it.** Cobalt remembers the window's size and place (and whether
   it was maximized) when it closes, as the egui app did. If that place is no longer on a display,
   the window opens centred at its last size.

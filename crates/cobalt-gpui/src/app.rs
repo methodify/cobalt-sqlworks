@@ -323,7 +323,11 @@ impl CobaltView {
         let dropped = std::mem::take(&mut self.dropped);
         let tick = self.wb.tick(&dropped);
         self.add_toasts(tick.toasts);
+        // closing for an update: shut down as the window's close button does (save the tabs and
+        // the window, stop the sessions, start the downloaded installer), then close
         if tick.close {
+            crate::save_window(&self.wb.store, window);
+            self.shutdown(cx);
             window.remove_window();
         }
         if tick.raise_window {
