@@ -8,6 +8,7 @@ extern crate gpui_kit as gpui;
 #[cfg(feature = "agent")]
 mod agent;
 mod app;
+mod choose;
 mod completion;
 mod dialogs;
 mod editkeys;

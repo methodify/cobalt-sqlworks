@@ -30,6 +30,16 @@ check "F5 on a tab with no connection opens the picker" "$(dialog)" "change_conn
 key '{"key":"Escape"}'
 check "Escape closes the picker" "$(dialog)" "none"
 key '{"key":"F5"}'
+typ "zzqq"
+key '{"key":"Enter"}'
+check "Typing filters the picker; Enter with no match does nothing" "$(dialog)" "change_connection"
+key '{"key":"Escape"}'
+check "Escape with a filter clears it and keeps the picker open" "$(dialog)" "change_connection"
+typ "zz"
+for _ in 1 2; do key '{"key":"Backspace"}'; done
+key '{"key":"Escape"}'
+check "Backspace empties the filter; Escape then closes the picker" "$(dialog)" "none"
+key '{"key":"F5"}'
 key '{"key":"ArrowDown"}'
 key '{"key":"ArrowUp"}'
 key '{"key":"Enter"}'

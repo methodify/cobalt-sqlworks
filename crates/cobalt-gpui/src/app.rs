@@ -192,6 +192,9 @@ pub struct CobaltView {
     choose_focus: FocusHandle,
     choose_ix: usize,
     choose_for: Option<usize>,
+    /// What has been typed into the picker to narrow it, and its list's scroll.
+    choose_filter: String,
+    choose_scroll: ScrollHandle,
     /// Each group's tab strip scroll, the tab it last scrolled into view, and how many more
     /// frames to scroll it (a new tab's width is only known after it has been laid out).
     strip_scroll: HashMap<cobalt_workbench::layout::GroupId, (ScrollHandle, Option<TabId>, u8)>,
@@ -235,6 +238,8 @@ impl CobaltView {
             choose_focus: cx.focus_handle(),
             choose_ix: 0,
             choose_for: None,
+            choose_filter: String::new(),
+            choose_scroll: ScrollHandle::new(),
             strip_scroll: HashMap::new(),
             toolbar_fit: HashMap::new(),
             toolbar_build: std::cell::RefCell::new(ToolbarBuild::default()),
@@ -1989,36 +1994,98 @@ impl CobaltView {
             }
             Dialog::ChangeConnection { tab_index } => {
                 let tab_index = *tab_index;
-                let profiles: Vec<(cobalt_core::ProfileId, String)> = self.wb.state.library.profiles.iter().map(|p| (p.id, format!("{}   {}", p.display_name(), p.database.clone().unwrap_or_default()))).collect();
+                let current = self.wb.state.tabs.get(tab_index).and_then(|t| t.profile.as_ref()).map(|p| p.id);
                 if self.choose_for != Some(tab_index) {
                     self.choose_for = Some(tab_index);
-                    self.choose_ix = 0;
+                    self.choose_filter.clear();
+                    let rows = crate::choose::rows(&self.wb.state.library, "");
+                    // start on the tab's own connection when it has one
+                    self.choose_ix = rows.iter().position(|r| r.id().is_some() && r.id() == current).unwrap_or_else(|| crate::choose::first(&rows));
+                    self.choose_scroll.scroll_to_item(self.choose_ix);
                     window.focus(&self.choose_focus, cx);
                 }
-                let chosen = self.choose_ix.min(profiles.len().saturating_sub(1));
-                card("Choose a connection".into())
-                    .track_focus(&self.choose_focus)
-                    .child(v_flex().id("choose-list").max_h(px(360.)).overflow_y_scroll().children(profiles.into_iter().enumerate().map(|(i, (id, label))| {
-                        div()
+                let rows = crate::choose::rows(&self.wb.state.library, &self.choose_filter);
+                let chosen = self.choose_ix;
+                let filter = self.choose_filter.clone();
+                let none = rows.is_empty();
+                let search = h_flex()
+                    .id("choose-filter")
+                    .role(Role::SearchInput)
+                    .aria_label("filter connections")
+                    .test_support()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .child(crate::kit::icon(crate::kit::ph::MAGNIFYING_GLASS).text_color(theme.muted_foreground))
+                    .child(if filter.is_empty() {
+                        div().text_color(theme.muted_foreground).child("Type to filter")
+                    } else {
+                        div().child(filter.clone())
+                    });
+                let list = v_flex().id("choose-list").max_h(px(380.)).overflow_y_scroll().track_scroll(&self.choose_scroll).children(rows.into_iter().enumerate().map(|(i, r)| match r {
+                    crate::choose::Pick::Group { name, color, depth, count } => h_flex()
+                        .id(("choose", i))
+                        .gap_2()
+                        .pl(px(8. + 14. * depth as f32))
+                        .pr_2()
+                        .pt_2()
+                        .pb(px(2.))
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(crate::kit::icon(crate::kit::ph::FOLDER).text_color(rgb_hsla(color)))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+                        .child(div().text_color(theme.muted_foreground.opacity(0.7)).child(count.to_string()))
+                        .into_any_element(),
+                    crate::choose::Pick::Conn { id, name, detail, color, depth } => {
+                        let label = if detail.is_empty() { name.clone() } else { format!("{name}   {detail}") };
+                        h_flex()
                             .id(("choose", i))
                             .role(Role::Button)
-                            .aria_label(label.clone())
+                            .aria_label(label)
                             .test_support()
-                            .px_2()
+                            .gap_2()
+                            .pl(px(8. + 14. * depth as f32))
+                            .pr_2()
                             .py_1()
                             .rounded_md()
                             .text_sm()
                             .hover(|s| s.bg(theme.list_hover))
                             .when(i == chosen, |d| d.bg(theme.list_active))
-                            .child(label)
+                            .child(match color {
+                                Some(c) => div().size(px(8.)).flex_shrink_0().rounded_full().bg(rgb_hsla(c)),
+                                None => div().size(px(8.)).flex_shrink_0().rounded_full().border_1().border_color(theme.muted_foreground.opacity(0.6)),
+                            })
+                            .child(div().flex_shrink_0().max_w(px(220.)).truncate().child(name))
+                            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(theme.muted_foreground).child(detail))
+                            .when(current == Some(id), |d| d.child(div().flex_shrink_0().text_xs().text_color(theme.muted_foreground).child("current")))
                             .on_click(cx.listener(move |v, _, window, cx| v.choose_connection(tab_index, id, window, cx)))
-                    })))
-                    .child(h_flex().gap_2().child(Button::new("cancel-dialog").label("Cancel").on_click(cx.listener(move |v, _, _, cx| {
-                        if let Some(t) = v.wb.state.tabs.get_mut(tab_index) {
-                            t.pending_run = None;
-                        }
-                        v.cancel_dialog(cx);
-                    }))))
+                            .into_any_element()
+                    }
+                }));
+                card("Choose a connection".into())
+                    .w(px(560.))
+                    .track_focus(&self.choose_focus)
+                    .child(search)
+                    .child(list)
+                    .when(none, |d| {
+                        let msg = if filter.is_empty() { "No connections yet. Add one from the Servers sidebar." } else { "No connection matches." };
+                        d.child(div().px_2().text_sm().text_color(theme.muted_foreground).child(msg))
+                    })
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(div().flex_1().text_xs().text_color(theme.muted_foreground).child("\u{2191}\u{2193} to move, Enter to connect, Esc to cancel"))
+                            .child(Button::new("cancel-dialog").label("Cancel").on_click(cx.listener(move |v, _, _, cx| {
+                                if let Some(t) = v.wb.state.tabs.get_mut(tab_index) {
+                                    t.pending_run = None;
+                                }
+                                v.cancel_dialog(cx);
+                            }))),
+                    )
                     .into_any_element()
             }
             other => {
@@ -2035,7 +2102,7 @@ impl CobaltView {
             if m.control || m.alt || m.platform {
                 return;
             }
-            if v.dialog_key(&e.keystroke.key, window, cx) {
+            if v.dialog_key(&e.keystroke.key, window, cx) || v.choose_type(e.keystroke.key_char.as_deref(), cx) {
                 cx.stop_propagation();
             }
         });
@@ -2106,13 +2173,23 @@ impl CobaltView {
             (Dialog::Password { .. }, "escape") => self.cancel_dialog(cx),
             (Dialog::ChangeConnection { tab_index }, k) => {
                 let tab_index = *tab_index;
-                let n = self.wb.state.library.profiles.len();
+                let rows = crate::choose::rows(&self.wb.state.library, &self.choose_filter);
                 match k {
-                    "down" => self.choose_ix = (self.choose_ix + 1).min(n.saturating_sub(1)),
-                    "up" => self.choose_ix = self.choose_ix.saturating_sub(1),
+                    "down" | "up" => {
+                        self.choose_ix = crate::choose::step(&rows, self.choose_ix, k == "down");
+                        self.choose_scroll.scroll_to_item(self.choose_ix);
+                    }
                     "enter" => {
-                        let Some(id) = self.wb.state.library.profiles.get(self.choose_ix.min(n.saturating_sub(1))).map(|p| p.id) else { return false };
+                        let Some(id) = rows.get(self.choose_ix).and_then(|r| r.id()) else { return false };
                         self.choose_connection(tab_index, id, window, cx);
+                    }
+                    "backspace" if !self.choose_filter.is_empty() => {
+                        self.choose_filter.pop();
+                        self.refilter();
+                    }
+                    "escape" if !self.choose_filter.is_empty() => {
+                        self.choose_filter.clear();
+                        self.refilter();
                     }
                     "escape" => {
                         if let Some(t) = self.wb.state.tabs.get_mut(tab_index) {
@@ -2127,6 +2204,23 @@ impl CobaltView {
             _ => return false,
         }
         true
+    }
+
+    /// Typed text in the connection picker narrows it. Returns whether it was used.
+    fn choose_type(&mut self, typed: Option<&str>, cx: &mut Context<Self>) -> bool {
+        let Dialog::ChangeConnection { .. } = self.wb.state.dialog else { return false };
+        let Some(t) = typed.filter(|t| !t.is_empty() && t.chars().all(|c| !c.is_control())) else { return false };
+        self.choose_filter.push_str(t);
+        self.refilter();
+        cx.notify();
+        true
+    }
+
+    /// After the picker's filter changes: highlight its first match and scroll to the top.
+    fn refilter(&mut self) {
+        let rows = crate::choose::rows(&self.wb.state.library, &self.choose_filter);
+        self.choose_ix = crate::choose::first(&rows);
+        self.choose_scroll.scroll_to_item(self.choose_ix);
     }
 
     fn render_toasts(&self, cx: &mut Context<Self>) -> impl IntoElement {

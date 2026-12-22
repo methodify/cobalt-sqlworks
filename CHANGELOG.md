@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **The connection picker follows your server groups.** **Choose a connection** lists your
+  connections under their server groups, in the same order as the Servers sidebar. Each one has a
+  dot in its group's colour (or its own colour), and each group heading shows its colour and size.
+  Names stay on one line, with the server and database beside them, and the tab's own connection is
+  marked **current**. To narrow a long list, type part of a name, server, database, or group;
+  **Backspace** and **Escape** clear what you typed.
+
 ## 0.19.2 — 2026-12-18
 
 - **Self-update installs again.** **Download and install**, and **Install now** after a download,
