@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.3 — 2026-12-21
 
 - **The connection picker follows your server groups.** **Choose a connection** lists your
   connections under their server groups, in the same order as the Servers sidebar. Each one has a
