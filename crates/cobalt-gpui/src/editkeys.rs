@@ -1,7 +1,8 @@
 //! The query editor's own keys that GPUI's editor lacks, done the way the egui editor does them
 //! (VS Code's keys) over the workbench's editor model (`cobalt_workbench::editor_core`): move,
 //! duplicate and delete lines, Ctrl+D and Ctrl+Shift+L, a cursor at each line end, whole-line
-//! copy, cut and paste, smart Home, Ctrl+Up/Down, Ctrl+Shift+Z, and Tab to accept a completion.
+//! copy, cut and paste, smart Home, Ctrl+Up/Down, Ctrl+Shift+Z, Tab to accept a completion, and
+//! Tab, Shift+Tab and Escape in a snippet.
 //!
 //! The keys are bound in the editor's "Input" context after GPUI's own bindings, so they win over
 //! it at the same depth and over the app's command keys (Ctrl+Shift+L shows Local tables
@@ -28,8 +29,13 @@ pub enum EdOp {
     Paste,
     Home { extend: bool },
     DocEdge { end: bool, extend: bool },
-    /// Tab: accept the highlighted completion when the list is open, else indent.
+    /// Tab: accept the highlighted completion when the list is open, else go to the snippet's next
+    /// stop, else indent.
     AcceptCompletion,
+    /// Shift+Tab: go to the snippet's previous stop, else outdent.
+    PreviousStop,
+    /// Escape: close the completion list when it is open, else leave the snippet.
+    LeaveSnippet,
 }
 
 #[derive(Action, Clone, PartialEq)]
@@ -70,6 +76,8 @@ pub fn bind(cx: &mut App) {
         b("ctrl-shift-up", DocEdge { end: false, extend: true }),
         b("ctrl-shift-down", DocEdge { end: true, extend: true }),
         b("tab", AcceptCompletion),
+        b("shift-tab", PreviousStop),
+        b("escape", LeaveSnippet),
     ]);
     cx.bind_keys([KeyBinding::new("ctrl-shift-z", gpui_kit::component::input::Redo, Some(INPUT))]);
 }
@@ -77,13 +85,22 @@ pub fn bind(cx: &mut App) {
 /// Run an editor key on the active tab's editor.
 pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<CobaltView>) {
     use EdOp::*;
-    if op == AcceptCompletion {
-        // the list open: do what Enter does there (insert the item); else the editor's Tab
+    if matches!(op, AcceptCompletion | PreviousStop | LeaveSnippet) {
         let editor = v.active_index().and_then(|i| v.tabs.get(&v.wb.state.tabs[i].id)).map(|ui| ui.editor.clone());
-        if !editor.is_some_and(|e| { let m = e.read(cx).completion_menu_state(); m.open && !m.items.is_empty() }) {
-            return cx.propagate();
+        let list_open = editor.is_some_and(|e| { let m = e.read(cx).completion_menu_state(); m.open && !m.items.is_empty() });
+        let done = match op {
+            // the list open: do what Enter does there (insert the item)
+            AcceptCompletion if list_open => {
+                window.dispatch_action(Box::new(gpui_kit::component::input::Enter { secondary: false, shift: false }), cx);
+                true
+            }
+            LeaveSnippet => !list_open && crate::completion::leave_snippet(v),
+            _ => crate::completion::step_snippet(v, op == PreviousStop, cx),
+        };
+        // else the editor's own Tab, Shift+Tab or Escape
+        if !done {
+            cx.propagate();
         }
-        window.dispatch_action(Box::new(gpui_kit::component::input::Enter { secondary: false, shift: false }), cx);
         return;
     }
     v.pull_editors(cx);
@@ -157,7 +174,7 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
                 c.set_single(if extend { p } else { Sel::cursor(to) });
             });
         }
-        AcceptCompletion => {}
+        AcceptCompletion | PreviousStop | LeaveSnippet => {}
     }
 }
 

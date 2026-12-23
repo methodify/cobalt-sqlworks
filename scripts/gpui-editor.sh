@@ -128,6 +128,28 @@ check "Tab with no list open indents" "$(text)" "x|    y"
 key '{"key":"A","ctrl":true}'; key '{"key":"Tab"}'
 check "Tab on a selection indents its lines" "$(text)" "    x|        y"
 
+# a snippet's stops: Tab and Shift+Tab walk them, an open list takes Tab first
+sel() { tab '"|".join(t["text"][min(c):max(c)] for c in t["cursors"])'; }
+snip() { key '{"key":"N","ctrl":true}'; typ "$1"; sleep 1; key '{"key":"Tab"}'; }
+snip upd
+s1=$(sel); typ "1"; key '{"key":"Tab"}'
+s2=$(sel); key '{"key":"Tab"}'
+s3=$(sel); key '{"key":"Tab","shift":true}'; key '{"key":"Tab","shift":true}'
+check "Tab and Shift+Tab walk a snippet's stops" "$s1 $s2 $s3 $(sel)" "table column value 1"
+key '{"key":"Tab"}'; typ "sys"; sleep 1; key '{"key":"Tab"}'
+s1=$(tab 't["text"].splitlines()[1].startswith("SET ") and t["text"].splitlines()[1] != "SET sys = value"'); key '{"key":"Tab"}'
+check "An open list takes Tab before the snippet does" "$s1 $(sel)" "True value"
+key '{"key":"Tab"}'; key '{"key":"Tab"}'; typ ";"
+check "The last stop is after the snippet" "$(tab 't["text"].splitlines()[-1]')" "WHERE condition;;"
+key '{"key":"Home"}'; key '{"key":"Tab"}'
+check "Tab indents again after the last stop" "$(tab 't["text"].splitlines()[-1]')" "    WHERE condition;;"
+snip upd
+key '{"key":"Escape"}'; key '{"key":"Tab"}'
+check "Escape leaves the snippet, and Tab indents" "$(tab 't["text"].splitlines()[0]')" "    UPDATE table"
+snip upd
+key '{"key":"End","ctrl":true}'; key '{"key":"Home"}'; key '{"key":"Tab"}'
+check "Moving out of the snippet's stops leaves it" "$(tab 't["text"].splitlines()[-1]')" "    WHERE condition;"
+
 # a wrong list can be saved as a test case, after the list itself has closed
 reports=target/uia-home/data/completion-reports
 rm -rf "$reports"

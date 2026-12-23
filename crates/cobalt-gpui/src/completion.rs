@@ -7,11 +7,13 @@
 //! `ops::completion_values` in the workbench pump) and the list to reopen once they arrive.
 //!
 //! gpui-kit's menu has no snippet mode, so snippet items insert their expanded text and
-//! `refresh` selects the first tab stop once it sees the insert landed.
+//! `refresh` selects the first tab stop once it sees the insert landed. Tab and Shift+Tab then
+//! walk the stops (`step_snippet`) until the last one, Escape, or the caret leaves them.
 
 use crate::app::CobaltView;
 use cobalt_core::TabId;
 use cobalt_sql::completion::{CompletionKind, ValueColumn};
+use cobalt_workbench::editor_core::SnippetSession;
 use cobalt_workbench::editor_text::{CompletionReport, Syntax, COMPLETION_OPTIONS, USER_SNIPPETS};
 use gpui_kit::component::input::{CompletionProvider, EditorState, Rope, RopeExt};
 use gpui_kit::*;
@@ -43,8 +45,8 @@ struct SnippetCandidate {
     start: usize,
     removed: usize,
     expanded: String,
-    /// The first tab stop, relative to `start`.
-    stop: (usize, usize),
+    /// The tab stops in order, relative to `start`; never empty.
+    stops: Vec<(usize, usize)>,
 }
 
 /// One tab's completion inputs, plus what the provider asks of the app.
@@ -175,13 +177,18 @@ pub fn refresh(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
                     && s.text().slice(c.start..cur) == c.expanded
             });
             if let Some(c) = landed {
-                let range = c.start + c.stop.0..c.start + c.stop.1;
+                let stops: Vec<(usize, usize)> = c.stops.iter().map(|(a, b)| (c.start + a, c.start + b)).collect();
+                let range = stops[0].0..stops[0].1;
+                t.editor.snippet = SnippetSession::new(s.text().to_string(), stops);
                 d.snippets.clear();
                 ed.update(cx, |s, cx| s.set_selected_range(range, cx));
             } else if d.snippets.first().is_some_and(|c| c.len_before != len) {
                 // the text changed some other way: that list is gone
                 d.snippets.clear();
             }
+        }
+        if let Some(ed) = ed.as_ref() {
+            follow_snippet(&mut t.editor.snippet, ed, cx);
         }
     }
     // forget closed tabs
@@ -213,6 +220,38 @@ pub fn refresh(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
             });
         });
     }
+}
+
+/// Move `snippet`'s stops with the editor's text, and drop it once the caret has left them.
+fn follow_snippet(snippet: &mut Option<SnippetSession>, ed: &Entity<EditorState>, cx: &App) {
+    let Some(s) = snippet.as_mut() else { return };
+    let e = ed.read(cx);
+    let sels = e.selections();
+    if !(sels.len() == 1 && s.follow(&e.text().to_string(), (sels[0].0.start, sels[0].0.end))) {
+        *snippet = None;
+    }
+}
+
+/// Tab (or Shift+Tab, `back`) in the active editor: select the next stop of the snippet the caret
+/// is in. False when it isn't in one. The last stop ends the snippet, so Tab indents from there.
+pub fn step_snippet(v: &mut CobaltView, back: bool, cx: &mut Context<CobaltView>) -> bool {
+    let Some(i) = v.active_index() else { return false };
+    let t = &mut v.wb.state.tabs[i];
+    let Some(ed) = v.completion_ui.editors.get(&t.id).and_then(|w| w.upgrade()) else { return false };
+    follow_snippet(&mut t.editor.snippet, &ed, cx);
+    let Some(s) = t.editor.snippet.as_mut() else { return false };
+    if let Some((a, b)) = s.step(back) {
+        if s.at_end() {
+            t.editor.snippet = None;
+        }
+        ed.update(cx, |e, cx| e.set_selected_range(a..b, cx));
+    }
+    true
+}
+
+/// Escape in the active editor: leave the snippet, with the caret where it is. False without one.
+pub fn leave_snippet(v: &mut CobaltView) -> bool {
+    v.active_index().is_some_and(|i| v.wb.state.tabs[i].editor.snippet.take().is_some())
 }
 
 struct Provider {
@@ -298,9 +337,12 @@ impl CompletionProvider for Provider {
         for (n, i) in c.items.into_iter().enumerate() {
             let snippet = i.insert.contains("${") || (i.insert.contains('$') && i.kind == CompletionKind::Snippet);
             let new_text = if snippet {
-                let (expanded, stops) = cobalt_sql::snippets::expand(&i.insert);
-                let stop = stops.first().copied().unwrap_or((expanded.len(), expanded.len()));
-                d.snippets.push(SnippetCandidate { len_before: text.len(), start: c.replace_start, removed: prefix_len, expanded: expanded.clone(), stop });
+                let (expanded, mut stops) = cobalt_sql::snippets::expand(&i.insert);
+                // a body that doesn't say where it ends ($0) ends after its text
+                if stops.is_empty() || !(i.insert.contains("$0") || i.insert.contains("${0")) {
+                    stops.push((expanded.len(), expanded.len()));
+                }
+                d.snippets.push(SnippetCandidate { len_before: text.len(), start: c.replace_start, removed: prefix_len, expanded: expanded.clone(), stops });
                 expanded
             } else {
                 i.insert

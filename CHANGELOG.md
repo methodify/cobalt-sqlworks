@@ -14,6 +14,10 @@
   in the editor settings.
 - **Batch times are back in the gutter.** After a run, each batch's first line shows how long the
   batch took, in red if it failed. The times go away when you edit the query.
+- **Tab walks a snippet's placeholders again.** After you insert a snippet such as `upd`, **Tab**
+  selects the next placeholder and **Shift+Tab** the previous one. When the completion list is
+  open, **Tab** accepts the suggestion first. The snippet ends at its last stop, when you press
+  **Escape**, or when you move the cursor out of the placeholders. **Tab** then indents as usual.
 - **Ctrl+Enter stops at `GO`.** The statement at the cursor used to take in the `GO` line after it,
   so **Ctrl+Enter** above a `GO 5` ran the statement five times. It now runs once.
 

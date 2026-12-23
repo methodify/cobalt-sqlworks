@@ -929,44 +929,66 @@ pub fn toggle_block_comment(text: &mut String, cursors: &mut Cursors) {
     cursors.normalize();
 }
 
-/// An active snippet: the tab stops (char ranges) of an expanded snippet and which one the
-/// caret is on. Edits shift the stops so Tab keeps landing on the right placeholders.
+/// An active snippet: the tab stops (byte ranges) of an expanded snippet, in tab order, and which
+/// one the caret is on. [`SnippetSession::follow`] keeps the stops on their text as it is edited.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnippetSession {
-    pub stops: Vec<(usize, usize)>,
-    pub index: usize,
+    stops: Vec<(usize, usize)>,
+    index: usize,
+    /// The text the stops are positions in.
+    text: String,
 }
 
 impl SnippetSession {
-    pub fn current(&self) -> Option<(usize, usize)> {
-        self.stops.get(self.index).copied()
+    /// A session on the first of `stops`; None when there is nowhere to step to.
+    pub fn new(text: String, stops: Vec<(usize, usize)>) -> Option<Self> {
+        (stops.len() > 1).then_some(Self { stops, index: 0, text })
     }
-    /// A text edit replaced something at `pos` and changed the length by `delta`: stops after it
-    /// move, the current stop (which the edit happened inside) grows or shrinks.
-    pub fn adjust(&mut self, pos: usize, delta: isize) {
-        let sh = |v: usize| (v as isize + delta).max(pos as isize) as usize;
-        for (i, (a, b)) in self.stops.iter_mut().enumerate() {
-            if i == self.index && *a <= pos && pos <= *b {
-                *b = sh(*b).max(*a);
-            } else if *a >= pos {
-                *a = sh(*a);
-                *b = sh(*b).max(*a);
-            } else if *b > pos {
-                *b = sh(*b).max(*a);
+
+    /// Catch up with the editor. False when the snippet is over: the text changed outside the
+    /// current stop, or the selection is no longer inside one stop.
+    pub fn follow(&mut self, text: &str, sel: (usize, usize)) -> bool {
+        if text != self.text {
+            let (a, b) = self.stops[self.index];
+            let (old, new) = (self.text.as_bytes(), text.as_bytes());
+            let after = old.len() - b;
+            if new.len() < a + after || old[..a] != new[..a] || old[b..] != new[new.len() - after..] {
+                return false;
+            }
+            let end = new.len() - after;
+            for (i, s) in self.stops.iter_mut().enumerate() {
+                if i == self.index {
+                    s.1 = end;
+                } else if s.0 > b || (s.0 == b && (a < b || i > self.index)) {
+                    *s = (s.0 - b + end, s.1 - b + end);
+                }
+            }
+            self.text = text.to_string();
+        }
+        let holds = |s: &(usize, usize)| s.0 <= sel.0 && sel.1 <= s.1;
+        if !holds(&self.stops[self.index]) {
+            // a click into another stop makes that one current
+            match self.stops.iter().position(holds) {
+                Some(i) => self.index = i,
+                None => return false,
             }
         }
+        true
     }
-    /// Move to the next (or previous) stop; None when leaving the snippet.
+
+    /// Move to the next (or previous) stop; None when there isn't one.
     pub fn step(&mut self, back: bool) -> Option<(usize, usize)> {
         let next = if back { self.index.checked_sub(1)? } else { self.index + 1 };
-        if next >= self.stops.len() {
-            return None;
-        }
+        let stop = *self.stops.get(next)?;
         self.index = next;
-        self.current()
+        Some(stop)
+    }
+
+    /// On the last stop, where the snippet ends.
+    pub fn at_end(&self) -> bool {
+        self.index + 1 >= self.stops.len()
     }
 }
-
 
 // ---------------------------------------------------------------------------------------------
 // Bracket and quote pairs (VS Code's auto-closing / auto-surround / overtype / pair delete)
@@ -1342,15 +1364,38 @@ mod tests {
 
     #[test]
     fn snippet_stops_follow_edits() {
-        // "SELECT TOP (100) *\nFROM table" with stops at "table" (24..29) and $0 at 29
-        let mut s = SnippetSession { stops: vec![(24, 29), (29, 29)], index: 0 };
-        // typing "t" replaces the selected placeholder: 5 chars → 1
-        s.adjust(24, -4);
-        assert_eq!(s.stops, vec![(24, 25), (25, 25)]);
-        s.adjust(25, 2); // "t" › "tbl"
-        assert_eq!(s.stops, vec![(24, 27), (27, 27)]);
-        assert_eq!(s.step(false), Some((27, 27)));
+        // stops at "table" and "condition", $0 at the end
+        let mut s = SnippetSession::new("FROM table WHERE condition".into(), vec![(5, 10), (17, 26), (26, 26)]).unwrap();
+        assert!(s.follow("FROM t WHERE condition", (6, 6)));
+        assert!(s.follow("FROM tblé WHERE condition", (10, 10)));
+        assert_eq!(s.step(false), Some((17, 26)));
+        // typing over it moves $0, which touches it
+        assert!(s.follow("FROM tblé WHERE a = 1", (22, 22)));
+        assert_eq!(s.step(true), Some((5, 10)));
+        assert_eq!(s.step(true), None);
+        assert_eq!((s.step(false), s.step(false), s.at_end()), (Some((17, 22)), Some((22, 22)), true));
         assert_eq!(s.step(false), None);
+    }
+
+    #[test]
+    fn a_snippet_ends_outside_its_stops() {
+        let new = || SnippetSession::new("f(a, b) x".into(), vec![(2, 3), (5, 6), (7, 7)]).unwrap();
+        let mut s = new();
+        assert!(s.follow("f(a, b) x", (5, 5)), "a click into another stop keeps it");
+        assert_eq!(s.step(false), Some((7, 7)));
+        assert!(!new().follow("f(a, b) x", (9, 9)), "the caret left");
+        assert!(!new().follow("f(a, b) xy", (2, 3)), "an edit elsewhere");
+        assert!(!new().follow("f", (1, 1)), "undone");
+        assert!(SnippetSession::new("x".into(), vec![(0, 1)]).is_none());
+    }
+
+    #[test]
+    fn empty_stops_that_touch_keep_their_order() {
+        let mut s = SnippetSession::new("()".into(), vec![(1, 1), (1, 1), (2, 2)]).unwrap();
+        assert!(s.follow("(ab)", (3, 3)));
+        assert_eq!(s.step(false), Some((3, 3)));
+        assert!(s.follow("(abc)", (4, 4)));
+        assert_eq!((s.step(true), s.step(false), s.step(false)), (Some((1, 3)), Some((3, 4)), Some((5, 5))));
     }
 
     #[test]
