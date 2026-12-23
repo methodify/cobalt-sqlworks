@@ -38,6 +38,11 @@ postgres-native-tls.workspace = true
 native-tls.workspace = true
 bytes = "1"
 
+# LocalDB: its API library is found through the registry and loaded at run time
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+winreg = "0.56"
+
 [dev-dependencies]
 native-tls = "0.2"
 tracing-subscriber.workspace = true

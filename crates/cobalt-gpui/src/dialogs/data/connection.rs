@@ -86,7 +86,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     } else if postgres {
         "host or host:port"
     } else {
-        "host, host,port, host\\instance, or Fabric endpoint"
+        "host, host,port, host\\instance, (localdb)\\MSSQLLocalDB, or Fabric endpoint"
     };
     let server = ui.text("server", &mut d.profile.server, server_ph, false, window, cx);
     if networked && d.is_new && !d.focus_done {

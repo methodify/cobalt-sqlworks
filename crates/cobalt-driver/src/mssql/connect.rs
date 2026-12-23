@@ -1,5 +1,7 @@
-//! TCP (+ SQL Browser) → TLS → login → engine probe.
+//! TCP (+ SQL Browser) or a named pipe → TLS → login → engine probe.
 
+use super::config::Local;
+use super::transport::{open_pipe, start_localdb, Transport};
 use super::{cell_i64, cell_string, config, map_error, ErrorPhase, MssqlConnection, TdsClient};
 use crate::{DriverError, Result};
 use cobalt_core::{ConnectionProfile, ConnectionRole, EngineInfo, EngineKind, ResolvedCredentials};
@@ -42,7 +44,13 @@ pub(crate) async fn connect(profile: &ConnectionProfile, creds: &ResolvedCredent
     let secs = profile.options.connect_timeout_secs.max(1);
     tracing::debug!(host = %spec.host, port = ?spec.port, instance = ?spec.instance, "connecting");
 
-    let client = tokio::time::timeout(Duration::from_secs(secs as u64), open(config))
+    // starting LocalDB has a limit of its own
+    let pipe = match config::parse_local(&profile.server) {
+        Some(Local::Db(instance)) => Some(start_localdb(&instance).await?),
+        Some(Local::Pipe(path)) => Some(path),
+        None => None,
+    };
+    let client = tokio::time::timeout(Duration::from_secs(secs as u64), open(config, pipe))
         .await
         .map_err(|_| DriverError::Timeout(secs))??;
 
@@ -52,27 +60,28 @@ pub(crate) async fn connect(profile: &ConnectionProfile, creds: &ResolvedCredent
     Ok(conn)
 }
 
-/// TCP connect (SQL Browser for named instances, multi-subnet failover honoured) + TDS login,
+/// Open `pipe`, or TCP connect (SQL Browser for named instances, multi-subnet failover honoured) + TDS login,
 /// following at most one Azure routing redirect.
-async fn open(mut config: Config) -> Result<TdsClient> {
+async fn open(mut config: Config, pipe: Option<String>) -> Result<TdsClient> {
     // After a routing redirect (Azure SQL, Synapse, Fabric) the target may look like
     // `gateway.host\warehouse-id-dw` — connect TCP/TLS to the gateway host and keep the full
     // name for the LOGIN7 server-name field, as SqlClient does. Never treat it as a named instance.
     let mut routed: Option<(String, u16)> = None;
     for hop in 0..2 {
-        let tcp = match &routed {
+        let stream = match &routed {
             Some((gateway, port)) => {
                 let s = TcpStream::connect((gateway.as_str(), *port)).await.map_err(|e| DriverError::Connect(format!("{gateway}:{port}: {e}")))?;
                 tune_socket(&s);
-                s
+                Transport::Tcp(s)
             }
+            None if pipe.is_some() => open_pipe(pipe.as_deref().unwrap_or_default()).await?,
             None => {
                 let s = TcpStream::connect_named(&config).await.map_err(|e| map_error(e, ErrorPhase::Connect))?;
                 tune_socket(&s);
-                s
+                Transport::Tcp(s)
             }
         };
-        match tiberius::Client::connect(config.clone(), tcp.compat_write()).await {
+        match tiberius::Client::connect(config.clone(), stream.compat_write()).await {
             Ok(client) => return Ok(client),
             Err(tiberius::error::Error::Routing { host, port }) if hop == 0 => {
                 tracing::info!("server redirected the connection to {host}:{port}");

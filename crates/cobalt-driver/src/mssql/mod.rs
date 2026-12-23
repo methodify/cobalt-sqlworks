@@ -6,7 +6,8 @@
 //! connection on packet boundaries.
 //!
 //! * [`config`]  — `ConnectionProfile` → `tiberius::Config` (server-string parsing, encryption floor)
-//! * [`connect`] — TCP (+ SQL Browser) → TLS → login → engine probe
+//! * [`connect`] — TCP (+ SQL Browser) or a named pipe → TLS → login → engine probe
+//! * [`transport`] — TCP and named pipes as one stream; starting LocalDB
 //! * [`exec`]    — one batch as a `StreamItem` stream (session SET state, plans, cancel, timeout)
 //! * [`convert`] — `COLMETADATA`/rows → `ColumnInfo` / Arrow `RecordBatch`
 //! * [`catalog`] — `sys.*` reads, [`script`] — "Script as …"
@@ -18,8 +19,9 @@ mod connect;
 mod convert;
 mod exec;
 mod script;
+mod transport;
 
-pub use config::{parse_server, ServerSpec};
+pub use config::{parse_local, parse_server, Local, ServerSpec};
 pub use exec::SessionState;
 
 use crate::*;
@@ -28,10 +30,9 @@ use cobalt_core::*;
 use std::sync::Arc;
 use tiberius::error::TokenError;
 use tiberius::{ColumnData, ReceivedToken, TokenEnvChange, TokenInfo, TokenRow};
-use tokio::net::TcpStream;
 use tokio_util::compat::Compat;
 
-pub(crate) type TdsClient = tiberius::Client<Compat<TcpStream>>;
+pub(crate) type TdsClient = tiberius::Client<Compat<transport::Transport>>;
 
 /// How long we wait for the server to acknowledge an attention (cancel) before giving the
 /// connection up.

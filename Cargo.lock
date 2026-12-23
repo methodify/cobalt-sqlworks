@@ -1590,6 +1590,7 @@ dependencies = [
  "cobalt-sql",
  "cobalt-sqlite",
  "futures-util",
+ "libloading",
  "native-tls",
  "parking_lot",
  "postgres-native-tls",
@@ -1606,6 +1607,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "winreg",
 ]
 
 [[package]]

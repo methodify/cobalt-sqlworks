@@ -1,7 +1,9 @@
 //! `ConnectionProfile` → `tiberius::Config`, including server-string parsing.
 //!
 //! Accepted server forms (all case-insensitive, optional `tcp:` prefix):
-//! `host`, `host,port`, `host:port`, `host\instance`, `host\instance,port`, `[::1]:1433`.
+//! `host`, `host,port`, `host:port`, `host\instance`, `host\instance,port`, `[::1]:1433`; and on
+//! Windows, `(localdb)\instance` and named pipes (`np:host`, `np:host\instance`,
+//! `np:\\host\pipe\sql\query`).
 
 use crate::{DriverError, Result};
 use cobalt_core::{ApplicationIntent, AuthMethod, ConnectionProfile, Encrypt, ResolvedCredentials};
@@ -15,6 +17,34 @@ pub struct ServerSpec {
     pub port: Option<u16>,
     /// Named instance (`host\SQLEXPRESS`), resolved through SQL Browser when no port is given.
     pub instance: Option<String>,
+}
+
+/// A server reached through a named pipe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Local {
+    /// A LocalDB instance, whose pipe has a new name each time the instance starts.
+    Db(String),
+    /// The path of a pipe.
+    Pipe(String),
+}
+
+/// The LocalDB instance or the pipe a server string names; `None` means TCP.
+pub fn parse_local(server: &str) -> Option<Local> {
+    let s = server.trim();
+    let strip = |prefix: &str| s.get(..prefix.len()).filter(|p| p.eq_ignore_ascii_case(prefix)).map(|_| s[prefix.len()..].trim());
+    if let Some(rest) = strip("(localdb)") {
+        // copied from C# or JSON, the backslashes are doubled
+        let name = rest.replace(r"\\", r"\");
+        let name = name.trim_start_matches('\\').trim();
+        return Some(Local::Db(if name.is_empty() { "MSSQLLocalDB".into() } else { name.into() }));
+    }
+    let rest = strip("np:").or_else(|| (s.starts_with(r"\\") && s.to_ascii_lowercase().contains(r"\pipe\")).then_some(s))?;
+    if rest.starts_with(r"\\") {
+        return Some(Local::Pipe(rest.into()));
+    }
+    let (host, instance) = rest.split_once('\\').unwrap_or((rest, ""));
+    let host = if matches!(host.to_ascii_lowercase().as_str(), "" | "(local)" | "localhost") { "." } else { host };
+    Some(Local::Pipe(if instance.is_empty() { format!(r"\\{host}\pipe\sql\query") } else { format!(r"\\{host}\pipe\MSSQL${instance}\sql\query") }))
 }
 
 /// Parse a server string. Never fails: an empty string yields `localhost`.
@@ -101,7 +131,13 @@ pub fn effective_encryption(profile: &ConnectionProfile) -> EncryptionLevel {
 
 /// Build the tiberius configuration for a profile and its resolved credentials.
 pub fn build_config(profile: &ConnectionProfile, creds: &ResolvedCredentials) -> Result<(Config, ServerSpec)> {
-    let spec = parse_server(&profile.server);
+    let local = parse_local(&profile.server);
+    let spec = match &local {
+        // the name the certificate is checked against, and the one in the login
+        Some(Local::Pipe(path)) => ServerSpec { instance: None, port: None, ..parse_server(path.trim_start_matches('\\').split('\\').next().unwrap_or_default()) },
+        Some(Local::Db(_)) => parse_server(""),
+        None => parse_server(&profile.server),
+    };
     let mut config = Config::new();
     // PRELOGIN TRACEID: SqlClient always sends one and Fabric's routed warehouse gateway requires it.
     config.activity_id(tiberius::ActivityId::with_connection_id(uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), 1));
@@ -118,6 +154,11 @@ pub fn build_config(profile: &ConnectionProfile, creds: &ResolvedCredentials) ->
     config.application_name(&profile.options.application_name);
     config.encryption(effective_encryption(profile));
     if profile.options.trust_server_certificate {
+        config.trust_cert();
+    }
+    if matches!(local, Some(Local::Db(_))) {
+        // a process of this user on this computer, with a certificate it made up when it started
+        config.encryption(EncryptionLevel::Off);
         config.trust_cert();
     }
     if let Some(h) = profile.options.host_name_in_certificate.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
@@ -194,6 +235,30 @@ mod tests {
         assert_eq!(parse_server("."), spec("localhost", None, None));
         assert_eq!(parse_server("(local)\\inst"), spec("localhost", None, Some("inst")));
         assert_eq!(parse_server(""), spec("localhost", None, None));
+    }
+
+    #[test]
+    fn parses_localdb_and_pipes() {
+        let db = |n: &str| Some(Local::Db(n.into()));
+        let pipe = |p: &str| Some(Local::Pipe(p.into()));
+        assert_eq!(parse_local(r"(localdb)\MSSQLLocalDB"), db("MSSQLLocalDB"));
+        assert_eq!(parse_local(r" (LocalDB)\\mssqllocaldb "), db("mssqllocaldb"));
+        assert_eq!(parse_local("(localdb)"), db("MSSQLLocalDB"));
+        assert_eq!(parse_local(r"(localdb)\.\Shared"), db(r".\Shared"));
+        assert_eq!(parse_local(r"np:\\.\pipe\x\query"), pipe(r"\\.\pipe\x\query"));
+        assert_eq!(parse_local(r"\\box\pipe\sql\query"), pipe(r"\\box\pipe\sql\query"));
+        assert_eq!(parse_local("np:box"), pipe(r"\\box\pipe\sql\query"));
+        assert_eq!(parse_local(r"np:(local)\SQLEXPRESS"), pipe(r"\\.\pipe\MSSQL$SQLEXPRESS\sql\query"));
+        for tcp in ["localhost", "(local)", r".\SQLEXPRESS", "tcp:x,1433", "", "é"] {
+            assert_eq!(parse_local(tcp), None, "{tcp}");
+        }
+        let creds = ResolvedCredentials::WindowsIntegrated;
+        for (server, host) in [(r"(localdb)\MSSQLLocalDB", "localhost"), (r"np:\\.\pipe\x", "localhost"), ("np:box", "box")] {
+            let p = ConnectionProfile::new(server, AuthMethod::WindowsIntegrated);
+            #[cfg(windows)]
+            assert_eq!(build_config(&p, &creds).unwrap().1.host, host);
+            let _ = (&p, &creds, host);
+        }
     }
 
     #[test]

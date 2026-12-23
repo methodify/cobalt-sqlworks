@@ -3,6 +3,9 @@
 //! Gated on `COBALT_TEST_MSSQL=1`; without it every test prints "skipped" and passes.
 //! Overrides: `COBALT_TEST_MSSQL_SERVER` (default `localhost,1433`), `COBALT_TEST_MSSQL_USER`
 //! (`sa`), `COBALT_TEST_MSSQL_PASSWORD`, `COBALT_TEST_MSSQL_DB` (`cobalt_test`).
+//! On Windows, `COBALT_TEST_MSSQL_PIPE=1` runs them all over a named pipe that relays to that server.
+//! `COBALT_TEST_MSSQL_LOCAL` names a server on this computer to sign in to with the Windows account
+//! (`(localdb)\MSSQLLocalDB`, `np:.\SQLEXPRESS`); that test only reads.
 //! Run with `--test-threads=1`: the tests share one server and some measure timing.
 
 use arrow::array::{Array, AsArray};
@@ -34,6 +37,10 @@ fn profile() -> ConnectionProfile {
     let user = env_or("COBALT_TEST_MSSQL_USER", "sa");
     let mut p = ConnectionProfile::new(env_or("COBALT_TEST_MSSQL_SERVER", "localhost,1433"), AuthMethod::SqlLogin { user, password: None });
     p.database = Some(env_or("COBALT_TEST_MSSQL_DB", "cobalt_test"));
+    #[cfg(windows)]
+    if std::env::var("COBALT_TEST_MSSQL_PIPE").is_ok_and(|v| v == "1") {
+        p.server = format!("np:{}", relay());
+    }
     p.options.trust_server_certificate = true;
     p.options.encrypt = Encrypt::Mandatory;
     p.options.connect_timeout_secs = 15;
@@ -42,6 +49,61 @@ fn profile() -> ConnectionProfile {
 
 fn creds() -> ResolvedCredentials {
     ResolvedCredentials::SqlLogin { user: env_or("COBALT_TEST_MSSQL_USER", "sa"), password: Secret::new(env_or("COBALT_TEST_MSSQL_PASSWORD", "Cobalt!Dev2026pw")) }
+}
+
+/// A pipe whose every connection is passed on to the test server over TCP.
+#[cfg(windows)]
+fn relay() -> &'static str {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = format!(r"\\.\pipe\cobalt-test-{}", std::process::id());
+        let target = env_or("COBALT_TEST_MSSQL_SERVER", "localhost,1433").replace(',', ":");
+        let (ready, wait) = std::sync::mpsc::channel();
+        let name = path.clone();
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async move {
+                let mut pipe = ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
+                ready.send(()).unwrap();
+                loop {
+                    pipe.connect().await.unwrap();
+                    let mut client = std::mem::replace(&mut pipe, ServerOptions::new().create(&name).unwrap());
+                    let target = target.clone();
+                    tokio::spawn(async move {
+                        let mut tcp = tokio::net::TcpStream::connect(target).await.unwrap();
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut tcp).await;
+                    });
+                }
+            })
+        });
+        wait.recv().unwrap();
+        path
+    })
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn local_server_with_the_windows_account() {
+    let Ok(server) = std::env::var("COBALT_TEST_MSSQL_LOCAL") else {
+        eprintln!("skipped (set COBALT_TEST_MSSQL_LOCAL to a server on this computer)");
+        return;
+    };
+    let mut p = ConnectionProfile::new(server, AuthMethod::WindowsIntegrated);
+    p.options.trust_server_certificate = true;
+    let mut conn = MssqlDriver::new().connect(&p, &ResolvedCredentials::WindowsIntegrated, ConnectionRole::Query).await.expect("connect");
+    assert!(conn.list_databases().await.unwrap().iter().any(|d| d.name == "master"));
+    conn.load_catalog("master", true).await.unwrap();
+    let items = run(conn.as_mut(), "select connectionproperty('net_transport'); select top 5000 a.name, b.name from sys.all_columns a cross join sys.objects b", &ExecOptions::default()).await;
+    let shape = shape(&items);
+    assert!(shape.iter().any(|s| s == "RS:5000") && !shape.iter().any(|s| s.starts_with("ERR")), "{shape:?}");
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pipe_that_is_not_there_says_so() {
+    let p = ConnectionProfile::new(r"np:\\.\pipe\cobalt-no-such-pipe", AuthMethod::WindowsIntegrated);
+    let e = MssqlDriver::new().connect(&p, &ResolvedCredentials::WindowsIntegrated, ConnectionRole::Query).await.err().expect("no connection").to_string();
+    assert!(e.contains("cobalt-no-such-pipe"), "{e}");
 }
 
 async fn connect() -> Box<dyn Connection> {

@@ -39,3 +39,8 @@ gateway rejects logins whose PRELOGIN lacks a TRACEID with 18456 "Couldn't compl
 operation due to a system update", so Cobalt sends one on every connection.
 `ActivityId::with_connection_id` and `Config::activity_id` are additive; decoding accepts
 both the 36-byte and legacy 20-byte forms. Candidate for an upstream PR.
+
+## Named pipes and LocalDB: no patch
+
+`Client::connect` takes any async stream, so `cobalt-driver` passes it a Windows named pipe
+(`crates/cobalt-driver/src/mssql/transport.rs`) and nothing here had to change.

@@ -106,6 +106,11 @@
   node to see what it touches. Fabric lineage reports work too. A graph shows up to 300 nodes and
   2,000 edges, and says how many rows it left out. To hide the button, clear **Graph view for
   results** in **Settings > Advanced > Features**.
+- **LocalDB and named pipes (Windows).** To connect to SQL Server Express LocalDB, enter
+  `(localdb)\MSSQLLocalDB`, or another instance's name, as the server and choose **Windows
+  Authentication**. Cobalt starts the instance if it isn't running. For any other SQL Server that
+  listens on a named pipe, enter `np:` and the server, such as `np:.\SQLEXPRESS`, or the pipe's full
+  path.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21
