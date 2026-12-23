@@ -46,4 +46,5 @@ brief plus four parallel research passes (web + source-code reading), ~25k words
 4. `docs/research/04_competitors_and_beyond.md` §5 "Top 30" (10 min)
 5. Everything else on demand.
 - `design/files_tab.md` — the Files sidebar: every row does what a dropped file does (kinds, verbs, what stays out).
-- `design/roadmap_sqlly.md` — feature roadmap informed by a review of SQLly (gaps by area, ten proposed slates, the founder's calls).
+- `design/roadmap_sqlly.md` — feature roadmap informed by a review of SQLly (gaps by area, the slates, the founder's calls).
+- `rejected_scope.md` — ideas considered and declined, kept so they can be found again.

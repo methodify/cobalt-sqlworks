@@ -105,36 +105,20 @@ where Cobalt should be the best tool there is.
 
 **Slate 6 — Move to GPUI.** A port of the UI layer from egui to GPUI, moved up to follow Fabric Studio on 2026-12-17; the evaluation, port estimate and revisit criteria are in `docs/research/gpui_evaluation.md`. *Spike run 2026-12-17; results and a staged plan in `docs/research/gpui_spike.md`, awaiting the founder's decision.*
 
-**Slate 7 — Reach.** Import connections from DataGrip, DBeaver, pgAdmin and SSMS registered
-servers. Azure SQL discovery by subscription with the firewall-rule prompt. SSH tunnels. **Kusto** for Fabric Eventhouse (first of the new engines). **DuckDB over the Quack protocol** (remote DuckDB). LocalDB over named pipes and account-scoped Entra tokens (both already
+**Slate 7 — Reach.** Azure SQL discovery by subscription with the firewall-rule prompt. SSH tunnels. **Kusto** for Fabric Eventhouse (first of the new engines). **DuckDB over the Quack protocol** (remote DuckDB). LocalDB over named pipes and account-scoped Entra tokens (both already
 pending). Map view for lat/long and WKT results. More themes, including high contrast.
 
 **The MCP server** ships in this slate too, in release builds, off by default with a Settings switch: coding agents query through Cobalt, read-only by default, row caps, writes come back to the app as proposals for the user to confirm.
 
-**Slate 8 — dacpac and bacpac.** Extract a database's schema as a dacpac and publish a dacpac to a database (with a script preview and risk labels); export and import bacpac (schema plus data) for SQL Server, Azure SQL and Fabric SQL database. With schema compare in the backlog, this slate builds the schema model itself (from `model.xml` and from the catalog), and schema compare reuses it later.
+**Slate 8 — dacpac and bacpac.** Extract a database's schema as a dacpac and publish a dacpac to a database (with a script preview and risk labels); export and import bacpac (schema plus data) for SQL Server, Azure SQL and Fabric SQL database. This slate builds the schema model itself (from `model.xml` and from the catalog).
 
 *Mount a bacpac (exploration first).* Open or drop a `.bacpac` and query it in place, as a read-only file database, without importing it. The motivation: a D365 backup of about 25 GB of bacpac takes 12 to 18 hours to import into a database of about 300 GB. Why this looks possible: a bacpac is a zip (OPC) package. `model.xml` describes every table and column, and each table's rows sit in `Data/<schema>.<table>/` as one or more files in SQL Server's native BCP format. The zip's central directory lets Cobalt open one table's entries without reading the rest. A reader would decode native BCP rows into Arrow batches, typed from `model.xml`, and register each table with the local engine (DataFusion), loaded only when a query touches it. A table read often could be cached as Parquet beside the file. The questions for the spike: the exact native-format encoding of each SQL type (variable-length prefixes, LOBs, `sql_variant`, `hierarchyid`, spatial types), how fast DEFLATE-compressed entries stream (an index, or filters pushed down to row groups, is not available, so a full table read is the floor), memory for wide D365 tables, and whether filters and projections can skip work while decoding. The spike gets a small bacpac from the Docker SQL Server and a large real one from the founder.
 
-**Backlog — Environments and safety.** An environment tag (Dev, Test, Prod, or custom) on server
-groups and connections, inherited down the tree. It drives the tab colour, a status-bar chip,
-confirm-before-write on Prod, refusal of UPDATE/DELETE without WHERE (overridable), an optional
-auto-rollback wrap, and server-enforced read-only (ApplicationIntent, `SET TRANSACTION READ
-ONLY`, SQLite and DuckDB read-only opens). *Why early:* small, and the AI slate needs it.
+**Kept from the gap table (2026-12-22).** A time flame chart for plans; procedure deploy mode; foreign-key names for id columns; Fabric snapshots; graph view, donut, SVG export and a chart library; translations; pop-out dialogs; feedback with an annotated screenshot.
 
-**Backlog — DBA basics for SQL Server.** Activity monitor (sessions, blocking chains, waits,
-expensive queries, kill as script). A built-in server dashboard template on the existing
-dashboards (sessions, blocking, throughput, cache hit, page life). Deploy cart (collect objects
-across connections, one ordered script).
+**Leftovers of the built slates (2026-12-22).** Query Store insights; Fabric capacity usage in CU; a graph view for lineage; the editor gaps left by the GPUI port.
 
-**Backlog — Notebooks, part 2.** Named cells that reference each other (`{{orders}}`) through
-the local engine, with staleness and run-what-changed. KPI cells. Cross-filtering between chart
-cells. A present mode over a notebook or a dashboard. Honest banners on capped results.
-
-**Backlog — AI.** Direction to be reset by the founder, who has work on other projects that may be adopted here; the earlier bring-your-own-model sketch (Ollama first, validated error fixes, NL→SQL, per-connection instructions) is kept only as a starting point. Off by default whatever the shape.
-
-**Backlog — Schema compare, source control and SQL Agent.** These were non-goals (D002, product design) and are now in scope (D014). Schema compare: two databases, a database and a snapshot, or two snapshots; a change list with kind, object and risk (breaking or not); drops opt-in; deployment and rollback scripts. Source control: a query library in a folder that is a git repository, with the changed-file list, diffs and commit from inside Cobalt. SQL Agent: jobs, steps, schedules, history, start and stop, alerts and operators on SQL Server and Azure SQL Managed Instance.
-
-**Backlog — A WebAssembly build.** Not planned, not ruled out: a browser build of Cobalt (a try-before-download demo, or Cobalt inside other web apps) is kept for future consideration.
+The former backlog (environments and safety, DBA basics, notebooks part 2, AI, schema compare, source control, SQL Agent, WebAssembly) was declined on 2026-12-22 and moved to `docs/rejected_scope.md`.
 
 ## 5. The founder's calls (2026-12-16)
 
@@ -148,6 +132,8 @@ cells. A present mode over a notebook or a dashboard. Honest banners on capped r
 - **Added 2026-12-16**: dacpac and bacpac as Slate 11; a WebAssembly build to the backlog for future consideration; a move to GPUI as Slate 12, revisited as we go.
 
 - **Reordered 2026-12-17** (after Slates 1–4 were built): 5 Fabric Studio, 6 GPUI, 7 Reach, 8 dacpac and bacpac with an exploration of mounting a bacpac as a file database. DBA basics, Notebooks part 2, AI, and Schema compare / source control / SQL Agent go to the backlog; the items already in the backlog stay there.
+
+- **Triaged 2026-12-22** (D015): Slates 7 and 8 stay, without the connection import; the leftovers and part of the gap table are kept; the backlog is declined. The Aspen project "CSW" tracks the work items.
 
 ## 6. Not taking
 
