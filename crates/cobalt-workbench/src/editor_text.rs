@@ -182,6 +182,21 @@ impl EditorTab {
             Syntax::Sql
         }
     }
+
+    /// Notebook cell `i`'s syntax: Spark SQL on the Spark kernel, else the connection's SQL.
+    pub fn cell_syntax(&self, i: usize) -> Syntax {
+        use cobalt_notebook::{CellKind, CellLanguage};
+        let Some(nb) = self.notebook.as_deref() else { return Syntax::Plain };
+        match nb.nb.cells.get(i) {
+            Some(c) if c.kind == CellKind::Code => match nb.nb.cell_language(c) {
+                CellLanguage::Sql if nb.kernel == crate::state::NotebookKernel::Spark => Syntax::SparkSql,
+                CellLanguage::Sql => self.syntax(),
+                CellLanguage::Python => Syntax::Python,
+                _ => Syntax::Plain,
+            },
+            _ => Syntax::Plain,
+        }
+    }
 }
 
 #[cfg(test)]

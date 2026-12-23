@@ -1,4 +1,4 @@
-//! The query editor's own keys that GPUI's editor lacks, done the way the egui editor does them
+//! The code editors' own keys (query tabs and notebook cells) that GPUI's editor lacks, done the way the egui editor does them
 //! (VS Code's keys) over the workbench's editor model (`cobalt_workbench::editor_core`): move,
 //! duplicate and delete lines, Ctrl+D and Ctrl+Shift+L, a cursor at each line end, whole-line
 //! copy, cut and paste, smart Home, Ctrl+Up/Down, Ctrl+Shift+Z, Tab to accept a completion, and
@@ -6,14 +6,63 @@
 //!
 //! The keys are bound in the editor's "Input" context after GPUI's own bindings, so they win over
 //! it at the same depth and over the app's command keys (Ctrl+Shift+L shows Local tables
-//! elsewhere). Only the query editor handles [`Ed`]: in any other text box the action finds no
-//! handler, and GPUI goes on to the next binding for the key. A handler that leaves a key to the
-//! editor (Ctrl+C with a selection) propagates it the same way.
+//! elsewhere). Only the query editor and notebook cells handle [`Ed`]: in any other text box the
+//! action finds no handler, and GPUI goes on to the next binding for the key. A handler that
+//! leaves a key to the editor (Ctrl+C with a selection) propagates it the same way.
+//!
+//! Every tab has a query editor, also a notebook, where it is hidden. Keys and commands find the
+//! editor they act on with [`target`], which never answers a hidden one.
 
 use crate::app::CobaltView;
 use cobalt_workbench::editor_core::{self as core, MatchMode, Sel};
 use gpui_kit::component::input::{EditorState, TabSize};
+use cobalt_core::TabId;
+use cobalt_workbench::state::AppState;
 use gpui_kit::*;
+
+/// A code editor: a tab's query editor, or a notebook tab's cell (by cell id).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EditorKey {
+    pub tab: TabId,
+    pub cell: Option<String>,
+}
+
+impl EditorKey {
+    pub fn tab(tab: TabId) -> Self {
+        Self { tab, cell: None }
+    }
+
+    /// The workbench's state for this editor.
+    pub fn state<'a>(&self, s: &'a mut AppState) -> Option<&'a mut cobalt_workbench::state::EditorState> {
+        let t = s.tabs.iter_mut().find(|t| t.id == self.tab)?;
+        match &self.cell {
+            None => Some(&mut t.editor),
+            Some(id) => t.notebook.as_deref_mut()?.cells.iter_mut().find(|c| c.id == *id).map(|c| &mut c.editor),
+        }
+    }
+}
+
+/// The editor a key or an editor command acts on.
+pub struct Target {
+    pub key: EditorKey,
+    pub editor: Entity<EditorState>,
+    /// The editor's language: `sql`, `python`, `scala`, `r`, `markdown` or `text`.
+    pub lang: &'static str,
+}
+
+/// The active tab's editor. In a notebook that is the cell with the keyboard, else the selected
+/// cell when its editor shows (a command from the menu or the palette). None on a tab without one.
+pub fn target(v: &CobaltView, window: &Window, cx: &App) -> Option<Target> {
+    let t = &v.wb.state.tabs[v.active_index()?];
+    if t.is_notebook() {
+        return v.pages_ui.cell_target(t, window, cx);
+    }
+    if t.is_explore() || t.is_dashboard() {
+        return None;
+    }
+    let lang = if t.syntax() == cobalt_workbench::editor_text::Syntax::Python { "python" } else { "sql" };
+    Some(Target { key: EditorKey::tab(t.id), editor: v.tabs.get(&t.id)?.editor.clone(), lang })
+}
 
 /// An editor key.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,20 +133,20 @@ pub fn bind(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("ctrl-shift-z", gpui_kit::component::input::Redo, Some(INPUT))]);
 }
 
-/// Run an editor key on the active tab's editor.
+/// Run an editor key on the editor in use.
 pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<CobaltView>) {
     use EdOp::*;
+    let Some(on) = target(v, window, cx) else { return cx.propagate() };
     if matches!(op, AcceptCompletion | PreviousStop | LeaveSnippet) {
-        let editor = v.active_index().and_then(|i| v.tabs.get(&v.wb.state.tabs[i].id)).map(|ui| ui.editor.clone());
-        let list_open = editor.is_some_and(|e| { let m = e.read(cx).completion_menu_state(); m.open && !m.items.is_empty() });
+        let list_open = list_open(&on.editor, cx);
         let done = match op {
             // the list open: do what Enter does there (insert the item)
             AcceptCompletion if list_open => {
                 window.dispatch_action(Box::new(gpui_kit::component::input::Enter { secondary: false, shift: false }), cx);
                 true
             }
-            LeaveSnippet => !list_open && crate::completion::leave_snippet(v),
-            _ => crate::completion::step_snippet(v, op == PreviousStop, cx),
+            LeaveSnippet => !list_open && crate::completion::leave_snippet(v, &on),
+            _ => crate::completion::step_snippet(v, &on, op == PreviousStop, cx),
         };
         // else the editor's own Tab, Shift+Tab or Escape
         if !done {
@@ -105,10 +154,8 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
         }
         return;
     }
-    v.pull_editors(cx);
-    let Some(i) = v.active_index() else { return cx.propagate() };
-    let cursors = v.wb.state.tabs[i].editor.cursors.clone();
-    let text = v.wb.state.tabs[i].text.clone();
+    let text = on.editor.read(cx).value().to_string();
+    let cursors = crate::app::cursors_of(&text, &on.editor.read(cx).selections());
     match op {
         MoveLines { down } => v.edit_active(window, cx, |t, c| core::move_lines(t, c, down)),
         DuplicateLines { down } => v.edit_active(window, cx, |t, c| core::duplicate_lines(t, c, down)),
@@ -180,6 +227,12 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
     }
 }
 
+/// The completion list is open with something to accept.
+pub fn list_open(e: &Entity<EditorState>, cx: &App) -> bool {
+    let m = e.read(cx).completion_menu_state();
+    m.open && !m.items.is_empty()
+}
+
 /// Settings › Appearance › Editor font size, for the query editor and notebook cells.
 pub fn font_size(s: &cobalt_core::Settings) -> Pixels {
     px(s.appearance.editor_font_size.clamp(9.0, 32.0) * s.appearance.ui_scale.clamp(0.5, 3.0))
@@ -215,9 +268,7 @@ fn surround(v: &mut CobaltView, ch: char, window: &mut Window, cx: &mut Context<
     if !v.wb.settings.editor.auto_surround {
         return false;
     }
-    let query = v.active_index().and_then(|i| v.tabs.get(&v.wb.state.tabs[i].id)).map(|ui| ui.editor.clone());
-    let editor = query.into_iter().chain(v.pages_ui.cell_editors()).find(|e| e.read(cx).focus_handle(cx).is_focused(window));
-    let Some(editor) = editor else { return false };
+    let Some(editor) = target(v, window, cx).map(|t| t.editor).filter(|e| e.read(cx).focus_handle(cx).is_focused(window)) else { return false };
     editor.update(cx, |e, cx| {
         let sels = e.selections();
         if sels.iter().all(|(r, _)| r.is_empty()) {
@@ -235,14 +286,15 @@ fn surround(v: &mut CobaltView, ch: char, window: &mut Window, cx: &mut Context<
     })
 }
 
-/// The editor settings (tab size, spaces, word wrap, closing brackets) on a new editor.
-pub fn configure(e: EditorState, s: &cobalt_core::EditorSettings) -> EditorState {
-    e.tab_size(TabSize { tab_size: s.tab_size.max(1) as usize, hard_tabs: !s.insert_spaces }).soft_wrap(s.word_wrap).auto_close(s.auto_close_brackets)
+/// The editor settings (tab size, spaces, closing brackets) on a new editor. `wrap` is the word
+/// wrap setting for a query editor; a cell is as tall as its lines, so a code cell never wraps.
+pub fn configure(e: EditorState, s: &cobalt_core::EditorSettings, wrap: bool) -> EditorState {
+    e.tab_size(TabSize { tab_size: s.tab_size.max(1) as usize, hard_tabs: !s.insert_spaces }).soft_wrap(wrap).auto_close(s.auto_close_brackets)
 }
 
 /// The editor settings on an open editor (after a change in Settings).
-pub fn apply(e: &mut EditorState, s: &cobalt_core::EditorSettings, window: &mut Window, cx: &mut Context<EditorState>) {
+pub fn apply(e: &mut EditorState, s: &cobalt_core::EditorSettings, wrap: bool, window: &mut Window, cx: &mut Context<EditorState>) {
     e.set_tab_size(TabSize { tab_size: s.tab_size.max(1) as usize, hard_tabs: !s.insert_spaces }, cx);
-    e.set_soft_wrap(s.word_wrap, window, cx);
+    e.set_soft_wrap(wrap, window, cx);
     e.set_auto_close(s.auto_close_brackets, window, cx);
 }

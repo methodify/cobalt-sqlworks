@@ -52,6 +52,17 @@
   `"`, or a backtick to put it in a pair, in query editors and notebook cells. The text stays
   selected, so you can wrap it again. To turn this off, clear **Wrap the selection when typing a
   bracket or quote** in the editor settings.
+- **Notebook cells have completion and the editor's keys again.** SQL cells suggest your tables,
+  columns, joins, and values once the notebook is connected, which happens when you first run a
+  cell. In every code cell, you can move, duplicate, and delete lines, select the next match with
+  **Ctrl+D**, and comment lines with **Ctrl+/** (`#` in Python and R cells, `//` in Scala). Tab
+  size, spaces, and closing brackets follow the editor settings. **Escape** closes the completion
+  list or goes back to one cursor before it leaves the cell.
+- **Editor commands in a notebook act on the cell.** **Format Document**, **Uppercase Keywords**,
+  **Find**, and the comment commands went to text the notebook doesn't show. They now work on the
+  cell you're in, or the selected one. A name you insert from a sidebar goes there too.
+- **Typing `%%pyspark` keeps your place.** When a cell's first line changed its language, the cell
+  lost the cursor and its undo history.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21

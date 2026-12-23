@@ -224,7 +224,11 @@ Recorded here as they are made, with the reason.
     set on the query editor and notebook cells, not in the theme, so no other text moves.
     `appearance.ui_font_size`, which nothing read, is gone: UI scale covers it), as was the current-statement
     highlight (w-a871; it and the gutter timings came back on 2026-12-22, in `marks.rs`).
-  - Notebook cells have no completion and none of `editkeys.rs` (w-0739).
+  - Notebook cells had no completion and none of `editkeys.rs` (w-0739). Back since 2026-12-23.
+    Keys, completion, and editor commands find their editor with `editkeys::target`: the query
+    editor or a cell, never the hidden editor a notebook tab also has. Before, **Ctrl+/** or
+    **Format** in a notebook changed that hidden text. A code cell doesn't follow the word wrap
+    setting, because its height comes from its line count. `scripts/gpui-notebook.sh` checks it.
   - Local tabs lost the diff chips and Import into a connection (w-f8de).
   - The completion report (w-1c92), and small losses such as tooltips (w-dd1d).
   - Tab to accept a completion was a port loss too; it came back on 2026-12-22.

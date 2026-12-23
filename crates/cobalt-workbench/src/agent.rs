@@ -123,6 +123,7 @@ pub fn state_json(wb: &Workbench, front: &dyn Front) -> Value {
                     "kind": cell.kind.as_str(),
                     "language": nb.nb.cell_language(cell).label(),
                     "source": cell.source,
+                    "cursors": c.editor.cursors.sels.iter().map(|s| json!([s.anchor, s.head])).collect::<Vec<_>>(),
                     "execution_count": cell.execution_count,
                     "selected": nb.selected == ci,
                     "cell_kernel": if nb.kernel == crate::state::NotebookKernel::Spark { "spark" } else { "connection" },

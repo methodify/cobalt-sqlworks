@@ -118,7 +118,10 @@ fn follow_settings(v: &mut CobaltView, window: &mut Window, cx: &mut Context<Cob
     if v.overlays_ui.applied_editor.is_some_and(|a| a != editor) {
         let es = es.clone();
         for ui in v.tabs.values() {
-            ui.editor.update(cx, |e, cx| crate::editkeys::apply(e, &es, window, cx));
+            ui.editor.update(cx, |e, cx| crate::editkeys::apply(e, &es, es.word_wrap, window, cx));
+        }
+        for (editor, markdown) in v.pages_ui.cell_editors() {
+            editor.update(cx, |e, cx| crate::editkeys::apply(e, &es, markdown, window, cx));
         }
     }
     v.overlays_ui.applied_editor = Some(editor);

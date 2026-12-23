@@ -10,6 +10,7 @@
 use crate::grid::results::chart::{self as results_chart, ChartHost, ChartKey};
 use super::{glyph_button, grid_for, icon_button, icon_tip, item, page_focus, push_grid_cmd, take_grid_cmds, GridKey, Weak};
 use crate::app::CobaltView;
+use crate::editkeys::{EditorKey, Target};
 use crate::keymap::Cmd;
 use crate::kit::{icon, ph};
 use cobalt_core::{RunId, TabId};
@@ -17,11 +18,10 @@ use cobalt_notebook::{CellKind, CellLanguage};
 use cobalt_workbench::actions::ResultsAction;
 use cobalt_workbench::commands::Command;
 use cobalt_workbench::copy::CopyKind;
-use cobalt_workbench::editor_core::{Cursors, Sel};
 use cobalt_workbench::kernel::KernelState;
 use cobalt_workbench::notebook as nbops;
 use cobalt_workbench::ops;
-use cobalt_workbench::state::{fmt_count, AppState, ChartView, Dialog, Loadable, NotebookFabric, NotebookKernel, NotebookLoading, RunMode, RunViewState, Selection, ToastKind};
+use cobalt_workbench::state::{fmt_count, AppState, ChartView, Dialog, Loadable, NotebookFabric, NotebookKernel, NotebookLoading, RunMode, RunViewState, Selection, EditorTab, ToastKind};
 use gpui_kit::component::input::{Editor, EditorState, Enter, Escape};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -57,6 +57,8 @@ struct CellUi {
     editor: Entity<EditorState>,
     /// The text last written into the editor from the state (or read back from it).
     synced: String,
+    /// The selections last read back (byte range, reversed).
+    synced_sels: Vec<(std::ops::Range<usize>, bool)>,
     lang: &'static str,
 }
 
@@ -71,9 +73,9 @@ fn nb_mut(v: &mut CobaltView, idx: usize) -> Option<&mut cobalt_workbench::state
     v.wb.state.tabs.get_mut(idx).and_then(|t| t.notebook.as_deref_mut())
 }
 
-/// Cell editors into the state: text into `source`, the selection into the cell's cursors
+/// Cell editors into the state: text into `source`, the selections into the cell's cursors
 /// (Run selected code reads them), the focused cell becomes the selected one.
-fn pull(v: &mut CobaltView, window: Option<&Window>, cx: &App) {
+pub(super) fn pull(v: &mut CobaltView, window: Option<&Window>, cx: &App) {
     let CobaltView { wb, pages_ui, .. } = v;
     for t in wb.state.tabs.iter_mut() {
         let tab = t.id;
@@ -87,13 +89,10 @@ fn pull(v: &mut CobaltView, window: Option<&Window>, cx: &App) {
                 nb.nb.cells[i].source = text.clone();
                 nb.dirty = true;
             }
-            let r = e.selected_range();
-            let chars = |b: usize| text.get(..b.min(text.len())).map(|s| s.chars().count()).unwrap_or(0);
-            let (a, b) = (chars(r.start), chars(r.end));
-            if nb.cells[i].editor.cursors.primary() != Sel::range(a, b) {
-                let mut c = Cursors::single(a);
-                c.set_single(Sel::range(a, b));
-                nb.cells[i].editor.cursors = c;
+            let sels = e.selections();
+            if sels != ui.synced_sels {
+                nb.cells[i].editor.cursors = crate::app::cursors_of(&text, &sels);
+                ui.synced_sels = sels;
             }
             if let Some(w) = window {
                 if e.focus_handle(cx).is_focused(w) {
@@ -194,10 +193,10 @@ fn load_workspace(state: &mut AppState, cx: &ops::Ctx, ws: &str) {
 fn sync(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &mut Context<CobaltView>) {
     pull(v, Some(window), cx);
     let tab = v.wb.state.tabs[idx].id;
-    let CobaltView { wb, pages_ui, .. } = v;
+    let CobaltView { wb, pages_ui, completion_ui, .. } = v;
+    let editor_settings = wb.settings.editor.clone();
     let t = &mut wb.state.tabs[idx];
     let Some(nb) = t.notebook.as_deref_mut() else { return };
-    let spark = nb.kernel == NotebookKernel::Spark;
     let ids: HashSet<String> = nb.cells.iter().map(|c| c.id.clone()).collect();
     pages_ui.notebook.cells.retain(|(t, id), _| *t != tab || ids.contains(id));
     let mut focus_now: Option<Entity<EditorState>> = None;
@@ -214,16 +213,23 @@ fn sync(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &mut Context<Co
             "markdown" => "markdown",
             _ => "text",
         };
-        let _ = spark;
         let key = (tab, nb.cells[i].id.clone());
-        let fresh = pages_ui.notebook.cells.get(&key).map(|u| u.lang != lang).unwrap_or(true);
-        if fresh {
+        let md = lang == "markdown";
+        if !pages_ui.notebook.cells.contains_key(&key) {
             let src = cell.source.clone();
-            let md = lang == "markdown";
-            let editor = cx.new(|cx| EditorState::new(window, cx).language(lang).line_number(false).soft_wrap(md).default_value(src.clone()));
-            pages_ui.notebook.cells.insert(key.clone(), CellUi { editor, synced: src, lang });
+            let editor = cx.new(|cx| crate::editkeys::configure(EditorState::new(window, cx).language(lang).line_number(false), &editor_settings, md).default_value(src.clone()));
+            crate::completion::attach(completion_ui, EditorKey { tab, cell: Some(key.1.clone()) }, &editor, cx);
+            pages_ui.notebook.cells.insert(key.clone(), CellUi { editor, synced: src, synced_sels: Vec::new(), lang });
         }
         let ui = pages_ui.notebook.cells.get_mut(&key).unwrap();
+        // typing `%%pyspark` changes the language: the editor keeps its caret and its undo
+        if ui.lang != lang {
+            ui.lang = lang;
+            ui.editor.update(cx, |e, cx| {
+                e.set_highlighter(lang, cx);
+                e.set_soft_wrap(md, window, cx);
+            });
+        }
         if cell.source != ui.synced {
             ui.synced = cell.source.clone();
             let text = cell.source.clone();
@@ -945,6 +951,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
                     .border_color(theme.border)
                     .rounded_sm()
                     .child(Editor::new(&e).text_size(font).h_full().aria_label(format!("cell {n1} editor")))
+                    .on_action(cx.listener(|v, a: &crate::editkeys::Ed, window, cx| crate::editkeys::run(v, a.0, window, cx)))
                     // a lakehouse table or Files/ path (or an object from Servers) lands at the caret
                     .drag_over::<crate::kit::DragText>(move |s, _, _, _| s.bg(hl))
                     .on_drop(move |d: &crate::kit::DragText, window, cx| {
@@ -1212,6 +1219,10 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
             if !in_editor {
                 return;
             }
+            // the editor's own Escape first: close the suggestions, go back to one cursor
+            if ed_for_esc.as_ref().is_some_and(|e| crate::editkeys::list_open(e, cx) || e.read(cx).selections().len() > 1) {
+                return;
+            }
             // Escape leaves the cell editor (command mode); a Markdown cell renders again
             pull(v, None, cx);
             if let Some(nb) = nb_mut(v, idx) {
@@ -1273,7 +1284,21 @@ fn record(view: &cobalt_workbench::state::ResultSetView, fmt: &cobalt_results::C
 }
 
 impl NbUi {
-    pub(super) fn editors(&self) -> Vec<Entity<EditorState>> {
-        self.cells.values().map(|c| c.editor.clone()).collect()
+    pub(super) fn editors(&self) -> Vec<(Entity<EditorState>, bool)> {
+        self.cells.values().map(|c| (c.editor.clone(), c.lang == "markdown")).collect()
+    }
+
+    /// The cell with the keyboard, else the selected one; never a rendered Markdown cell's editor.
+    pub(super) fn target(&self, t: &EditorTab, window: &Window, cx: &App) -> Option<Target> {
+        let nb = t.notebook.as_deref()?;
+        let shown = |i: usize| {
+            let c = nb.cells.get(i)?;
+            if nb.nb.cells.get(i)?.kind == CellKind::Markdown && !c.md_editing {
+                return None;
+            }
+            let ui = self.cells.get(&(t.id, c.id.clone()))?;
+            Some(Target { key: EditorKey { tab: t.id, cell: Some(c.id.clone()) }, editor: ui.editor.clone(), lang: ui.lang })
+        };
+        (0..nb.cells.len()).filter_map(shown).find(|x| x.editor.read(cx).focus_handle(cx).is_focused(window)).or_else(|| shown(nb.selected))
     }
 }

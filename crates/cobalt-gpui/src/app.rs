@@ -468,24 +468,22 @@ impl CobaltView {
                 t.editor.line_count = t.text.matches('\n').count() + 1;
             }
         }
+        crate::pages::pull_cells(self, cx);
     }
 
     /// Run an edit of the workbench's editor model (text plus cursor set, in characters) on the
-    /// active tab's editor: the change goes in as one undoable replacement of the span that
+    /// editor in use (`editkeys::target`: a query editor or a notebook cell): the change goes in as one undoable replacement of the span that
     /// changed (the view keeps its scroll), and the resulting cursors come back.
     pub(crate) fn edit_active(&mut self, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut String, &mut cobalt_workbench::editor_core::Cursors)) {
+        let Some(on) = crate::editkeys::target(self, window, cx) else { return };
+        on.editor.update(cx, |e, cx| {
+            let old = e.value().to_string();
+            let mut text = old.clone();
+            let mut cursors = cursors_of(&old, &e.selections());
+            f(&mut text, &mut cursors);
+            put_edit(e, &old, &text, &cursors, window, cx);
+        });
         self.pull_editors(cx);
-        let Some(i) = self.active_index() else { return };
-        let t = &mut self.wb.state.tabs[i];
-        let Some(ui) = self.tabs.get_mut(&t.id) else { return };
-        let old = t.text.clone();
-        let mut text = old.clone();
-        let mut cursors = t.editor.cursors.clone();
-        f(&mut text, &mut cursors);
-        ui.editor.update(cx, |e, cx| put_edit(e, &old, &text, &cursors, window, cx));
-        ui.synced = text.clone();
-        t.text = text;
-        t.editor.cursors = cursors;
         cx.notify();
     }
 
@@ -501,7 +499,7 @@ impl CobaltView {
             let ui = self.tabs.entry(t.id).or_insert_with(|| {
                 fresh.push(t.id);
                 let text = t.text.clone();
-                let editor = cx.new(|cx| crate::editkeys::configure(EditorState::new(window, cx).language("sql").line_number(true), &editor_settings).default_value(text.clone()));
+                let editor = cx.new(|cx| crate::editkeys::configure(EditorState::new(window, cx).language("sql").line_number(true), &editor_settings, editor_settings.word_wrap).default_value(text.clone()));
                 let g = Grid::default();
                 let queue = g.queue.clone();
                 let grid = cx.new(|cx| TableState::new(g, window, cx).cell_selectable(true).sortable(true));
@@ -532,7 +530,7 @@ impl CobaltView {
         }
         for id in fresh {
             if let Some(editor) = self.tabs.get(&id).map(|u| u.editor.clone()) {
-                crate::completion::attach(self, id, &editor, cx);
+                crate::completion::attach(&mut self.completion_ui, crate::editkeys::EditorKey::tab(id), &editor, cx);
                 // a restored tab's caret
                 if let Some(t) = self.wb.state.tabs.iter().find(|t| t.id == id).filter(|t| t.editor.cursor > 0) {
                     let b = cobalt_workbench::editor_text::char_to_byte(&t.text, t.editor.cursor);
@@ -550,6 +548,16 @@ impl CobaltView {
         let active = self.wb.state.active().map(|t| t.id);
         for t in self.wb.state.tabs.iter_mut() {
             let Some(edit) = t.editor.pending_edit.take() else { continue };
+            // a notebook's own text is hidden: an insert (a name from a tree) goes to the selected cell
+            if t.is_notebook() {
+                if let (PendingEdit::Replace { text, .. }, Some(on)) = (edit, self.pages_ui.cell_target(t, window, cx)) {
+                    on.editor.update(cx, |e, cx| {
+                        e.insert(text, window, cx);
+                        e.focus(window, cx);
+                    });
+                }
+                continue;
+            }
             let Some(ui) = self.tabs.get_mut(&t.id) else { continue };
             // the state's positions are characters; the editor's are UTF-8 bytes
             let byte_at = |text: &str, c: usize| text.char_indices().nth(c).map(|(b, _)| b).unwrap_or(text.len());
@@ -804,7 +812,9 @@ impl CobaltView {
             }
             return;
         };
-        let editor = self.tabs.get(&self.wb.state.tabs[i].id).map(|u| u.editor.clone());
+        // the query editor, or the notebook cell in use; None on a page without an editor
+        let on = crate::editkeys::target(self, window, cx);
+        let lang = on.as_ref().map(|t| t.lang).unwrap_or("");
         match cmd {
             Command::Quit => {
                 crate::save_window(&self.wb.store, window);
@@ -812,6 +822,9 @@ impl CobaltView {
                 window.remove_window();
             }
             Command::FormatDocument | Command::UppercaseKeywords => {
+                if lang != "sql" {
+                    return;
+                }
                 // the SQL formatter does not know DAX
                 if cmd == Command::FormatDocument && self.wb.state.tabs[i].tabular.is_some() {
                     return;
@@ -821,18 +834,26 @@ impl CobaltView {
                 // one undoable change; the caret stays on its line
                 self.edit_active(window, cx, |text, cursors| {
                     let line = text.chars().take(cursors.primary().head).filter(|c| *c == '\n').count();
-                    *text = if cmd == Command::FormatDocument { cobalt_sql::format::format(text, &opts) } else { cobalt_sql::casing::uppercase_keywords(text) };
+                    // a cell's `%%sql` line stays as it is
+                    let start = text.len() - text.trim_start().len();
+                    let sql = if text[start..].starts_with("%%") { text[start..].find('\n').map_or(text.len(), |n| start + n + 1) } else { 0 };
+                    let (magic, sql) = text.split_at(sql);
+                    *text = format!("{magic}{}", if cmd == Command::FormatDocument { cobalt_sql::format::format(sql, &opts) } else { cobalt_sql::casing::uppercase_keywords(sql) });
                     let at = text.split_inclusive('\n').take(line).map(|l| l.chars().count()).sum::<usize>();
                     cursors.set_single(cobalt_workbench::editor_core::Sel::cursor(at));
                 });
             }
             Command::Find | Command::Replace => {
-                if let Some(e) = editor {
-                    e.update(cx, |e, cx| e.focus(window, cx));
+                if let Some(on) = on {
+                    on.editor.update(cx, |e, cx| e.focus(window, cx));
                     window.dispatch_action(Box::new(gpui_kit::component::input::Search), cx);
                 }
             }
             Command::FocusEditorOrResults => {
+                let t = &self.wb.state.tabs[i];
+                if t.is_notebook() || t.is_explore() || t.is_dashboard() {
+                    return self.focus_editor(window, cx);
+                }
                 let in_grid = self.tabs.get(&self.wb.state.tabs[i].id).map(|u| u.grid.read(cx).focus_handle(cx).is_focused(window)).unwrap_or(false);
                 if in_grid {
                     self.focus_editor(window, cx);
@@ -843,12 +864,17 @@ impl CobaltView {
             }
             // the editor's own keys do these while it has focus
             Command::TriggerCompletion => crate::completion::trigger(self, window, cx),
-            Command::SaveCompletionReport => crate::completion::save_report(self),
+            Command::SaveCompletionReport => crate::completion::save_report(self, window, cx),
             Command::ToggleLineComment => {
-                let marker = if self.wb.state.tabs[i].syntax() == cobalt_workbench::editor_text::Syntax::Python { "#" } else { "--" };
+                let marker = match lang {
+                    "sql" => "--",
+                    "python" | "r" => "#",
+                    "scala" => "//",
+                    _ => return,
+                };
                 self.edit_active(window, cx, |text, cursors| cobalt_workbench::editor_core::toggle_line_comment(text, cursors, marker));
             }
-            Command::ToggleBlockComment => self.edit_active(window, cx, cobalt_workbench::editor_core::toggle_block_comment),
+            Command::ToggleBlockComment if matches!(lang, "sql" | "scala") => self.edit_active(window, cx, cobalt_workbench::editor_core::toggle_block_comment),
             // the palette in line mode (VS Code's Ctrl+G)
             Command::GoToLine => {
                 self.wb.state.palette_query = ":".into();

@@ -77,6 +77,11 @@ pub fn focus(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVie
     window.focus(&f, cx);
 }
 
+/// Notebook cell editors into the state (part of `CobaltView::pull_editors`).
+pub(crate) fn pull_cells(v: &mut CobaltView, cx: &App) {
+    notebook::pull(v, None, cx);
+}
+
 /// Drop the widgets of closed tabs, and the grids the shown tab no longer has.
 fn prune(v: &mut CobaltView, shown: TabId) {
     let ids: HashSet<TabId> = v.wb.state.tabs.iter().map(|t| t.id).collect();
@@ -164,8 +169,13 @@ pub(crate) fn fmt_age(s: u64) -> String {
 }
 
 impl State {
-    /// The open notebooks' cell editors.
-    pub(crate) fn cell_editors(&self) -> Vec<Entity<gpui_kit::component::input::EditorState>> {
+    /// The open notebooks' cell editors, and whether each is a Markdown cell's.
+    pub(crate) fn cell_editors(&self) -> Vec<(Entity<gpui_kit::component::input::EditorState>, bool)> {
         self.notebook.editors()
+    }
+
+    /// The cell editor that keys and commands act on in notebook tab `t` (`editkeys::target`).
+    pub(crate) fn cell_target(&self, t: &cobalt_workbench::state::EditorTab, window: &Window, cx: &App) -> Option<crate::editkeys::Target> {
+        self.notebook.target(t, window, cx)
     }
 }

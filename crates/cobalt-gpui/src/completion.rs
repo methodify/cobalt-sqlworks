@@ -1,5 +1,6 @@
 //! Editor completion: a gpui-kit `CompletionProvider` over `cobalt_sql::completion` (and DAX),
-//! fed with each tab's catalog, databases, dialect and snippets.
+//! fed with each tab's catalog, databases, dialect and snippets. A notebook's cells each have
+//! their own provider and list, over the notebook's connection.
 //!
 //! The provider runs inside the editor entity and can't reach `AppState`, so `refresh` copies
 //! what it needs into `Shared` (only when something changed) and carries its asks back: the
@@ -11,7 +12,7 @@
 //! walk the stops (`step_snippet`) until the last one, Escape, or the caret leaves them.
 
 use crate::app::CobaltView;
-use cobalt_core::TabId;
+use crate::editkeys::{EditorKey, Target};
 use cobalt_sql::completion::{CompletionKind, ValueColumn};
 use cobalt_workbench::editor_core::SnippetSession;
 use cobalt_workbench::editor_text::{CompletionReport, Syntax, COMPLETION_OPTIONS, USER_SNIPPETS};
@@ -26,7 +27,7 @@ use std::sync::Arc;
 /// Items per list, as in the egui editor.
 const MAX_ITEMS: usize = 60;
 
-/// What changed decides whether `refresh` copies a tab's inputs again.
+/// What changed decides whether `refresh` copies an editor's inputs again.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Sig {
     syntax: Option<Syntax>,
@@ -49,9 +50,9 @@ struct SnippetCandidate {
     stops: Vec<(usize, usize)>,
 }
 
-/// One tab's completion inputs, plus what the provider asks of the app.
+/// One editor's completion inputs, plus what the provider asks of the app.
 #[derive(Default)]
-struct TabData {
+struct EditorData {
     sig: Sig,
     syntax: Syntax,
     catalog: Option<Arc<cobalt_core::DatabaseCatalog>>,
@@ -75,32 +76,29 @@ struct TabData {
 struct Shared {
     /// Settings › Editor: suggestions on, and opening while typing.
     on_type: bool,
-    tabs: HashMap<TabId, TabData>,
+    editors: HashMap<EditorKey, EditorData>,
 }
 
 /// Shared state the providers read (filled by `refresh`).
 #[derive(Default)]
 pub struct State {
     shared: Rc<RefCell<Shared>>,
-    editors: HashMap<TabId, WeakEntity<EditorState>>,
+    editors: HashMap<EditorKey, WeakEntity<EditorState>>,
 }
 
-/// A new editor was made for tab `tab`: give it a completion provider.
-pub fn attach(v: &mut CobaltView, tab: TabId, editor: &Entity<EditorState>, cx: &mut Context<CobaltView>) {
-    let st = &mut v.completion_ui;
-    st.shared.borrow_mut().tabs.entry(tab).or_default();
-    st.editors.insert(tab, editor.downgrade());
-    let provider = Provider { tab, shared: st.shared.clone() };
+/// A new editor was made for `key`: give it a completion provider.
+pub fn attach(st: &mut State, key: EditorKey, editor: &Entity<EditorState>, cx: &mut Context<CobaltView>) {
+    st.shared.borrow_mut().editors.insert(key.clone(), EditorData::default());
+    st.editors.insert(key.clone(), editor.downgrade());
+    let provider = Provider { key, shared: st.shared.clone() };
     editor.update(cx, |state, _| state.lsp_mut().completion_provider = Some(Rc::new(provider)));
 }
 
-/// Ctrl+Space (`Command::TriggerCompletion`): open the list at the active editor's caret,
+/// Ctrl+Space (`Command::TriggerCompletion`): open the list at the caret of the editor in use,
 /// whatever is before it.
 pub fn trigger(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) {
-    let Some(i) = v.active_index() else { return };
-    let id = v.wb.state.tabs[i].id;
-    let Some(ed) = v.completion_ui.editors.get(&id).and_then(|w| w.upgrade()) else { return };
-    ed.update(cx, |s, cx| s.show_completions(window, cx));
+    let Some(on) = crate::editkeys::target(v, window, cx) else { return };
+    on.editor.update(cx, |s, cx| s.show_completions(window, cx));
 }
 
 /// Close every open list: a dialog opened, and the list would draw over it.
@@ -112,12 +110,12 @@ pub fn dismiss(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
     }
 }
 
-/// `Command::SaveCompletionReport`: write the active tab's last list to a JSON test case and say
+/// `Command::SaveCompletionReport`: write the last list of the editor in use to a JSON test case and say
 /// where. gpui-component's list has no footer for this, and opening a menu or the palette closes
 /// the list, so the provider keeps the last one.
-pub fn save_report(v: &mut CobaltView) {
+pub fn save_report(v: &mut CobaltView, window: &Window, cx: &App) {
     use cobalt_workbench::state::ToastKind;
-    let last = v.active_index().and_then(|i| v.completion_ui.shared.borrow().tabs.get(&v.wb.state.tabs[i].id)?.last_list.clone());
+    let last = crate::editkeys::target(v, window, cx).and_then(|on| v.completion_ui.shared.borrow().editors.get(&on.key)?.last_list.clone());
     let dir = cobalt_workbench::editor_text::REPORT_DIR.read().ok().and_then(|d| d.clone());
     let toast = match (last, dir) {
         (None, _) => (ToastKind::Info, "No suggestions to save yet: open the list where it goes wrong, then run this again.".to_string()),
@@ -138,90 +136,98 @@ pub fn refresh(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
     let st = &mut v.completion_ui;
     let mut sh = st.shared.borrow_mut();
     sh.on_type = on_type;
-    let mut reopen: Vec<Entity<EditorState>> = Vec::new();
+    let mut reopen: Vec<(EditorKey, Entity<EditorState>)> = Vec::new();
     for t in v.wb.state.tabs.iter_mut() {
-        let Some(d) = sh.tabs.get_mut(&t.id) else { continue };
-        let syntax = t.syntax();
-        let sig = Sig {
-            syntax: Some(syntax),
-            catalog: t.catalog.as_ref().map(|c| Arc::as_ptr(c) as usize).unwrap_or(0),
-            databases: t.databases.get().map(|d| (d.as_ptr() as usize, d.len())).unwrap_or((0, 0)),
-            model: t.model_catalog.as_ref().map(|c| Arc::as_ptr(c) as usize).unwrap_or(0),
-            dax: t.dax_functions.as_ref().map(|c| Arc::as_ptr(c) as usize).unwrap_or(0),
-            local: t.local.as_ref().map(|l| Arc::as_ptr(&l.functions) as usize).unwrap_or(0),
-            values: t.editor.column_values.len(),
-        };
-        if sig != d.sig {
-            d.sig = sig;
-            d.syntax = syntax;
-            d.catalog = t.catalog.clone();
-            d.databases = t.databases.get().map(|d| d.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
-            d.model = t.model_catalog.clone();
-            d.dax_functions = t.dax_functions.clone();
-            d.local_functions = t.local.as_ref().map(|l| l.functions.clone());
-            d.column_values = t.editor.column_values.clone();
+        // the query editor, or a notebook's cells
+        let mut list = vec![(EditorKey::tab(t.id), t.syntax(), None)];
+        if let Some(nb) = t.notebook.as_deref() {
+            list = nb.cells.iter().enumerate().map(|(i, c)| (EditorKey { tab: t.id, cell: Some(c.id.clone()) }, t.cell_syntax(i), Some(i))).collect();
         }
-        // the provider's ask goes to the workbench (`ops::completion_values` loads it)
-        if let Some(vc) = d.values_request.take() {
-            if !t.editor.values_loading.contains(&vc.key) && !t.editor.column_values.contains_key(&vc.key) {
-                t.editor.values_request = Some(vc);
+        for (key, syntax, cell) in list {
+            // the Spark kernel does not run on the tab's connection
+            let spark_cell = cell.is_some() && syntax == Syntax::SparkSql;
+            let Some(d) = sh.editors.get_mut(&key) else { continue };
+            let sig = Sig {
+                syntax: Some(syntax),
+                catalog: t.catalog.as_ref().map(|c| Arc::as_ptr(c) as usize).unwrap_or(0),
+                databases: t.databases.get().map(|d| (d.as_ptr() as usize, d.len())).unwrap_or((0, 0)),
+                model: t.model_catalog.as_ref().map(|c| Arc::as_ptr(c) as usize).unwrap_or(0),
+                dax: t.dax_functions.as_ref().map(|c| Arc::as_ptr(c) as usize).unwrap_or(0),
+                local: t.local.as_ref().map(|l| Arc::as_ptr(&l.functions) as usize).unwrap_or(0),
+                values: t.editor.column_values.len(),
+            };
+            if sig != d.sig {
+                d.sig = sig;
+                d.syntax = syntax;
+                d.catalog = t.catalog.clone();
+                d.databases = t.databases.get().map(|d| d.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
+                d.model = t.model_catalog.clone();
+                d.dax_functions = t.dax_functions.clone();
+                d.local_functions = t.local.as_ref().map(|l| l.functions.clone());
+                d.column_values = t.editor.column_values.clone();
             }
-        }
-        let ed = st.editors.get(&t.id).and_then(|w| w.upgrade());
-        if let (Some((key, at)), Some(ed)) = (d.values_wait.clone(), ed.as_ref()) {
-            if ed.read(cx).cursor() != at {
-                d.values_wait = None;
-            } else if t.editor.column_values.contains_key(&key) {
-                d.values_wait = None;
-                reopen.push(ed.clone());
+            // the provider's ask goes to the workbench (`ops::completion_values` loads it); the values
+            // belong to the tab's connection, so a notebook's cells share them
+            if let Some(vc) = d.values_request.take().filter(|_| !spark_cell) {
+                if !t.editor.values_loading.contains(&vc.key) && !t.editor.column_values.contains_key(&vc.key) {
+                    t.editor.values_request = Some(vc);
+                }
             }
-        }
-        if let (false, Some(ed)) = (d.snippets.is_empty(), ed.as_ref()) {
-            let s = ed.read(cx);
-            let (len, cur) = (s.text().len(), s.cursor());
-            let landed = d.snippets.iter().find(|c| {
-                len + c.removed == c.len_before + c.expanded.len()
-                    && cur == c.start + c.expanded.len()
-                    && s.text().is_char_boundary(c.start)
-                    && s.text().slice(c.start..cur) == c.expanded
-            });
-            if let Some(c) = landed {
-                let stops: Vec<(usize, usize)> = c.stops.iter().map(|(a, b)| (c.start + a, c.start + b)).collect();
-                let range = stops[0].0..stops[0].1;
-                t.editor.snippet = SnippetSession::new(s.text().to_string(), stops);
-                d.snippets.clear();
-                ed.update(cx, |s, cx| s.set_selected_range(range, cx));
-            } else if d.snippets.first().is_some_and(|c| c.len_before != len) {
-                // the text changed some other way: that list is gone
-                d.snippets.clear();
+            let ed = st.editors.get(&key).and_then(|w| w.upgrade());
+            if let (Some((wanted, at)), Some(ed)) = (d.values_wait.clone(), ed.as_ref()) {
+                if ed.read(cx).cursor() != at {
+                    d.values_wait = None;
+                } else if t.editor.column_values.contains_key(&wanted) {
+                    d.values_wait = None;
+                    reopen.push((key.clone(), ed.clone()));
+                }
             }
-        }
-        if let Some(ed) = ed.as_ref() {
-            follow_snippet(&mut t.editor.snippet, ed, cx);
+            let snippet = match cell {
+                None => &mut t.editor.snippet,
+                Some(i) => &mut t.notebook.as_deref_mut().unwrap().cells[i].editor.snippet,
+            };
+            if let (false, Some(ed)) = (d.snippets.is_empty(), ed.as_ref()) {
+                let s = ed.read(cx);
+                let (len, cur) = (s.text().len(), s.cursor());
+                let landed = d.snippets.iter().find(|c| {
+                    len + c.removed == c.len_before + c.expanded.len()
+                        && cur == c.start + c.expanded.len()
+                        && s.text().is_char_boundary(c.start)
+                        && s.text().slice(c.start..cur) == c.expanded
+                });
+                if let Some(c) = landed {
+                    let stops: Vec<(usize, usize)> = c.stops.iter().map(|(a, b)| (c.start + a, c.start + b)).collect();
+                    let range = stops[0].0..stops[0].1;
+                    *snippet = SnippetSession::new(s.text().to_string(), stops);
+                    d.snippets.clear();
+                    ed.update(cx, |s, cx| s.set_selected_range(range, cx));
+                } else if d.snippets.first().is_some_and(|c| c.len_before != len) {
+                    // the text changed some other way: that list is gone
+                    d.snippets.clear();
+                }
+            }
+            if let Some(ed) = ed.as_ref() {
+                follow_snippet(snippet, ed, cx);
+            }
         }
     }
-    // forget closed tabs
-    if sh.tabs.len() > v.wb.state.tabs.len() {
-        let open: std::collections::HashSet<TabId> = v.wb.state.tabs.iter().map(|t| t.id).collect();
-        sh.tabs.retain(|k, _| open.contains(k));
-        st.editors.retain(|k, _| open.contains(k));
+    // forget the editors of closed tabs and deleted cells
+    st.editors.retain(|_, w| w.upgrade().is_some());
+    if sh.editors.len() > st.editors.len() {
+        sh.editors.retain(|k, _| st.editors.contains_key(k));
     }
     drop(sh);
     // values arrived for the list we were waiting on: show it again (joins / values only)
     if !reopen.is_empty() {
         let Some(win) = cx.active_window() else { return };
         let shared = st.shared.clone();
-        let tabs: Vec<(TabId, Entity<EditorState>)> = reopen
-            .into_iter()
-            .filter_map(|ed| st.editors.iter().find(|(_, w)| w.upgrade().as_ref() == Some(&ed)).map(|(k, _)| (*k, ed)))
-            .collect();
         cx.defer(move |cx| {
             let _ = win.update(cx, |_, window, cx| {
-                for (tab, ed) in tabs {
+                for (key, ed) in reopen {
                     if !ed.read(cx).focus_handle(cx).is_focused(window) {
                         continue;
                     }
-                    if let Some(d) = shared.borrow_mut().tabs.get_mut(&tab) {
+                    if let Some(d) = shared.borrow_mut().editors.get_mut(&key) {
                         d.data_only_next = true;
                     }
                     ed.update(cx, |s, cx| s.show_completions(window, cx));
@@ -241,30 +247,28 @@ fn follow_snippet(snippet: &mut Option<SnippetSession>, ed: &Entity<EditorState>
     }
 }
 
-/// Tab (or Shift+Tab, `back`) in the active editor: select the next stop of the snippet the caret
+/// Tab (or Shift+Tab, `back`) in an editor: select the next stop of the snippet the caret
 /// is in. False when it isn't in one. The last stop ends the snippet, so Tab indents from there.
-pub fn step_snippet(v: &mut CobaltView, back: bool, cx: &mut Context<CobaltView>) -> bool {
-    let Some(i) = v.active_index() else { return false };
-    let t = &mut v.wb.state.tabs[i];
-    let Some(ed) = v.completion_ui.editors.get(&t.id).and_then(|w| w.upgrade()) else { return false };
-    follow_snippet(&mut t.editor.snippet, &ed, cx);
-    let Some(s) = t.editor.snippet.as_mut() else { return false };
+pub fn step_snippet(v: &mut CobaltView, on: &Target, back: bool, cx: &mut Context<CobaltView>) -> bool {
+    let Some(st) = on.key.state(&mut v.wb.state) else { return false };
+    follow_snippet(&mut st.snippet, &on.editor, cx);
+    let Some(s) = st.snippet.as_mut() else { return false };
     if let Some((a, b)) = s.step(back) {
         if s.at_end() {
-            t.editor.snippet = None;
+            st.snippet = None;
         }
-        ed.update(cx, |e, cx| e.set_selected_range(a..b, cx));
+        on.editor.update(cx, |e, cx| e.set_selected_range(a..b, cx));
     }
     true
 }
 
-/// Escape in the active editor: leave the snippet, with the caret where it is. False without one.
-pub fn leave_snippet(v: &mut CobaltView) -> bool {
-    v.active_index().is_some_and(|i| v.wb.state.tabs[i].editor.snippet.take().is_some())
+/// Escape in an editor: leave the snippet, with the caret where it is. False without one.
+pub fn leave_snippet(v: &mut CobaltView, on: &Target) -> bool {
+    on.key.state(&mut v.wb.state).is_some_and(|st| st.snippet.take().is_some())
 }
 
 struct Provider {
-    tab: TabId,
+    key: EditorKey,
     shared: Rc<RefCell<Shared>>,
 }
 
@@ -275,7 +279,11 @@ fn empty() -> Task<Result<CompletionResponse>> {
 impl CompletionProvider for Provider {
     fn completions(&self, rope: &Rope, offset: usize, trigger: lsp_types::CompletionContext, _: &mut Window, _: &mut App) -> Task<Result<CompletionResponse>> {
         let mut sh = self.shared.borrow_mut();
-        let Some(d) = sh.tabs.get_mut(&self.tab) else { return empty() };
+        let Some(d) = sh.editors.get_mut(&self.key) else { return empty() };
+        // a Python or Markdown cell has nothing to offer, not even on Ctrl+Space
+        if !d.syntax.is_sql() && d.syntax != Syntax::Dax {
+            return empty();
+        }
         let text = rope.to_string();
         let mut cursor = offset.min(text.len());
         while !text.is_char_boundary(cursor) {
@@ -372,7 +380,7 @@ impl CompletionProvider for Provider {
         // typed characters only (not pastes); `completions` decides whether a list opens, and
         // an empty answer closes one that is open
         let sh = self.shared.borrow();
-        sh.on_type && new_text.chars().count() == 1 && sh.tabs.get(&self.tab).is_some_and(|d| d.syntax.is_sql())
+        sh.on_type && new_text.chars().count() == 1 && sh.editors.get(&self.key).is_some_and(|d| d.syntax.is_sql())
     }
 }
 
