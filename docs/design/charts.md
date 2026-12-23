@@ -90,6 +90,11 @@ legend entries toggle series; drag to zoom, double-click to reset (egui_plot def
 clicking a bar or point selects the matching rows in the grid when the chart has no
 aggregation, else selects the first row of that X — enough to answer "which rows is that?".
 
+**Donut and SVG (w-441a, 2026-12-23).** **Pie** is solid and **Donut** has a hole. The hole shows the
+total when the values add up (sum, count, or every row). **Save SVG…** writes the document that the PNG
+export already made, at its size on screen and in the theme's colours. The agent verb
+`chart_save {path, set?}` writes either format without the file dialog.
+
 **Copy image / Save as PNG.** The chart rect is read from the next frame's screenshot and
 written as PNG to the clipboard (`arboard` already carries images? to check; else a temp file
 and the file path on the clipboard) or to a file via Export. The same path feeds the notebook's

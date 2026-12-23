@@ -780,7 +780,7 @@ pub fn complete(line: &str, columns: &[String]) -> Option<(usize, Vec<Suggestion
     let starts = |v: Vec<Suggestion>| -> Vec<Suggestion> { v.into_iter().filter(|(l, _, _)| l.starts_with(&p)).collect() };
     Some((word_start, match verb.as_str() {
         "chart" => {
-            let mut v = simple(&["bar", "line", "area", "scatter", "pie", "histogram", "stacked", "horizontal"], "Chart");
+            let mut v = simple(&["bar", "line", "area", "scatter", "pie", "donut", "histogram", "stacked", "horizontal"], "Chart");
             v.extend(["x=", "y=", "agg=", "top=", "bins=", "set="].iter().map(|k| (k.to_string(), k.to_string(), "Key")));
             starts(v)
         }
@@ -811,6 +811,14 @@ mod tests {
         assert!(s.stacked);
         let line = v.to_line(1);
         assert_eq!(parse_line(&line).unwrap().0, v, "{line}");
+        // every kind
+        for kind in ChartKind::ALL {
+            let v = Verb::Chart(ChartSpec { kind, x: Some("Region".into()), y: vec!["Sales".into()], ..Default::default() });
+            assert_eq!(v.to_line(1), format!("-- cobalt chart {} x=Region y=Sales", kind.key()));
+            assert_eq!(parse_line(&v.to_line(1)).unwrap(), (v, 1));
+        }
+        let Verb::Chart(s) = parse_line("-- cobalt chart doughnut").unwrap().0 else { panic!() };
+        assert_eq!(s.kind, ChartKind::Donut);
         // names with spaces are quoted
         let v = Verb::Chart(ChartSpec { kind: ChartKind::Line, x: Some("Order Date".into()), y: vec!["Total Due".into()], ..Default::default() });
         let line = v.to_line(2);

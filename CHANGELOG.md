@@ -94,6 +94,11 @@
   each id. Type a name to find its id. This works for a column with a foreign key to a table that has
   a name-like column, on SQL Server, PostgreSQL, SQLite, and DuckDB. To turn it off, clear **Show
   names beside foreign-key values** in the editor settings.
+- **Donut charts.** A chart can be a **Donut**, with the total in the middle. **Pie** used to have a
+  hole and is now solid, so a pie you saved before looks different. For the old look, choose
+  **Donut**. In a script, write `-- cobalt chart donut`.
+- **Save a chart as SVG.** Choose **Save SVG…** above a chart for a picture that stays sharp at any
+  size and that you can edit in a drawing program.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21

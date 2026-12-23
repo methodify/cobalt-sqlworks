@@ -73,5 +73,32 @@ query "select v from (values ('apple')) t(v) where 1 = 0"
 key '{"key":"F","ctrl":true,"shift":true}'; key '{"key":"F","ctrl":true}'
 check "With no rows, Ctrl+F still stays in the results" "$(found) $(edits)" "- 0 0 $((n + 1))"
 
+# ---- charts: the donut, its directive both ways, and the picture files
+uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
+click() {
+  local cx cy
+  read -r cx cy < <(uia find "$1" | python -c 'import json,sys
+r = json.load(sys.stdin)["elements"][0]["rect"]
+print(r[0] + r[2] // 2, r[1] + r[3] // 2)' 2>/dev/null | tr -d '\r')
+  if [ -n "${cy:-}" ]; then A pointer --args "{\"action\":\"click\",\"x\":$cx,\"y\":$cy,\"screen\":true}" >/dev/null; sleep 0.8; else echo "  (nothing matches $1)"; fi
+}
+count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))' | tr -d '\r'; }
+query "$(printf -- '-- cobalt chart donut x=v y=n\nselect v, n from (values (%sapple%s, 1), (%spear%s, 2), (%splum%s, 5)) t(v, n)' "'" "'" "'" "'" "'" "'")"
+sleep 0.6
+check "A donut directive draws a donut" "$(count 'name=chart donut · 3 points')" "1"
+click "name=chart kind pie"; sleep 0.8
+check "Picking Pie rewrites the directive" "$(val 't["text"].splitlines()[0]') $(count 'name=chart pie · 3 points')" "-- cobalt chart pie x=v y=n 1"
+click "name=chart kind donut"; sleep 0.8
+check "... and Donut writes it back" "$(val 't["text"].splitlines()[0]')" "-- cobalt chart donut x=v y=n"
+check "The strip has Save PNG and Save SVG" "$(count 'name=chart save png') $(count 'name=chart save svg')" "1 1"
+out="$(cygpath -m "$PWD/target")/gpui-chart"; rm -f "$out.svg" "$out.png"
+A chart_save --args "{\"path\":\"$out.svg\"}" >/dev/null; A chart_save --args "{\"path\":\"$out.png\"}" >/dev/null; sleep 1.5
+check "Both files are written" "$(python - "$out" <<'PY'
+import sys, xml.etree.ElementTree as E
+r = E.parse(sys.argv[1] + ".svg").getroot(); ns = "{http://www.w3.org/2000/svg}"
+print(r.tag == ns + "svg", len(r.findall(".//" + ns + "polygon")), "8" in [t.text for t in r.iter(ns + "text")], open(sys.argv[1] + ".png", "rb").read(4) == b"\x89PNG")
+PY
+)" "True 3 True True"
+
 echo "$fails failed"
 exit $((fails > 0))

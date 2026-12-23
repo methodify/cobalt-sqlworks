@@ -227,6 +227,17 @@ impl CobaltView {
                         }
                         Err(m) => ActionResult::BadArgs(m),
                     },
+                    // {path, set?}: the chart in view to a .png or .svg file, without the file dialog
+                    "chart_save" => {
+                        let arg = |k: &str| args.as_ref().and_then(|a| a.get(k));
+                        match arg("path").and_then(|p| p.as_str()) {
+                            None => ActionResult::BadArgs("path is required".into()),
+                            Some(p) => {
+                                let set = arg("set").and_then(|s| s.as_u64()).unwrap_or(0) as usize;
+                                if crate::grid::results::chart::save_to(self, set, p.into(), cx) { ActionResult::ok() } else { ActionResult::Rejected("no chart in view".into()) }
+                            }
+                        }
+                    }
                     "screenshot" | "paste" | "focus" | "complete" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
                     "password" => {
                         // the masked box hides its value from UI Automation, so agents answer here

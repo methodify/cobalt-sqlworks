@@ -314,7 +314,7 @@ pub fn apply_chart_args(v: &mut crate::state::ResultSetView, args: Option<&Value
     if let Some(k) = arg_str(args, "kind") {
         match cobalt_core::ChartKind::parse(&k) {
             Some(k) => c.spec.kind = k,
-            None => return Err(format!("unknown chart kind {k:?} (bar, histogram, line, area, scatter, pie)")),
+            None => return Err(format!("unknown chart kind {k:?} (bar, histogram, line, area, scatter, pie, donut)")),
         }
     }
     if let Some(x) = args.and_then(|a| a.get("x")) {

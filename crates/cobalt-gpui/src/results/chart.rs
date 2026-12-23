@@ -99,8 +99,8 @@ impl ChartHost {
         }
     }
 
-    /// The file name Save PNG suggests.
-    fn file_name(&self, s: &AppState) -> String {
+    /// The file name Save PNG and Save SVG suggest, without its extension.
+    fn file_stem(&self, s: &AppState) -> String {
         let (tab, extra, set) = match *self {
             ChartHost::Set { idx, set } => (idx, String::new(), set),
             ChartHost::Cell { tab, cell, set } => (tab, format!("-cell{}", cell + 1), set),
@@ -108,7 +108,7 @@ impl ChartHost {
         };
         let title = s.tabs.get(tab).map(|t| t.title.clone()).unwrap_or_else(|| "chart".into());
         let stem = title.trim_end_matches(".sql").trim_end_matches(".ipynb").trim_end_matches(".cobalt-dash.json");
-        format!("{stem}{extra}-chart{}.png", if set > 0 { format!("-{}", set + 1) } else { String::new() })
+        format!("{stem}{extra}-chart{}", if set > 0 { format!("-{}", set + 1) } else { String::new() })
     }
 }
 
@@ -246,7 +246,7 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
                 if k == ChartKind::Scatter && s.agg != Agg::None {
                     s.agg = Agg::None;
                 }
-                if k == ChartKind::Pie && s.agg == Agg::None {
+                if k.is_round() && s.agg == Agg::None {
                     s.agg = Agg::Sum;
                 }
                 if k == ChartKind::Histogram && s.agg == Agg::None {
@@ -325,7 +325,7 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
         }
     }
     if data.as_ref().map(|d| d.x_kind == XKind::Category).unwrap_or(false) {
-        let pie = spec.kind == ChartKind::Pie;
+        let pie = spec.kind.is_round();
         row = row.child(Checkbox::new(("chart-top", set)).label("Top").accessibility_label("chart top").checked(spec.top_n.is_some()).on_click(cx.listener(move |v, on: &bool, _, cx| {
             let on = *on;
             edit_spec(v, host, |s| s.top_n = if on { Some(if pie { 12 } else { 50 }) } else { None });
@@ -398,7 +398,16 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
                 .accessibility_label("chart save png")
                 .tooltip("Write the chart as it is on screen to a PNG file.")
                 .child(h_flex().gap_1().child(crate::kit::icon(ph::FLOPPY_DISK)).child("Save PNG…"))
-                .on_click(cx.listener(move |v, _, _, cx| export(v, host, Export::Save, cx))),
+                .on_click(cx.listener(move |v, _, _, cx| export(v, host, Export::Png, cx))),
+        )
+        .child(
+            Button::new(("chart-save-svg", set))
+                .xsmall()
+                .ghost()
+                .accessibility_label("chart save svg")
+                .tooltip("Write the chart as it is on screen to an SVG file: it stays sharp at any size, and you can edit it in a drawing program.")
+                .child(h_flex().gap_1().child(crate::kit::icon(ph::FILE_SVG)).child("Save SVG…"))
+                .on_click(cx.listener(move |v, _, _, cx| export(v, host, Export::Svg, cx))),
         )
         .child(super::icon_button(("chart-close", set), ph::X, if matches!(host, ChartHost::Tile { .. }) { "Hide the chart settings" } else { "Back to the grid" }, "chart close").on_click(cx.listener(move |v, _, _, cx| {
             match host {
@@ -420,7 +429,7 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
 }
 
 // ---------------------------------------------------------------------------------------------
-// Copy image and Save PNG
+// Copy image, Save PNG and Save SVG
 // ---------------------------------------------------------------------------------------------
 
 /// The picture's scale over the on-screen size.
@@ -432,7 +441,9 @@ enum Export {
     /// The clipboard.
     Copy,
     /// A PNG file.
-    Save,
+    Png,
+    /// An SVG file.
+    Svg,
     /// The notebook cell's outputs (written when the notebook is saved).
     Keep,
 }
@@ -443,42 +454,25 @@ enum Export {
 fn export(v: &mut CobaltView, host: ChartHost, what: Export, cx: &mut Context<CobaltView>) {
     let s = &v.wb.state;
     let Some(key) = host.key(s) else { return };
-    let name = host.file_name(s);
-    let Some(c) = host.view(s).and_then(|vw| vw.chart.as_ref()) else { return };
-    let Some(data) = c.data.clone().filter(|d| d.error.is_none() && d.points() > 0) else {
-        v.add_toasts(vec![(ToastKind::Warning, "There is no chart to copy yet.".into())]);
-        cx.notify();
-        return;
-    };
-    let spec = c.spec.clone();
-    let charts = &v.setviews_ui.charts;
-    let win = charts.win(&key, &data);
-    let (w, h) = charts.bounds.get(&key).and_then(|b| b.get()).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).filter(|(w, h)| *w >= 50.0 && *h >= 50.0).unwrap_or((900.0, 480.0));
-    let theme = cx.theme();
-    let colors = Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background };
-    let svg = chart_svg(&data, &spec, win, w, h, colors);
-    let raster = move |cx: &mut AsyncApp| cx.background_executor().spawn(async move { render_png(&svg, IMAGE_SCALE) });
+    let stem = host.file_stem(s);
+    let Some(svg) = picture(v, host, key, cx) else { return };
+    let raster = |svg: String, cx: &mut AsyncApp| cx.background_executor().spawn(async move { render_png(&svg, IMAGE_SCALE) });
     match what {
-        Export::Save => {
+        Export::Png | Export::Svg => {
             let dir = std::env::current_dir().unwrap_or_default();
-            let rx = cx.prompt_for_new_path(&dir, Some(&name));
+            let rx = cx.prompt_for_new_path(&dir, Some(&format!("{stem}.{}", if what == Export::Svg { "svg" } else { "png" })));
             cx.spawn(async move |this, cx| {
-                let Ok(Ok(Some(path))) = rx.await else { return };
-                let result = raster(cx).await.and_then(|(png, _)| std::fs::write(&path, png).map_err(|e| e.to_string()));
-                let toast = match result {
-                    Ok(()) => (ToastKind::Info, format!("Chart saved to {}", path.display())),
-                    Err(e) => (ToastKind::Error, format!("Could not save the chart: {e}")),
-                };
-                let _ = this.update(cx, |v, cx| {
-                    v.add_toasts(vec![toast]);
-                    cx.notify();
-                });
+                let Ok(Ok(Some(mut path))) = rx.await else { return };
+                if path.extension().is_none() {
+                    path.set_extension(if what == Export::Svg { "svg" } else { "png" });
+                }
+                let _ = this.update(cx, |_, cx| write_picture(svg, path, cx));
             })
             .detach();
         }
         Export::Copy => {
             cx.spawn(async move |this, cx| {
-                let result = raster(cx).await;
+                let result = raster(svg, cx).await;
                 let _ = this.update(cx, |v, cx| {
                     let toast = match result {
                         Ok((png, (pw, ph))) => {
@@ -497,7 +491,7 @@ fn export(v: &mut CobaltView, host: ChartHost, what: Export, cx: &mut Context<Co
             let ChartHost::Cell { tab: ti, cell: ci, set } = host else { return };
             let Some((tab, cell_id)) = v.wb.state.tabs.get(ti).and_then(|t| Some((t.id, t.notebook.as_deref()?.cells.get(ci)?.id.clone()))) else { return };
             cx.spawn(async move |this, cx| {
-                let result = raster(cx).await;
+                let result = raster(svg, cx).await;
                 let _ = this.update(cx, |v, cx| {
                     let toast = match result {
                         Ok((png, (pw, ph))) => {
@@ -526,6 +520,55 @@ fn export(v: &mut CobaltView, host: ChartHost, what: Export, cx: &mut Context<Co
     }
 }
 
+/// The chart as SVG, as it is on screen; a toast and `None` when there is nothing to draw.
+fn picture(v: &mut CobaltView, host: ChartHost, key: ChartKey, cx: &mut Context<CobaltView>) -> Option<String> {
+    let c = host.view(&v.wb.state).and_then(|vw| vw.chart.as_ref())?;
+    let Some(data) = c.data.clone().filter(|d| d.error.is_none() && d.points() > 0) else {
+        v.add_toasts(vec![(ToastKind::Warning, "There is no chart to copy or save yet.".into())]);
+        cx.notify();
+        return None;
+    };
+    let charts = &v.setviews_ui.charts;
+    let win = charts.win(&key, &data);
+    let (w, h) = charts.bounds.get(&key).and_then(|b| b.get()).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).filter(|(w, h)| *w >= 50.0 && *h >= 50.0).unwrap_or((900.0, 480.0));
+    let theme = cx.theme();
+    let colors = Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background };
+    Some(chart_svg(&data, &c.spec, win, w, h, colors))
+}
+
+/// Write a chart's SVG to `path`: as it is for `.svg`, else as a PNG, off the UI thread.
+fn write_picture(svg: String, path: std::path::PathBuf, cx: &mut Context<CobaltView>) {
+    cx.spawn(async move |this, cx| {
+        let as_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+        let to = path.clone();
+        let result = cx
+            .background_executor()
+            .spawn(async move {
+                let bytes = if as_svg { svg.into_bytes() } else { render_png(&svg, IMAGE_SCALE)?.0 };
+                std::fs::write(&to, bytes).map_err(|e| e.to_string())
+            })
+            .await;
+        let toast = match result {
+            Ok(()) => (ToastKind::Info, format!("Chart saved to {}", path.display())),
+            Err(e) => (ToastKind::Error, format!("Could not save the chart: {e}")),
+        };
+        let _ = this.update(cx, |v, cx| {
+            v.add_toasts(vec![toast]);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// The agent's `chart_save`: what Save PNG and Save SVG do once a file is picked.
+#[cfg(feature = "agent")]
+pub(crate) fn save_to(v: &mut CobaltView, set: usize, path: std::path::PathBuf, cx: &mut Context<CobaltView>) -> bool {
+    let Some(host) = v.wb.state.active_tab.map(|idx| ChartHost::Set { idx, set }) else { return false };
+    let Some(svg) = host.key(&v.wb.state).and_then(|key| picture(v, host, key, cx)) else { return false };
+    write_picture(svg, path, cx);
+    true
+}
+
 /// The system fonts, loaded once, for the text in chart pictures.
 fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
     static FONTS: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
@@ -549,12 +592,13 @@ fn render_png(svg: &str, scale: f32) -> Result<(Vec<u8>, (u32, u32)), String> {
     Ok((png, (size.width(), size.height())))
 }
 
-/// The chart as an SVG document of `w` × `h` (no hover): the picture Copy image and Save PNG make.
+/// The chart as an SVG document of `w` × `h` (no hover): what Save SVG writes, and the picture
+/// Copy image and Save PNG make.
 fn chart_svg(data: &ChartData, spec: &ChartSpec, win: Option<Win>, w: f32, h: f32, colors: Colors) -> String {
     let mut p = SvgPainter::new(w, h, colors.bg);
     let b = Bounds::new(point(px(0.), px(0.)), size(px(w), px(h)));
-    if spec.kind == ChartKind::Pie {
-        paint_pie(&mut p, b, data, None, colors);
+    if spec.kind.is_round() {
+        paint_pie(&mut p, b, data, spec, None, colors);
     } else {
         paint_plot(&mut p, b, data, spec, win, None, None, colors);
     }
@@ -975,7 +1019,7 @@ impl Painter for SvgPainter {
 fn plot(host: ChartHost, key: ChartKey, data: Arc<ChartData>, spec: ChartSpec, cell: PlotCell, hover: Option<Point<Pixels>>, win: Option<Win>, boxed: Option<(Point<Pixels>, Point<Pixels>)>, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();
     let colors = Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background };
-    let pie = spec.kind == ChartKind::Pie;
+    let pie = spec.kind.is_round();
     let paint_data = data.clone();
     let paint_spec = spec.clone();
     let paint_cell = cell.clone();
@@ -984,8 +1028,8 @@ fn plot(host: ChartHost, key: ChartKey, data: Arc<ChartData>, spec: ChartSpec, c
         move |b, _, window, cx| {
             paint_cell.set(Some(b));
             let mut p = GpuiPainter { window, cx, mask: None };
-            if paint_spec.kind == ChartKind::Pie {
-                paint_pie(&mut p, b, &paint_data, hover, colors);
+            if paint_spec.kind.is_round() {
+                paint_pie(&mut p, b, &paint_data, &paint_spec, hover, colors);
             } else {
                 paint_plot(&mut p, b, &paint_data, &paint_spec, win, hover, boxed, colors);
             }
@@ -1153,8 +1197,8 @@ fn plot(host: ChartHost, key: ChartKey, data: Arc<ChartData>, spec: ChartSpec, c
 
 /// The point (or sector) under a screen position.
 fn hit(b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, win: Option<Win>, p: Point<Pixels>) -> Option<usize> {
-    if spec.kind == ChartKind::Pie {
-        return pie_hit(b, data, p);
+    if spec.kind.is_round() {
+        return pie_hit(b, data, spec.kind, p);
     }
     let g = Geo::new(b, data, spec, win);
     if !g.inside(p) {
@@ -1303,7 +1347,7 @@ fn paint_plot(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &
                 }
             }
         }
-        ChartKind::Pie => {}
+        ChartKind::Pie | ChartKind::Donut => {}
     }
     // a marker on the hovered slot
     if let Some(i) = hovered {
@@ -1349,21 +1393,21 @@ fn paint_plot(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &
     }
 }
 
-/// The donut's centre and radii inside `b`.
-fn pie_geo(b: Bounds<Pixels>) -> (f32, f32, f32, f32, f32) {
+/// The circle's centre, its radius and its hole's (0 for a pie) inside `b`, and the legend's width.
+fn pie_geo(b: Bounds<Pixels>, kind: ChartKind) -> (f32, f32, f32, f32, f32) {
     let (bx, by, bw, bh) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     let legend_w = 220.0f32.min(bw * 0.4);
     let radius = (((bw - legend_w) * 0.5).min(bh * 0.5) - 12.0).max(10.0);
-    (bx + (bw - legend_w) * 0.5, by + bh * 0.5, radius, radius * 0.45, legend_w)
+    (bx + (bw - legend_w) * 0.5, by + bh * 0.5, radius, if kind == ChartKind::Donut { radius * 0.55 } else { 0.0 }, legend_w)
 }
 
-fn pie_hit(b: Bounds<Pixels>, data: &ChartData, p: Point<Pixels>) -> Option<usize> {
+fn pie_hit(b: Bounds<Pixels>, data: &ChartData, kind: ChartKind, p: Point<Pixels>) -> Option<usize> {
     let series = data.series.first()?;
     let total: f64 = series.values.iter().filter(|v| v.is_finite() && **v > 0.0).sum();
     if total <= 0.0 {
         return None;
     }
-    let (cx0, cy0, radius, inner, _) = pie_geo(b);
+    let (cx0, cy0, radius, inner, _) = pie_geo(b, kind);
     let (dx, dy) = (f32::from(p.x) - cx0, f32::from(p.y) - cy0);
     let r = (dx * dx + dy * dy).sqrt();
     if r < inner || r > radius {
@@ -1389,15 +1433,15 @@ fn pie_hit(b: Bounds<Pixels>, data: &ChartData, p: Point<Pixels>) -> Option<usiz
 }
 
 #[allow(clippy::needless_range_loop)]
-fn paint_pie(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, hover: Option<Point<Pixels>>, c: Colors) {
+fn paint_pie(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &ChartSpec, hover: Option<Point<Pixels>>, c: Colors) {
     let Some(series) = data.series.first() else { return };
     let total: f64 = series.values.iter().filter(|v| v.is_finite() && **v > 0.0).sum();
-    let (cx0, cy0, radius, inner, legend_w) = pie_geo(b);
+    let (cx0, cy0, radius, inner, legend_w) = pie_geo(b, spec.kind);
     if total <= 0.0 {
         p.text("No positive values to draw.", cx0, cy0, Align::Center, c.muted, 13.0);
         return;
     }
-    let hovered = hover.and_then(|h| pie_hit(b, data, h));
+    let hovered = hover.and_then(|h| pie_hit(b, data, spec.kind, h));
     let mut angle = -std::f32::consts::FRAC_PI_2;
     let n = series.values.len();
     for i in 0..n {
@@ -1412,7 +1456,10 @@ fn paint_pie(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, hover: O
             let a = angle + sweep * k as f32 / steps as f32;
             pts.push(point(px(cx0 + radius * a.cos()), px(cy0 + radius * a.sin())));
         }
-        for k in (0..=steps).rev() {
+        if inner <= 0.0 {
+            pts.push(point(px(cx0), px(cy0)));
+        }
+        for k in (0..=steps).rev().filter(|_| inner > 0.0) {
             let a = angle + sweep * k as f32 / steps as f32;
             pts.push(point(px(cx0 + inner * a.cos()), px(cy0 + inner * a.sin())));
         }
@@ -1444,8 +1491,20 @@ fn paint_pie(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, hover: O
     }
     if let Some(h) = hovered {
         let v = series.values[h];
-        p.text(&super::clip(&data.x_label(h), 24), cx0, cy0 - 8.0, Align::Center, c.fg, 12.0);
-        p.text(&format!("{} ({:.1}%)", chart::fmt_num(v), v / total * 100.0), cx0, cy0 + 8.0, Align::Center, c.muted, 11.5);
+        let (name, value) = (super::clip(&data.x_label(h), 24), format!("{} ({:.1}%)", chart::fmt_num(v), v / total * 100.0));
+        if inner > 0.0 {
+            p.text(&name, cx0, cy0 - 8.0, Align::Center, c.fg, 12.0);
+            p.text(&value, cx0, cy0 + 8.0, Align::Center, c.muted, 11.5);
+        } else {
+            // over the sectors, so on a background of its own
+            p.rect(cx0 - 80.0, cy0 - 20.0, cx0 + 80.0, cy0 + 20.0, c.bg.opacity(0.92));
+            p.text(&name, cx0, cy0 - 8.0, Align::Center, c.fg, 12.0);
+            p.text(&value, cx0, cy0 + 8.0, Align::Center, c.muted, 11.5);
+        }
+    } else if inner >= 30.0 && matches!(spec.agg, Agg::Sum | Agg::Count | Agg::None) {
+        // a total of averages or of minimums would mean nothing
+        p.text(&chart::fmt_num(total), cx0, cy0 - 8.0, Align::Center, c.fg, 15.0);
+        p.text("total", cx0, cy0 + 10.0, Align::Center, c.muted, 11.0);
     }
 }
 
@@ -1495,11 +1554,23 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn pie_chart_svg_renders_to_png() {
-        let spec = ChartSpec { kind: ChartKind::Pie, agg: Agg::Sum, ..Default::default() };
-        let svg = chart_svg(&data(5, 1), &spec, None, 600., 320., colors());
-        assert!(svg.contains("<polygon"));
-        renders(&svg);
+    fn pie_and_donut_svg_render_to_png() {
+        let b = Bounds::new(point(px(0.), px(0.)), size(px(600.), px(320.)));
+        let d = data(5, 1);
+        let (cx0, cy0, ..) = pie_geo(b, ChartKind::Pie);
+        let near = point(px(cx0 + 2.0), px(cy0 - 10.0));
+        let svg = |kind, agg| chart_svg(&d, &ChartSpec { kind, agg, ..Default::default() }, None, 600., 320., colors());
+        let pie = svg(ChartKind::Pie, Agg::Sum);
+        assert_eq!(pie.matches("<polygon").count(), 5);
+        assert!(!pie.contains(">total<"));
+        assert_eq!(pie_hit(b, &d, ChartKind::Pie, near), Some(0), "solid to the middle");
+        renders(&pie);
+        let donut = svg(ChartKind::Donut, Agg::Sum);
+        assert_eq!(donut.matches("<polygon").count(), 5);
+        assert!(donut.contains(">total<") && donut.contains(">15<"), "the total is in the hole");
+        assert_eq!(pie_hit(b, &d, ChartKind::Donut, near), None, "a hole in the middle");
+        renders(&donut);
+        assert!(!svg(ChartKind::Donut, Agg::Avg).contains(">total<"), "averages don't add up");
     }
 
     #[::core::prelude::v1::test]

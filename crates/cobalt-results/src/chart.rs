@@ -208,7 +208,7 @@ pub fn chart_data(rs: &ResultSet, spec: &ChartSpec, fmt: &CellFormatter) -> Char
         bin_edges = (0..=bins).map(|i| lo + width * i as f64).collect();
     }
     let x_kind = if histogram { XKind::Bin } else { x_kind };
-    let agg = if (spec.kind == ChartKind::Pie || histogram) && spec.agg == Agg::None { if y_idx.is_empty() { Agg::Count } else { Agg::Sum } } else { spec.agg };
+    let agg = if (spec.kind.is_round() || histogram) && spec.agg == Agg::None { if y_idx.is_empty() { Agg::Count } else { Agg::Sum } } else { spec.agg };
     let n_series = if y_idx.is_empty() { 1 } else { y_idx.len() };
     let series_names: Vec<String> = if y_idx.is_empty() { vec!["count".to_string()] } else { y_idx.iter().map(|i| cols[*i].name.clone()).collect() };
     // accumulators per X: index into the point vectors

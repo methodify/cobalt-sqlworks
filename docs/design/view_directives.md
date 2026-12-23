@@ -39,7 +39,7 @@ Cobalt's directives don't break an older one.
 
 | Verb | Words |
 |---|---|
-| `chart` | kind (`bar`, `line`, `area`, `scatter`, `pie`, `histogram`), `x=`, `y=` list, `agg=` (`none`, `sum`, `count`, `avg`, `min`, `max`, `count_distinct`), `top=`, `bins=`, flags `stacked`, `horizontal` |
+| `chart` | kind (`bar`, `line`, `area`, `scatter`, `pie`, `donut`, `histogram`), `x=`, `y=` list, `agg=` (`none`, `sum`, `count`, `avg`, `min`, `max`, `count_distinct`), `top=`, `bins=`, flags `stacked`, `horizontal` |
 | `pivot` | `rows=` list, `cols=` list, `values=` list, `agg=` (default `sum`) |
 | `format` | `<column>=<item>+<item>…`. An item is a number format (`number2`, `currency0`, `percent1`, `compact`) or a conditional rule: `bars[:color]`, `scale[:low:high]`, `when:<op>:<value>[:<value2>]:fill=<color>` or `…:text=<color>`. Colors are names (`red`, `green`, `yellow`, `blue`, `orange`, `white`) or `#rrggbb`. |
 | `layout` | `stacked` (the default), `tabs`, or `canvas` with `columns=N` (default 2) |

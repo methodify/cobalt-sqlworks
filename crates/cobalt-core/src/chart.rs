@@ -12,12 +12,14 @@ pub enum ChartKind {
     Area,
     Scatter,
     Pie,
+    /// A pie with a hole, and the total in it.
+    Donut,
     /// Counts (or a sum) per bin of a numeric or date X.
     Histogram,
 }
 
 impl ChartKind {
-    pub const ALL: [ChartKind; 6] = [ChartKind::Bar, ChartKind::Histogram, ChartKind::Line, ChartKind::Area, ChartKind::Scatter, ChartKind::Pie];
+    pub const ALL: [ChartKind; 7] = [ChartKind::Bar, ChartKind::Histogram, ChartKind::Line, ChartKind::Area, ChartKind::Scatter, ChartKind::Pie, ChartKind::Donut];
     pub fn label(self) -> &'static str {
         match self {
             ChartKind::Bar => "Bar",
@@ -25,6 +27,7 @@ impl ChartKind {
             ChartKind::Area => "Area",
             ChartKind::Scatter => "Scatter",
             ChartKind::Pie => "Pie",
+            ChartKind::Donut => "Donut",
             ChartKind::Histogram => "Histogram",
         }
     }
@@ -35,11 +38,20 @@ impl ChartKind {
             ChartKind::Area => "area",
             ChartKind::Scatter => "scatter",
             ChartKind::Pie => "pie",
+            ChartKind::Donut => "donut",
             ChartKind::Histogram => "histogram",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.key().eq_ignore_ascii_case(s.trim()))
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("doughnut") {
+            return Some(ChartKind::Donut);
+        }
+        Self::ALL.into_iter().find(|k| k.key().eq_ignore_ascii_case(s))
+    }
+    /// Sectors of a circle: no axes, no zoom.
+    pub fn is_round(self) -> bool {
+        matches!(self, ChartKind::Pie | ChartKind::Donut)
     }
 }
 
@@ -91,7 +103,7 @@ impl Agg {
 #[serde(default)]
 pub struct ChartSpec {
     pub kind: ChartKind,
-    /// The X column; None = row number (line / scatter) or the first text column (bar / pie).
+    /// The X column; None = row number (line / scatter) or the first text column (bar / pie / donut).
     pub x: Option<String>,
     /// The Y columns, one series each (count needs none).
     pub y: Vec<String>,
