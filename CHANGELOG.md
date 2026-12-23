@@ -39,8 +39,8 @@ in the plan viewer, the **Messages** tab, and notebooks.
   - To hide the option, clear **SSH tunnels** in **Settings > Advanced > Features**.
 - **LocalDB and named pipes (Windows).** To connect to SQL Server Express LocalDB, enter
   `(localdb)\MSSQLLocalDB`, or another instance's name, as the server and choose **Windows
-  Authentication**. Cobalt starts the instance if it isn't running. For any other SQL Server that
-  listens on a named pipe, enter `np:` and the server, such as `np:.\SQLEXPRESS`, or the pipe's full
+  Authentication**. Cobalt starts the instance if it isn't running. This has been tested with named
+  pipes, but not with a LocalDB installation yet. For any other SQL Server that listens on a named pipe, enter `np:` and the server, such as `np:.\SQLEXPRESS`, or the pipe's full
   path.
 - **Browse Azure for a SQL database.** In the connection dialog, choose **Browse Azure…** to see
   your subscriptions, their Azure SQL servers, and the databases on each. Pick a database to fill in
