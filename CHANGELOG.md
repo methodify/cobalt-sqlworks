@@ -111,6 +111,12 @@
   Authentication**. Cobalt starts the instance if it isn't running. For any other SQL Server that
   listens on a named pipe, enter `np:` and the server, such as `np:.\SQLEXPRESS`, or the pipe's full
   path.
+- **Entra sign-ins belong to accounts.** Connections with different accounts or tenants stay signed in
+  side by side, and connections that name the same account and tenant share one sign-in. You don't need to sign in
+  again after you update.
+  - Signing in or out of the Fabric panel no longer changes the sign-in of one of your connections.
+  - When you change a connection's account, Cobalt signs in to the new one. It used to go on with the
+    old one.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21

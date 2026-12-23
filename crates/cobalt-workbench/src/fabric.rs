@@ -1,6 +1,6 @@
 //! Fabric explorer: state, async loading against the Fabric REST API, and the operations the
 //! panel can trigger (open, pin, save to Servers). The REST client lives in `cobalt-fabric`;
-//! tokens come from `cobalt-auth` on the account behind one Entra profile (the "account slot").
+//! tokens come from `cobalt-auth` on the panel's own sign-in (the "account slot").
 
 use crate::ops::{self, Ctx, UiPrompter};
 use crate::state::{AppState, ConnectPurpose, Dialog, Loadable, SidebarView, ToastKind};
@@ -256,6 +256,12 @@ pub fn on_panel_shown(state: &mut AppState, cx: &Ctx) {
     state.fabric.pins = cx.store.fabric_pins().unwrap_or_default();
     state.fabric.recent = cx.store.fabric_recent(6).unwrap_or_default();
     state.fabric.slot = cx.store.get_kv::<String>(KV_ACCOUNT_SLOT).ok().flatten().and_then(|s| ProfileId::parse(&s));
+    if let Some(slot) = state.fabric.slot.filter(|s| state.library.profile(*s).is_some()) {
+        // up to 0.19 the panel used a connection's own sign-in, and replaced it
+        let own = own_slot(cx, slot);
+        let _ = cx.store.set_kv(KV_ACCOUNT_SLOT, &own.to_string());
+        state.fabric.slot = Some(own);
+    }
     let mut stale = true;
     if let Ok(Some((json, fetched))) = cx.store.fabric_cache_get(CACHE_WORKSPACES) {
         if let Ok(ws) = serde_json::from_str::<Vec<Workspace>>(&json) {
@@ -509,8 +515,15 @@ fn export_here(state: &mut AppState, cx: &Ctx, item_id: &str) {
 // Sign-in
 // ---------------------------------------------------------------------------------------------
 
+/// A slot of the panel's own, signed in to the account a connection uses.
+fn own_slot(cx: &Ctx, connection: ProfileId) -> ProfileId {
+    let slot = ProfileId::new();
+    cx.resolver.share(&connection, slot);
+    slot
+}
+
 /// Without a slot yet: see whether any Entra profile's refresh token already carries Fabric
-/// consent. Silent; the first that works becomes the slot.
+/// consent. Silent; the panel takes the first account that works.
 fn try_silent_adopt(state: &mut AppState, cx: &Ctx) {
     let candidates: Vec<ProfileId> = state
         .library
@@ -530,7 +543,9 @@ fn try_silent_adopt(state: &mut AppState, cx: &Ctx) {
     cx.session.spawn(async move {
         for id in candidates {
             if let Ok(Some(ts)) = resolver.resource_token_silent(id, FABRIC_API_RESOURCE, tenant.as_deref()).await {
-                let _ = tx.send(FabricEvent::SignedIn { slot: id, account: ts.account, scope: ts.access.scope });
+                let slot = ProfileId::new();
+                resolver.share(&id, slot);
+                let _ = tx.send(FabricEvent::SignedIn { slot, account: ts.account, scope: ts.access.scope });
                 host.request_repaint();
                 return;
             }
@@ -545,12 +560,8 @@ pub fn sign_in(state: &mut AppState, cx: &Ctx) {
         cx.toast(ToastKind::Error, "No Entra client ID is configured (Settings › Connections).");
         return;
     }
-    // reuse an existing slot, or pick the first Entra profile, or mint a dedicated slot id
-    let slot = state
-        .fabric
-        .slot
-        .or_else(|| state.library.profiles.iter().find(|p| matches!(p.auth, AuthMethod::EntraInteractive { .. })).map(|p| p.id))
-        .unwrap_or_default();
+    // the panel's own slot, never a connection's: another account may be picked here
+    let slot = state.fabric.slot.unwrap_or_default();
     let hint = state.fabric.account.as_ref().map(|a| a.username.clone());
     state.fabric.status = Some(FabricStatus::SigningIn);
 
@@ -597,7 +608,7 @@ pub fn grant_permissions(state: &mut AppState, cx: &Ctx) {
         cx.toast(ToastKind::Error, "No Entra client ID is configured (Settings › Connections).");
         return;
     }
-    let slot = state.fabric.slot.or_else(|| state.library.profiles.iter().find(|p| matches!(p.auth, AuthMethod::EntraInteractive { .. })).map(|p| p.id)).unwrap_or_default();
+    let slot = state.fabric.slot.unwrap_or_default();
     let hint = state.fabric.account.as_ref().map(|a| a.username.clone());
     state.fabric.status = Some(FabricStatus::SigningIn);
     state.fabric.admin_consent_url = None;
@@ -640,10 +651,11 @@ fn note_scope_error(state: &mut AppState, e: &str) {
 }
 
 fn sign_out(state: &mut AppState, cx: &Ctx) {
-    // forget the account for real: refresh token and cached access tokens, so the next sign-in
-    // goes through the browser (and can pick another account or approve new permissions)
+    // the next sign-in goes through the browser (and can pick another account or approve new
+    // permissions); the account itself stays signed in while a saved connection uses it
     if let Some(slot) = state.fabric.slot {
-        let _ = cx.resolver.forget(&slot);
+        let connections: Vec<ProfileId> = state.library.profiles.iter().map(|p| p.id).collect();
+        let _ = cx.resolver.forget(&slot, &connections);
     }
     let _ = cx.store.set_kv(KV_ACCOUNT_SLOT, &"");
     let _ = cx.store.fabric_cache_clear();
@@ -1612,8 +1624,8 @@ fn ephemeral_id(item_id: &str) -> ProfileId {
     ProfileId(uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, format!("cobalt-fabric-item:{item_id}").as_bytes()))
 }
 
-/// Build the profile a query tab connects with, sharing the slot's refresh token so no extra
-/// sign-in is needed.
+/// Build the profile a query tab connects with, on the panel's account so no extra sign-in is
+/// needed.
 fn ephemeral_profile(state: &AppState, cx: &Ctx, item_id: &str, target: &SqlTarget) -> Option<ConnectionProfile> {
     let item = state.fabric.item(item_id)?.clone();
     let ws_name = state.fabric.workspace(&item.workspace_id).map(|w| w.display_name.clone()).unwrap_or_default();
@@ -1627,13 +1639,8 @@ fn ephemeral_profile(state: &AppState, cx: &Ctx, item_id: &str, target: &SqlTarg
     p.database = Some(target.database.clone());
     let label = if item.kind == SqlItemKind::SqlEndpoint { format!("{} (SQL endpoint)", item.display_name) } else { item.display_name.clone() };
     p.name = Some(if ws_name.is_empty() { label } else { format!("{label} · {ws_name}") });
-    // share the account's refresh token with the ephemeral profile id
     if let Some(slot) = state.fabric.slot {
-        let from = cobalt_auth::CredentialResolver::refresh_token_ref(&slot);
-        let to = cobalt_auth::CredentialResolver::refresh_token_ref(&p.id);
-        if let Ok(Some(rt)) = cx.secrets.get(&from) {
-            let _ = cx.secrets.set(&to, &rt);
-        }
+        cx.resolver.share(&slot, p.id);
     }
     Some(p)
 }
@@ -1673,11 +1680,9 @@ fn toggle_pin(state: &mut AppState, cx: &Ctx, item_id: &str) {
 fn save_to_servers(state: &mut AppState, cx: &Ctx, item_id: &str, target: SqlTarget) {
     let Some(mut profile) = ephemeral_profile(state, cx, item_id, &target) else { return };
     profile.id = ProfileId::new();
-    // the new profile gets its own copy of the refresh token so it connects silently too
+    // on the same account, so it connects silently too
     if let Some(slot) = state.fabric.slot {
-        if let Ok(Some(rt)) = cx.secrets.get(&cobalt_auth::CredentialResolver::refresh_token_ref(&slot)) {
-            let _ = cx.secrets.set(&cobalt_auth::CredentialResolver::refresh_token_ref(&profile.id), &rt);
-        }
+        cx.resolver.share(&slot, profile.id);
     }
     ops::open_connection_dialog_from(state, cx, profile, true, None);
     state.sidebar_view = SidebarView::Servers;

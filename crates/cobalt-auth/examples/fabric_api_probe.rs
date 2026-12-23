@@ -1,9 +1,10 @@
 //! Dev helper: exchange a profile's cached refresh token for a Fabric REST token and walk
 //! workspaces → items → SQL connection details, printing what a Fabric explorer would need.
 //! Usage: cargo run -p cobalt-auth --example fabric_api_probe -- <profile-id> [tenant]
-use cobalt_auth::{CredentialResolver, KeyringStore, SecretStore};
+use cobalt_auth::{CredentialResolver, EntraConfig, KeyringStore};
 use cobalt_core::ProfileId;
 use serde_json::Value;
+use std::sync::Arc;
 
 const FABRIC_SCOPE: &str = "https://api.fabric.microsoft.com/.default offline_access openid profile";
 const CLIENT_ID: &str = cobalt_core::DEFAULT_ENTRA_CLIENT_ID;
@@ -15,6 +16,7 @@ async fn main() {
     let tenant = args.next().unwrap_or_else(|| "organizations".into());
     let http = reqwest::Client::new();
     let login = std::env::var("FABRIC_LOGIN").is_ok();
+    let resolver = CredentialResolver::new(Arc::new(KeyringStore), EntraConfig::new(CLIENT_ID).with_tenant(Some(&tenant)));
 
     // 1. token for the Fabric API audience: interactive (FABRIC_LOGIN=1, prompts consent for the
     //    registration's Fabric permissions) or silently via the profile's cached refresh token.
@@ -25,14 +27,11 @@ async fn main() {
             .await
             .expect("interactive login");
         println!("interactive login ok as {} (scope: {})", ts.account.username, ts.access.scope);
-        if let Some(rt) = &ts.refresh {
-            // keep it so the silent path works next time
-            KeyringStore.set(&CredentialResolver::refresh_token_ref(&id), rt).expect("store refresh token");
-            println!("refresh token stored on profile {id}");
-        }
+        // keep it so the silent path works next time
+        resolver.insert_cached(id, ts.clone());
         ts.access.token.expose().to_string()
     } else {
-        let rt = KeyringStore.get(&CredentialResolver::refresh_token_ref(&id)).expect("keyring").expect("no refresh token stored");
+        let rt = resolver.stored_refresh_token(&id).expect("no refresh token stored");
         let form = [("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", rt.expose()), ("scope", FABRIC_SCOPE)];
         let tok: Value = http
             .post(format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"))

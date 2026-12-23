@@ -21,3 +21,16 @@ differentiator (Tabularis and others still lack it).
   client; device-code and `az login` cover those tenants.
 - Live testing needs a human in a browser; the build agent unit-tests the flow and the founder
   validates at alpha.
+
+## Amended 2026-12-23: tokens belong to accounts (w-61c7)
+
+- One refresh token per account, under the account's id (user and tenant). Each connection, open
+  Fabric item, and the Fabric panel has a link to its account. Access tokens are kept by account,
+  tenant setting, and resource.
+- A connection whose account setting changes to a name that isn't its account's gets that account's
+  sign-in, if there is one for the same tenant setting, or a browser sign-in.
+- The Fabric panel has its own link. It used to borrow the first Entra connection's sign-in, so
+  changing account in the panel changed the connection's too.
+- Signing out removes the link. The account's token goes with the last connection that uses it.
+- Refresh tokens stored per connection (up to 0.19) are read once, then the account's is used. They
+  stay in the credential store until the connection is deleted, so an older version keeps working.

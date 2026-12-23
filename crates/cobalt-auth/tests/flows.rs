@@ -517,9 +517,14 @@ async fn resolver_policy_cache_then_refresh_then_browser() {
         "access-r1"
     );
     assert_eq!(
-        store.get(&rt_ref).unwrap().unwrap().expose(),
+        stored(&store, "oid-5678.tenant-1234"),
         "rt-new",
-        "rotated refresh token persisted"
+        "rotated refresh token persisted, under the account"
+    );
+    assert_eq!(
+        store.get(&rt_ref).unwrap().unwrap().expose(),
+        "rt-old",
+        "an older version beside this one keeps its own"
     );
     assert_eq!(
         resolver.signed_in_account(&profile.id).unwrap().username,
@@ -535,7 +540,7 @@ async fn resolver_policy_cache_then_refresh_then_browser() {
     assert_eq!(idp.token_requests().len(), 1);
 
     // Simulate a restart with a refresh token the IdP now rejects: refresh → interactive.
-    resolver.forget(&profile.id).unwrap();
+    resolver.forget(&profile.id, &[]).unwrap();
     store.set(&rt_ref, &Secret::new("rt-revoked")).unwrap();
     idp.queue_token_error(
         "invalid_grant",
@@ -555,14 +560,14 @@ async fn resolver_policy_cache_then_refresh_then_browser() {
     );
     assert_eq!(prompt.opened_urls().len(), 1);
     assert!(prompt.opened_urls()[0].contains("login_hint=ada%40contoso.com"));
-    assert_eq!(store.get(&rt_ref).unwrap().unwrap().expose(), "rt-fresh");
+    assert_eq!(stored(&store, "oid-5678.tenant-1234"), "rt-fresh");
     let reqs = idp.token_requests();
     assert_eq!(reqs.len(), 3);
     assert_eq!(reqs[1].form["grant_type"], "refresh_token");
     assert_eq!(reqs[2].form["grant_type"], "authorization_code");
 
     // Forget = signed out: nothing cached, nothing stored.
-    resolver.forget(&profile.id).unwrap();
+    resolver.forget(&profile.id, &[]).unwrap();
     assert!(resolver.signed_in_account(&profile.id).is_none());
     assert!(!resolver.is_remembered(&profile.id));
 }
@@ -639,10 +644,10 @@ async fn resolver_device_code_policy() {
         resolver.signed_in_account(&profile.id).unwrap().username,
         "dee@contoso.com"
     );
-    assert!(store.contains(&CredentialResolver::refresh_token_ref(&profile.id)));
+    assert!(resolver.is_remembered(&profile.id));
 
     // Next time: silent refresh, no prompt.
-    resolver.forget(&profile.id).unwrap();
+    resolver.forget(&profile.id, &[]).unwrap();
     store
         .set(
             &CredentialResolver::refresh_token_ref(&profile.id),
@@ -759,4 +764,164 @@ async fn resolver_service_principal_uses_stored_secret_or_prompt() {
         "typed-secret"
     );
     assert_eq!(prompt.password_prompt_count(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Several accounts
+
+fn stored(store: &MemoryStore, account: &str) -> String {
+    let key = format!("entra:{account}:refresh_token");
+    store.get(&cobalt_core::SecretRef { key }).unwrap().map(|s| s.expose().to_owned()).unwrap_or_default()
+}
+
+fn id_token(user: &str, oid: &str, tid: &str) -> String {
+    fake_jwt(serde_json::json!({ "preferred_username": user, "oid": oid, "tid": tid }))
+}
+
+fn connection(hint: Option<&str>, tenant: Option<&str>) -> ConnectionProfile {
+    ConnectionProfile::new("srv", AuthMethod::EntraInteractive { tenant: tenant.map(Into::into), account_hint: hint.map(Into::into) })
+}
+
+fn browser() -> HeadlessPrompter {
+    HeadlessPrompter::new().with_on_open(|url| {
+        spawn_browser(url, good_redirect);
+    })
+}
+
+fn no_browser() -> HeadlessPrompter {
+    HeadlessPrompter::new().with_on_open(|_| panic!("no browser expected"))
+}
+
+/// Cobalt started again: the same credential store, nothing in memory.
+fn restart(idp: &MockIdp, store: &Arc<MemoryStore>) -> CredentialResolver {
+    CredentialResolver::new(store.clone(), idp.config("test-client"))
+}
+
+/// The refresh token the last request used.
+fn last_rt(idp: &MockIdp) -> String {
+    idp.token_requests().last().unwrap().form["refresh_token"].clone()
+}
+
+#[tokio::test]
+async fn two_accounts_side_by_side() {
+    let idp = MockIdp::start();
+    let store = Arc::new(MemoryStore::new());
+    let r = restart(&idp, &store);
+    let (ada, bob) = (connection(Some("ada@x.com"), None), connection(Some("bob@y.com"), None));
+    idp.queue_token_ok("at-ada", Some("rt-ada"), Some(&id_token("ada@x.com", "o1", "t1")));
+    idp.queue_token_ok("at-bob", Some("rt-bob"), Some(&id_token("bob@y.com", "o2", "t2")));
+    assert_eq!(token_of(r.resolve(&ada, &browser()).await.unwrap()), "at-ada");
+    assert_eq!(token_of(r.resolve(&bob, &browser()).await.unwrap()), "at-bob");
+    assert_eq!(token_of(r.resolve(&ada, &no_browser()).await.unwrap()), "at-ada");
+
+    let r = restart(&idp, &store);
+    idp.queue_token_ok("at-bob2", Some("rt-bob2"), Some(&id_token("bob@y.com", "o2", "t2")));
+    assert_eq!(token_of(r.resolve(&bob, &no_browser()).await.unwrap()), "at-bob2");
+    assert_eq!(last_rt(&idp), "rt-bob");
+    idp.queue_token_ok("at-ada2", None, None);
+    assert_eq!(token_of(r.resolve(&ada, &no_browser()).await.unwrap()), "at-ada2");
+    assert_eq!(last_rt(&idp), "rt-ada", "Bob's new token didn't replace Ada's");
+
+    // a new connection that names an account that is signed in needs no browser
+    let ada2 = connection(Some("Ada@X.com"), None);
+    assert_eq!(token_of(r.resolve(&ada2, &no_browser()).await.unwrap()), "at-ada2");
+    // signing out of one leaves the other, and the account while a connection uses it
+    r.forget(&bob.id, &[ada.id, ada2.id]).unwrap();
+    assert_eq!((stored(&store, "o2.t2"), stored(&store, "o1.t1")), (String::new(), "rt-ada".into()));
+    r.forget(&ada.id, &[ada2.id]).unwrap();
+    assert_eq!(token_of(r.resolve(&ada2, &no_browser()).await.unwrap()), "at-ada2");
+    r.forget(&ada2.id, &[]).unwrap();
+    assert_eq!(stored(&store, "o1.t1"), "");
+}
+
+#[tokio::test]
+async fn sign_ins_from_before_accounts_survive() {
+    let idp = MockIdp::start();
+    let store = Arc::new(MemoryStore::new());
+    // two connections and the Fabric panel (which used the first one's), as 0.19 left them
+    let (a, b) = (connection(None, None), connection(Some("alias@y.com"), None));
+    store.set(&CredentialResolver::refresh_token_ref(&a.id), &Secret::new("old-a")).unwrap();
+    store.set(&CredentialResolver::refresh_token_ref(&b.id), &Secret::new("old-b")).unwrap();
+    let r = restart(&idp, &store);
+    let fabric = ProfileId::new();
+    r.share(&a.id, fabric);
+    assert!(r.is_remembered(&a.id) && r.is_remembered(&fabric));
+    idp.queue_token_ok("at-f", Some("rt-a1"), Some(&id_token("ada@x.com", "o1", "t1")));
+    let ts = r.resource_token_silent(fabric, cobalt_auth::provider::FABRIC_API_RESOURCE, None).await.unwrap().unwrap();
+    assert_eq!((ts.account.username.as_str(), last_rt(&idp).as_str()), ("ada@x.com", "old-a"));
+    idp.queue_token_ok("at-b", Some("rt-b1"), Some(&id_token("bob@y.com", "o2", "t2")));
+    assert_eq!(token_of(r.resolve(&b, &no_browser()).await.unwrap()), "at-b");
+    assert_eq!(last_rt(&idp), "old-b");
+    idp.queue_token_ok("at-a", None, Some(&id_token("ada@x.com", "o1", "t1")));
+    assert_eq!(token_of(r.resolve(&a, &no_browser()).await.unwrap()), "at-a");
+
+    // after a restart too, where the setting is an alias of the account's name
+    let r = restart(&idp, &store);
+    idp.queue_token_ok("at-b2", None, None);
+    assert_eq!(token_of(r.resolve(&b, &no_browser()).await.unwrap()), "at-b2");
+    assert_eq!(last_rt(&idp), "rt-b1");
+}
+
+#[tokio::test]
+async fn another_account_in_the_settings_is_another_sign_in() {
+    let idp = MockIdp::start();
+    let store = Arc::new(MemoryStore::new());
+    let r = restart(&idp, &store);
+    let mut p = connection(Some("ada@x.com"), None);
+    idp.queue_token_ok("at-ada", Some("rt-ada"), Some(&id_token("ada@x.com", "o1", "t1")));
+    r.resolve(&p, &browser()).await.unwrap();
+    p.auth = AuthMethod::EntraInteractive { tenant: None, account_hint: Some("bob@y.com".into()) };
+    assert!(r.account_token_silent(p.id, cobalt_auth::provider::SQL_RESOURCE, None, Some("bob@y.com")).await.unwrap().is_none());
+    idp.queue_token_ok("at-bob", Some("rt-bob"), Some(&id_token("bob@y.com", "o2", "t2")));
+    let prompt = browser();
+    assert_eq!(token_of(r.resolve(&p, &prompt).await.unwrap()), "at-bob");
+    assert_eq!(prompt.opened_urls().len(), 1);
+    // and back, without the browser: Ada is still signed in
+    p.auth = AuthMethod::EntraInteractive { tenant: None, account_hint: Some("ada@x.com".into()) };
+    assert_eq!(token_of(r.resolve(&p, &no_browser()).await.unwrap()), "at-ada");
+}
+
+#[tokio::test]
+async fn tenants_do_not_share_tokens() {
+    let idp = MockIdp::start();
+    let store = Arc::new(MemoryStore::new());
+    let r = restart(&idp, &store);
+    let mut p = connection(Some("ada@x.com"), Some("t1"));
+    idp.queue_token_ok("at-1", Some("rt-1"), Some(&id_token("ada@x.com", "o1", "t1")));
+    r.resolve(&p, &browser()).await.unwrap();
+    // the same person in another tenant, on another connection: asked again, kept apart
+    let q = connection(Some("ada@x.com"), Some("t2"));
+    idp.queue_token_ok("at-2", Some("rt-2"), Some(&id_token("ada@x.com", "o9", "t2")));
+    let prompt = browser();
+    assert_eq!(token_of(r.resolve(&q, &prompt).await.unwrap()), "at-2");
+    assert_eq!(prompt.opened_urls().len(), 1);
+    assert_eq!((stored(&store, "o1.t1"), stored(&store, "o9.t2")), ("rt-1".into(), "rt-2".into()));
+    // a connection moved to another tenant doesn't get the first one's token from memory
+    p.auth = AuthMethod::EntraInteractive { tenant: Some("t2".into()), account_hint: Some("ada@x.com".into()) };
+    idp.queue_token_ok("at-3", Some("rt-3"), Some(&id_token("ada@x.com", "o9", "t2")));
+    assert_eq!(token_of(r.resolve(&p, &no_browser()).await.unwrap()), "at-3");
+    assert!(idp.token_requests().last().unwrap().path.starts_with("/t2/"));
+    assert_eq!(stored(&store, "o1.t1"), "rt-1");
+}
+
+#[tokio::test]
+async fn the_fabric_panel_can_change_account_without_the_connections() {
+    let idp = MockIdp::start();
+    let store = Arc::new(MemoryStore::new());
+    let r = restart(&idp, &store);
+    let p = connection(None, None);
+    idp.queue_token_ok("at-ada", Some("rt-ada"), Some(&id_token("ada@x.com", "o1", "t1")));
+    r.resolve(&p, &browser()).await.unwrap();
+    let (fabric, item) = (ProfileId::new(), ProfileId::new());
+    r.share(&p.id, fabric);
+    r.share(&fabric, item);
+    idp.queue_token_ok("at-bob", Some("rt-bob"), Some(&id_token("bob@y.com", "o2", "t2")));
+    let res = cobalt_auth::provider::FABRIC_API_RESOURCE;
+    r.interactive_token(fabric, res, None, Some("ada@x.com"), false, &browser()).await.unwrap();
+    assert_eq!(r.signed_in_account(&fabric).unwrap().username, "bob@y.com");
+    assert_eq!(r.signed_in_account(&p.id).unwrap().username, "ada@x.com");
+    assert_eq!(token_of(r.resolve(&p, &no_browser()).await.unwrap()), "at-ada");
+    // an item opened from the panel again follows the panel
+    r.share(&fabric, item);
+    assert_eq!(r.signed_in_account(&item).unwrap().username, "bob@y.com");
 }

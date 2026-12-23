@@ -3,6 +3,8 @@
 //! - SQL login: stored password → prompt.
 //! - Entra interactive / device code: unexpired cached token → silent refresh from the stored
 //!   refresh token → interactive flow (browser or device code).
+//!   Tokens belong to accounts: each connection has a link to the account it signs in with, so
+//!   connections on one account share its refresh token and never touch another account's.
 //! - Azure CLI, Windows integrated, service principal: straight through.
 
 use crate::entra::{
@@ -22,7 +24,9 @@ use std::time::Duration;
 
 /// A cached access token is reused only if it has at least this long left.
 pub const TOKEN_MARGIN: Duration = Duration::from_secs(60);
-/// `SecretRef` kind under which a profile's Entra refresh token is stored.
+/// `SecretRef` kind under which versions up to 0.19 stored a refresh token for each profile. It is
+/// still read (once, until the profile has a link) and never written, so an older version beside
+/// this one keeps its sign-ins.
 pub const REFRESH_TOKEN_KIND: &str = "refresh_token";
 
 /// How the resolver talks to the user. Implemented by the UI; [`HeadlessPrompter`] for tests.
@@ -40,9 +44,37 @@ pub trait Prompter: Send + Sync {
 pub struct CredentialResolver {
     secrets: Arc<dyn SecretStore>,
     cfg: RwLock<EntraConfig>,
-    /// Access tokens per (profile, resource). One refresh token per profile serves every
-    /// resource the user consented to (SQL, the Fabric REST API, OneLake).
-    cache: Mutex<HashMap<(ProfileId, String), TokenSet>>,
+    /// Access tokens. One refresh token per account serves every resource the user consented to
+    /// (SQL, the Fabric REST API, OneLake).
+    cache: Mutex<HashMap<CacheKey, TokenSet>>,
+    /// The links read or made so far, by profile.
+    links: Mutex<HashMap<ProfileId, Link>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CacheKey {
+    account: String,
+    /// As asked for: a token from one tenant is no use in another.
+    tenant: String,
+    resource: String,
+}
+
+/// The account a profile signs in with.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Link {
+    /// [`EntraAccount::home_account_id`] (user and tenant), or the best there is without one.
+    account: String,
+    #[serde(default)]
+    username: String,
+    /// The connection's account setting when this sign-in was made, in lower case. The name can
+    /// be an alias of `username`, so only a change means that another account is wanted.
+    #[serde(default)]
+    hint: Option<String>,
+}
+
+/// An account setting as it is compared.
+fn norm(hint: Option<&str>) -> Option<String> {
+    hint.map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty())
 }
 
 /// Resource whose `.default` scope a token is minted for.
@@ -94,6 +126,7 @@ impl CredentialResolver {
             secrets,
             cfg: RwLock::new(cfg),
             cache: Mutex::new(HashMap::new()),
+            links: Mutex::new(HashMap::new()),
         }
     }
 
@@ -110,8 +143,93 @@ impl CredentialResolver {
         &self.secrets
     }
 
+    /// Where versions up to 0.19 kept a profile's refresh token (see [`REFRESH_TOKEN_KIND`]).
     pub fn refresh_token_ref(profile_id: &ProfileId) -> SecretRef {
         SecretRef::for_profile(profile_id, REFRESH_TOKEN_KIND)
+    }
+
+    fn account_ref(account: &str) -> SecretRef {
+        SecretRef { key: format!("entra:{account}:{REFRESH_TOKEN_KIND}") }
+    }
+
+    fn link_ref(id: &ProfileId) -> SecretRef {
+        SecretRef::for_profile(id, "entra_account")
+    }
+
+    /// Where a username's account is noted, for a new connection that names it. By tenant setting
+    /// too, because the same person is a different account in another tenant.
+    fn user_ref(username: &str, tenant: &str) -> SecretRef {
+        SecretRef { key: format!("entra-user:{}@{}", username.to_lowercase(), tenant.to_lowercase()) }
+    }
+
+    fn link(&self, id: &ProfileId) -> Option<Link> {
+        if let Some(l) = self.links.lock().unwrap().get(id) {
+            return Some(l.clone());
+        }
+        let link: Link = serde_json::from_str(self.read(&Self::link_ref(id))?.expose()).ok()?;
+        self.links.lock().unwrap().insert(*id, link.clone());
+        Some(link)
+    }
+
+    fn set_link(&self, id: ProfileId, link: Link) {
+        if self.link(&id).as_ref() == Some(&link) {
+            return;
+        }
+        self.write(&Self::link_ref(&id), &Secret::new(serde_json::to_string(&link).unwrap_or_default()));
+        self.links.lock().unwrap().insert(id, link);
+    }
+
+    fn read(&self, r: &SecretRef) -> Option<Secret> {
+        self.secrets.get(r).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "could not read a stored sign-in; continuing without it");
+            None
+        })
+    }
+
+    fn write(&self, r: &SecretRef, s: &Secret) {
+        if let Err(e) = self.secrets.set(r, s) {
+            tracing::warn!(error = %e, "could not store the sign-in; you will be asked to sign in again next time");
+        }
+    }
+
+    /// The account `id` uses for the account setting `hint`: the linked one, unless the setting
+    /// changed to a name that isn't its own; then the account of that name, if it has signed in.
+    fn account_for(&self, id: &ProfileId, hint: Option<&str>, tenant: &str) -> Option<Link> {
+        let link = self.link(id);
+        let Some(hint) = norm(hint) else { return link };
+        if let Some(l) = link.filter(|l| l.hint.as_ref() == Some(&hint) || l.username.to_lowercase() == hint) {
+            return Some(l);
+        }
+        // a sign-in from before there were links stays with its connection
+        if self.link(id).is_none() && self.read(&Self::refresh_token_ref(id)).is_some() {
+            return None;
+        }
+        let account = self.read(&Self::user_ref(&hint, tenant))?.expose().to_string();
+        Some(Link { account, username: hint.clone(), hint: Some(hint) })
+    }
+
+    /// The refresh token to try for `id`: its account's, else the one an older version stored.
+    fn refresh_token(&self, id: &ProfileId, link: Option<&Link>) -> Option<Secret> {
+        match link {
+            Some(l) => self.read(&Self::account_ref(&l.account)).or_else(|| self.cache.lock().unwrap().iter().filter(|(k, _)| k.account == l.account).find_map(|(_, t)| t.refresh.clone())),
+            None if self.link(id).is_none() => self.read(&Self::refresh_token_ref(id)),
+            // linked to an account that its settings no longer name
+            None => None,
+        }
+    }
+
+    /// The refresh token a profile signs in with (the dev examples).
+    pub fn stored_refresh_token(&self, id: &ProfileId) -> Option<Secret> {
+        self.refresh_token(id, self.link(id).as_ref())
+    }
+
+    /// Let `to` use the account `from` is signed in with.
+    pub fn share(&self, from: &ProfileId, to: ProfileId) {
+        if let Some(l) = self.link(from) {
+            self.set_link(to, Link { hint: None, ..l });
+        } else if let Some(rt) = self.read(&Self::refresh_token_ref(from)) {
+            self.write(&Self::refresh_token_ref(&to), &rt);
+        }
     }
 
     /// Resolve credentials for `profile`, prompting through `prompt` when nothing silent works.
@@ -210,41 +328,46 @@ impl CredentialResolver {
         }
     }
 
-    /// Drop the stored refresh token and any cached token for a profile ("Sign out").
-    pub fn forget(&self, profile_id: &ProfileId) -> Result<()> {
-        self.cache.lock().unwrap().retain(|(id, _), _| id != profile_id);
-        self.secrets.delete(&Self::refresh_token_ref(profile_id))
+    /// Sign `profile_id` out. The account's tokens go too, unless one of `others` uses it.
+    pub fn forget(&self, profile_id: &ProfileId, others: &[ProfileId]) -> Result<()> {
+        let link = self.link(profile_id);
+        self.links.lock().unwrap().remove(profile_id);
+        self.secrets.delete(&Self::link_ref(profile_id))?;
+        self.secrets.delete(&Self::refresh_token_ref(profile_id))?;
+        let Some(link) = link else { return Ok(()) };
+        if others.iter().any(|o| o != profile_id && self.link(o).is_some_and(|l| l.account == link.account)) {
+            return Ok(());
+        }
+        self.cache.lock().unwrap().retain(|k, _| k.account != link.account);
+        let _ = self.secrets.delete(&Self::user_ref(&link.username, self.config().tenant()));
+        self.secrets.delete(&Self::account_ref(&link.account))
     }
 
     /// The account behind the cached token, if this process has acquired one for the profile.
     pub fn signed_in_account(&self, profile_id: &ProfileId) -> Option<EntraAccount> {
-        self.cache
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|((id, _), _)| id == profile_id)
-            .map(|(_, t)| t.account.clone())
+        let link = self.link(profile_id)?;
+        self.cache.lock().unwrap().iter().find(|(k, _)| k.account == link.account).map(|(_, t)| t.account.clone())
     }
 
-    /// Whether a refresh token is stored for the profile (i.e. a silent sign-in is likely).
     /// Drop the cached access token for one resource, so the next silent request goes through the
     /// refresh token again (after a consent granted elsewhere, e.g. by a tenant admin, the cached
     /// token still lacks the new permission until it expires).
     pub fn forget_resource(&self, profile_id: ProfileId, resource: &str) {
-        self.cache.lock().unwrap().remove(&(profile_id, resource.to_string()));
+        if let Some(link) = self.link(&profile_id) {
+            self.cache.lock().unwrap().retain(|k, _| k.account != link.account || k.resource != resource);
+        }
     }
 
+    /// Whether a refresh token is stored for the profile (i.e. a silent sign-in is likely).
     pub fn is_remembered(&self, profile_id: &ProfileId) -> bool {
-        matches!(
-            self.secrets.get(&Self::refresh_token_ref(profile_id)),
-            Ok(Some(_))
-        )
+        self.refresh_token(profile_id, self.link(profile_id).as_ref()).is_some()
     }
 
     /// Put a token set in the in-memory cache (and persist its refresh token). Public so the
     /// app can pre-warm from a flow it ran itself, and for tests.
     pub fn insert_cached(&self, profile_id: ProfileId, set: TokenSet) {
-        self.remember(profile_id, &set);
+        let cfg = self.config();
+        self.remember(profile_id, &cfg, None, None, set);
     }
 
     async fn user_token(
@@ -293,32 +416,51 @@ impl CredentialResolver {
             r = run => r?,
             _ = watch_cancel => return Err(AuthError::Cancelled),
         };
-        // every cached token for this account is stale now (new consent, possibly a new account)
-        self.cache.lock().unwrap().retain(|(pid, _), _| *pid != id);
-        self.remember_for(id, resource, &ts);
-        Ok(ts)
+        // every token cached for this account lacks what was consented to now
+        let account = account_key(id, &ts.account, None);
+        self.cache.lock().unwrap().retain(|k, _| k.account != account);
+        Ok(self.remember(id, &cfg, norm(login_hint), None, ts))
     }
 
     /// Silent-only variant: cached or refreshed, never interactive. `Ok(None)` means sign-in is
     /// needed (the caller decides whether to prompt).
     pub async fn resource_token_silent(&self, profile_id: ProfileId, resource: &str, tenant: Option<&str>) -> Result<Option<TokenSet>> {
+        self.silent(profile_id, resource, tenant, None).await
+    }
+
+    /// [`Self::resource_token_silent`] for a connection that names its account (`login_hint`).
+    pub async fn account_token_silent(&self, profile_id: ProfileId, resource: &str, tenant: Option<&str>, login_hint: Option<&str>) -> Result<Option<TokenSet>> {
+        self.silent(profile_id, resource, tenant, login_hint).await
+    }
+
+    async fn silent(&self, id: ProfileId, resource: &str, tenant: Option<&str>, login_hint: Option<&str>) -> Result<Option<TokenSet>> {
         let cfg = self.config().with_tenant(tenant).with_resource(resource);
         cfg.require_client_id()?;
-        let key = (profile_id, resource.to_string());
-        let cached = self.cache.lock().unwrap().get(&key).cloned();
-        if let Some(ts) = &cached {
-            if ts.access.is_valid_for(TOKEN_MARGIN) {
-                return Ok(Some(ts.clone()));
+        let link = self.account_for(&id, login_hint, cfg.tenant());
+        // 1. Cached, still valid.
+        if let Some(l) = &link {
+            let key = CacheKey { account: l.account.clone(), tenant: cfg.tenant().into(), resource: resource.into() };
+            let cached = self.cache.lock().unwrap().get(&key).cloned();
+            if let Some(ts) = cached.filter(|t| t.access.is_valid_for(TOKEN_MARGIN)) {
+                tracing::debug!(%id, resource, "using cached Entra access token");
+                self.set_link(id, l.clone());
+                return Ok(Some(ts));
             }
         }
-        let rt = self.secrets.get(&Self::refresh_token_ref(&profile_id)).ok().flatten().or_else(|| cached.and_then(|t| t.refresh.clone()));
-        let Some(rt) = rt else { return Ok(None) };
+        // 2. Silent refresh.
+        let Some(rt) = self.refresh_token(&id, link.as_ref()) else { return Ok(None) };
         match refresh(&cfg, &rt).await {
             Ok(ts) => {
-                self.remember_for(profile_id, resource, &ts);
-                Ok(Some(ts))
+                tracing::info!(%id, resource, user = %ts.account.username, "Entra token refreshed silently");
+                let hint = link.as_ref().map_or_else(|| norm(login_hint), |l| l.hint.clone());
+                Ok(Some(self.remember(id, &cfg, hint, link.as_ref(), ts)))
             }
-            Err(AuthError::InteractionRequired(_)) | Err(AuthError::Provider { .. }) => Ok(None),
+            Err(e @ (AuthError::InteractionRequired(_) | AuthError::Provider { .. })) => {
+                // Consent for this resource may be missing while the refresh token is fine for
+                // others: keep the token.
+                tracing::warn!(%id, resource, error = %e, "refresh rejected for this resource; an interactive sign-in is needed");
+                Ok(None)
+            }
             Err(e) => Err(e),
         }
     }
@@ -332,52 +474,11 @@ impl CredentialResolver {
         flow: UserFlow,
         prompt: &dyn Prompter,
     ) -> Result<TokenSet> {
+        if let Some(ts) = self.silent(id, resource, tenant, login_hint).await? {
+            return Ok(ts);
+        }
         let cfg = self.config().with_tenant(tenant).with_resource(resource);
-        cfg.require_client_id()?;
-        let key = (id, resource.to_string());
 
-        // 1. Cached, still valid.
-        let cached = self.cache.lock().unwrap().get(&key).cloned();
-        if let Some(ts) = &cached {
-            if ts.access.is_valid_for(TOKEN_MARGIN) {
-                tracing::debug!(%id, resource, "using cached Entra access token");
-                return Ok(ts.clone());
-            }
-        }
-
-        // 2. Silent refresh.
-        let rt_ref = Self::refresh_token_ref(&id);
-        let stored_rt = match self.secrets.get(&rt_ref) {
-            Ok(rt) => rt,
-            Err(e) => {
-                tracing::warn!(%id, error = %e, "could not read the stored refresh token; continuing without it");
-                None
-            }
-        };
-        let rt = stored_rt.or_else(|| cached.as_ref().and_then(|t| t.refresh.clone()));
-        if let Some(rt) = rt {
-            match refresh(&cfg, &rt).await {
-                Ok(mut ts) => {
-                    if ts.account == EntraAccount::default() {
-                        if let Some(prev) = cached.as_ref() {
-                            ts.account = prev.account.clone();
-                        }
-                    }
-                    tracing::info!(%id, resource, user = %ts.account.username, "Entra token refreshed silently");
-                    self.remember_for(id, resource, &ts);
-                    return Ok(ts);
-                }
-                Err(e @ (AuthError::InteractionRequired(_) | AuthError::Provider { .. })) => {
-                    // Consent for this resource may be missing while the refresh token is fine for
-                    // others: keep the token, go interactive for this resource.
-                    tracing::warn!(%id, resource, error = %e, "refresh rejected for this resource; falling back to interactive sign-in");
-                    self.cache.lock().unwrap().remove(&key);
-                }
-                Err(e) => return Err(e),
-            }
-        }
-
-        // 3. Interactive.
         let cancel = CancelToken::new();
         let run = async {
             match flow {
@@ -408,22 +509,39 @@ impl CredentialResolver {
             r = run => r?,
             _ = watch_cancel => return Err(AuthError::Cancelled),
         };
-        self.remember_for(id, resource, &ts);
-        Ok(ts)
+        Ok(self.remember(id, &cfg, norm(login_hint), None, ts))
     }
 
-    fn remember(&self, id: ProfileId, ts: &TokenSet) {
-        let resource = self.config().sql_resource.clone();
-        self.remember_for(id, &resource, ts);
-    }
-
-    fn remember_for(&self, id: ProfileId, resource: &str, ts: &TokenSet) {
+    /// Keep a token set under its account, and link the profile to that account. `used` is the
+    /// account whose refresh token bought it. Returns the set with the account filled in.
+    fn remember(&self, id: ProfileId, cfg: &EntraConfig, hint: Option<String>, used: Option<&Link>, mut ts: TokenSet) -> TokenSet {
+        let account = account_key(id, &ts.account, used);
+        if let (true, Some(l)) = (ts.account == EntraAccount::default(), used) {
+            let known = self.cache.lock().unwrap().iter().find(|(k, _)| k.account == l.account).map(|(_, t)| t.account.clone());
+            ts.account = known.unwrap_or_else(|| EntraAccount { username: l.username.clone(), ..Default::default() });
+        }
         if let Some(rt) = &ts.refresh {
-            if let Err(e) = self.secrets.set(&Self::refresh_token_ref(&id), rt) {
-                tracing::warn!(%id, error = %e, "could not store the refresh token; you will be asked to sign in again next time");
+            self.write(&Self::account_ref(&account), rt);
+            if !ts.account.username.is_empty() {
+                let user = Self::user_ref(&ts.account.username, cfg.tenant());
+                if self.read(&user).is_none_or(|k| k.expose() != account) {
+                    self.write(&user, &Secret::new(account.clone()));
+                }
             }
         }
-        self.cache.lock().unwrap().insert((id, resource.to_string()), ts.clone());
+        self.set_link(id, Link { account: account.clone(), username: ts.account.username.clone(), hint });
+        self.cache.lock().unwrap().insert(CacheKey { account, tenant: cfg.tenant().into(), resource: cfg.sql_resource.clone() }, ts.clone());
+        ts
+    }
+}
+
+/// What an account's tokens are kept under. Without an id, the refresh came from `used`; without
+/// that either, the sign-in is this profile's alone.
+fn account_key(id: ProfileId, a: &EntraAccount, used: Option<&Link>) -> String {
+    match (&a.home_account_id, used) {
+        (Some(h), _) => h.clone(),
+        (None, Some(l)) => l.account.clone(),
+        (None, None) => format!("profile:{id}"),
     }
 }
 
@@ -638,7 +756,7 @@ mod tests {
             },
         );
         r.insert_cached(p.id, token_set(600, Some("rt")));
-        assert!(store.contains(&CredentialResolver::refresh_token_ref(&p.id)));
+        assert!(store.contains(&CredentialResolver::link_ref(&p.id)));
         let prompt = HeadlessPrompter::new().with_on_open(|_| panic!("no browser expected"));
         match r.resolve(&p, &prompt).await.unwrap() {
             ResolvedCredentials::EntraToken { token, expires_at } => {
@@ -656,9 +774,11 @@ mod tests {
         let (store, r) = resolver();
         let id = ProfileId::new();
         r.insert_cached(id, token_set(600, Some("rt")));
-        r.forget(&id).unwrap();
+        store.set(&CredentialResolver::refresh_token_ref(&id), &Secret::new("older version's")).unwrap();
+        r.forget(&id, &[]).unwrap();
         assert!(r.signed_in_account(&id).is_none());
         assert!(!store.contains(&CredentialResolver::refresh_token_ref(&id)));
+        assert!(!store.contains(&CredentialResolver::account_ref(&format!("profile:{id}"))));
         assert!(!r.is_remembered(&id));
     }
 

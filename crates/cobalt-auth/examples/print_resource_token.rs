@@ -2,8 +2,9 @@
 //! a profile whose refresh token is in the OS credential store, e.g. the Power BI service
 //! (`https://analysis.windows.net/powerbi/api`) for semantic model checks.
 //! Usage: cargo run -p cobalt-auth --example print_resource_token -- <profile-id> <resource> [tenant]
-use cobalt_auth::{entra::refresh, CredentialResolver, EntraConfig, KeyringStore, SecretStore};
+use cobalt_auth::{CredentialResolver, EntraConfig, KeyringStore};
 use cobalt_core::{ConnectionSettings, ProfileId};
+use std::sync::Arc;
 
 #[tokio::main]
 async fn main() {
@@ -11,14 +12,9 @@ async fn main() {
     let id = ProfileId::parse(&args.next().expect("profile id")).expect("uuid");
     let resource = args.next().expect("resource, e.g. https://analysis.windows.net/powerbi/api");
     let tenant = args.next();
-    let cfg = EntraConfig::from_settings(&ConnectionSettings::default()).with_tenant(tenant.as_deref()).with_resource(&resource);
-    let rt = KeyringStore.get(&CredentialResolver::refresh_token_ref(&id)).expect("keyring").expect("no refresh token stored for this profile");
-    let ts = refresh(&cfg, &rt).await.expect("refresh failed");
-    // persist the rotated refresh token: Entra invalidates the previous one, so a helper that
-    // refreshes without storing the new token signs the app out
-    if let Some(new_rt) = &ts.refresh {
-        KeyringStore.set(&CredentialResolver::refresh_token_ref(&id), new_rt).expect("keyring write");
-    }
+    // the resolver stores the new refresh token where the app looks for it
+    let resolver = CredentialResolver::new(Arc::new(KeyringStore), EntraConfig::from_settings(&ConnectionSettings::default()));
+    let ts = resolver.resource_token_silent(id, &resource, tenant.as_deref()).await.expect("refresh failed").expect("no usable sign-in stored for this profile");
     eprintln!("scope: {}", ts.access.scope);
     println!("{}", ts.access.token.expose());
 }

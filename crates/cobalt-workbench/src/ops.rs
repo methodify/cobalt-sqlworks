@@ -494,6 +494,12 @@ pub fn save_connection_dialog(state: &mut AppState, cx: &Ctx) -> Option<Connecti
         d.error = Some((format!("Could not save: {e}"), None));
         return None;
     }
+    // browsing goes on with the credentials it has, so another account or sign-in starts afresh
+    let changed = state.library.profile(p.id).is_some_and(|old| old.auth != p.auth || old.server != p.server);
+    if changed && state.library.server(p.id).creds.is_some() {
+        disconnect_server(state, cx, p.id);
+    }
+    let Dialog::Connection(d) = &mut state.dialog else { return None };
     let after = d.connect_after_save.clone();
     let typed_password = d.password.clone();
     state.dialog = Dialog::None;
@@ -689,9 +695,15 @@ pub fn quoted_object(profile: Option<&ConnectionProfile>, obj: &cobalt_core::Obj
     }
 }
 
+/// What can be signed in to Entra: the connections, open Fabric items and the Fabric panel.
+fn signed_in_ids(state: &AppState) -> Vec<ProfileId> {
+    state.library.profiles.iter().chain(&state.library.ephemeral).map(|p| p.id).chain(state.fabric.slot).collect()
+}
+
 pub fn delete_profile(state: &mut AppState, cx: &Ctx, id: ProfileId) {
     let _ = cx.secrets.delete(&SecretRef::for_profile(&id, "password"));
-    let _ = cx.resolver.forget(&id);
+    let others = signed_in_ids(state);
+    let _ = cx.resolver.forget(&id, &others);
     if let Err(e) = cx.store.delete_profile(id) {
         cx.toast(ToastKind::Error, format!("Delete failed: {e}"));
     }
@@ -855,7 +867,9 @@ pub fn cred_refresher(resolver: Arc<CredentialResolver>) -> crate::session::Cred
             tracing::info!(profile = %profile.id, forced = force, "Entra token expired; refreshing silently");
             match &profile.auth {
                 AuthMethod::EntraInteractive { tenant, .. } | AuthMethod::EntraDeviceCode { tenant } => {
-                    match resolver.resource_token_silent(profile.id, cobalt_auth::provider::SQL_RESOURCE, tenant.as_deref()).await {
+                    // the account too: the connection may have been changed to another one since
+                    let hint = if let AuthMethod::EntraInteractive { account_hint, .. } = &profile.auth { account_hint.as_deref() } else { None };
+                    match resolver.account_token_silent(profile.id, cobalt_auth::provider::SQL_RESOURCE, tenant.as_deref(), hint).await {
                         Ok(Some(ts)) => Ok(ResolvedCredentials::EntraToken { token: ts.access.token, expires_at: Some(ts.access.expires_at) }),
                         Ok(None) => Err("the sign-in has expired; sign in again".to_string()),
                         Err(e) => Err(e.to_string()),
@@ -1010,6 +1024,16 @@ pub fn test_connection(state: &mut AppState, cx: &Ctx) {
     }
 }
 
+/// Close a server's browsing session and forget its credentials and what it listed.
+fn disconnect_server(state: &mut AppState, cx: &Ctx, id: ProfileId) {
+    cx.session.send(Command::CloseMetadata { profile: id });
+    let node = state.library.server(id);
+    node.creds = None;
+    node.databases = Loadable::NotLoaded;
+    node.db_nodes.clear();
+    node.expanded = false;
+}
+
 pub fn disconnect_tab(state: &mut AppState, cx: &Ctx, idx: usize) {
     if state.tabs.get(idx).map(|t| t.spark.is_some()).unwrap_or(false) {
         return crate::sparkq::disconnect(state, idx);
@@ -1161,14 +1185,7 @@ pub fn tree_action(state: &mut AppState, cx: &Ctx, action: TreeAction) {
                 begin_connect(state, cx, p, ConnectPurpose::Tree { profile: id });
             }
         }
-        TreeAction::DisconnectServer(id) => {
-            cx.session.send(Command::CloseMetadata { profile: id });
-            let node = state.library.server(id);
-            node.creds = None;
-            node.databases = Loadable::NotLoaded;
-            node.db_nodes.clear();
-            node.expanded = false;
-        }
+        TreeAction::DisconnectServer(id) => disconnect_server(state, cx, id),
         TreeAction::RefreshServer(id) => {
             let node = state.library.server(id);
             node.db_nodes.clear();
