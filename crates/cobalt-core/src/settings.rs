@@ -32,6 +32,8 @@ pub struct FeatureSettings {
     pub plan_findings: bool,
     /// The plan viewer's minimap when the plan doesn't fit.
     pub plan_minimap: bool,
+    /// The plan viewer's flame chart of operator times.
+    pub plan_flame_chart: bool,
     /// PostgreSQL and DuckDB plans as graphs (`EXPLAIN (FORMAT JSON)`); off = plain `EXPLAIN` text.
     pub engine_plan_graphs: bool,
     /// Load every foreign key with the catalog (needed for join suggestions).
@@ -43,7 +45,7 @@ pub struct FeatureSettings {
 
 impl Default for FeatureSettings {
     fn default() -> Self {
-        Self { plan_findings: true, plan_minimap: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true }
+        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true }
     }
 }
 

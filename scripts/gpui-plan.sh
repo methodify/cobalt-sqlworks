@@ -103,6 +103,23 @@ uia set "name=filter properties;role=edit" "" >/dev/null
 click "name=plan top operations"
 click "name=sort operations by Actual rows"
 check "Top operations sorts by a column" "$(plan 'p["top_ops_sort"]')" "[3, True]"
+A plan_view --args '{"top_ops":true,"insights":true}' >/dev/null
+click "name=plan flame chart"
+# the top and the bottom of an element
+edges() { uia find "$1" | python -c 'import json,sys; r=json.load(sys.stdin)["elements"][0]["rect"]; print(r[1], r[1] + r[3])' | tr -d '\r'; }
+check "The panels stay above the status bar" "$(o=$(edges 'name=top operations'); st=$(edges 'role=statusbar;name^=local ·'); [ "${o#* }" -le "${st% *}" ] && echo yes)" "yes"
+A plan_view --args '{"top_ops":false,"insights":false}' >/dev/null; sleep 0.6   # room for every bar
+bars=$(count 'name^=flame bar ')
+check "The flame chart has a bar for each operator with a time" "$([ "$bars" -gt 2 ] && [ "$bars" -le "$(plan 'p["operators"]')" ] && echo yes)" "yes"
+click "name^=flame bar "
+sel=$(plan 'p["selected_node"]')
+click "name^=flame bar Clustered Index Scan on dbo.big"
+check "A bar selects its operator" "$sel $(names 'name^=properties ' | grep -c 'Clustered Index Scan on dbo.big') $(plan "p['selected_node'] != $sel")" "0 1 True"
+A settings --args '{"set":{"features.plan_flame_chart":false}}' >/dev/null; sleep 0.6
+check "The Features switch hides the flame chart" "$(count 'name=flame chart') $(count 'name=plan flame chart')" "0 0"
+A settings --args '{"set":{"features.plan_flame_chart":true}}' >/dev/null; sleep 0.6
+A plan_view --args '{"insights":true}' >/dev/null
+click "name=plan flame chart"
 click "name=plan tree"
 check "The tree lists the operators" "$(count 'name=plan tree;role=tree') $(names 'name^=plan node Sort' | wc -l | tr -d ' ')" "1 1"
 click "name=plan tree;role=button"
@@ -119,6 +136,9 @@ check "Compare lists figures and matched operators" "$([ "$(count 'name^=figure 
 click "name=compare plans"
 click "name=Stop comparing"
 check "Stop comparing" "$(count 'name=compared plan graph')" "0"
+run "select count(*) from dbo.big" '{"mode":"estimated_plan"}'
+click "name=plan flame chart"
+check "An estimated plan says it has no run times" "$(count 'name^=This plan has no run times, because it is an estimate') $(count 'name^=flame bar ')" "1 0"
 
 fi
 
@@ -141,6 +161,8 @@ engine() { # label, a table's name, an operator's name in the plan
   check "$1: the verdict" "$(count 'name^=plan verdict')" "1"
   click "name^=plan node $3"
   check "$1: properties" "$(names 'name^=property ' | grep -cE '^property (Actual rows|Elapsed|Estimated rows):')" "3"
+  click "name=plan flame chart"
+  check "$1: the flame chart" "$([ "$(count 'name^=flame bar ')" -ge 2 ] && echo yes)" "yes"
   click "name=copy EXPLAIN JSON"
   check "$1: Copy EXPLAIN JSON" "$(powershell -NoProfile -Command Get-Clipboard | python -c 'import json,sys; json.loads(sys.stdin.read()); print("json")')" "json"
 }

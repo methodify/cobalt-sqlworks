@@ -271,11 +271,13 @@ pub fn render(v: &mut CobaltView, tab: usize, plan: usize, window: &mut Window, 
         return page.child(compare::render(v, at, &shown, cx)).into_any_element();
     }
     let (text, props, ops) = (pv.text_view, pv.show_properties, pv.show_top_ops);
+    let flame = pv.show_flame && v.wb.settings.features.plan_flame_chart;
     let page = page.children(findings(pv, at, cx));
     let main = if text { side::tree(pv, at, &shown, cx) } else { canvas_of(v, at, &shown, cx) };
     let props = props.then(|| side::properties(v, at, &shown, window, cx));
     let ops = ops.then(|| view(v, at).map(|pv| side::operations(pv, at, &shown, cx))).flatten();
-    page.child(h_flex().flex_1().min_h(px(60.)).items_stretch().child(main).children(props)).children(ops).into_any_element()
+    let flame = flame.then(|| view(v, at).map(|pv| side::flame(pv, at, &shown, cx))).flatten();
+    page.child(h_flex().flex_1().min_h(px(60.)).items_stretch().child(main).children(props)).children(flame).children(ops).into_any_element()
 }
 
 /// A plan to compare with, found again when it is picked (parsing one can take a while).
@@ -345,6 +347,7 @@ fn compare_with(v: &mut CobaltView, at: PlanAt, pick: Pick, label: String) {
 
 fn toolbar(v: &mut CobaltView, at: PlanAt, window: &mut Window, cx: &mut Cx) -> AnyElement {
     let theme = cx.theme().clone();
+    let flame_on = v.wb.settings.features.plan_flame_chart;
     let compare_list = picks(v, at);
     let ui = &mut v.plan_ui;
     let Some(run) = v.wb.state.tabs.iter_mut().find(|t| t.id == at.tab).and_then(|t| t.run.as_mut()) else { return div().into_any_element() };
@@ -444,6 +447,9 @@ fn toolbar(v: &mut CobaltView, at: PlanAt, window: &mut Window, cx: &mut Cx) -> 
         })))
         .child(div().flex_1());
     if pv.compare.is_none() {
+        if flame_on {
+            bar = bar.child(toggle("plan-flame", ph::FIRE, "Flame chart", "Where the time went: a bar per operator, as wide as the time it and everything below it took", pv.show_flame).on_click(edit(at, |pv| pv.show_flame = !pv.show_flame, cx)));
+        }
         bar = bar
             .child(toggle("plan-ops", ph::LIST_NUMBERS, "Top operations", "The operators as a table you can sort", pv.show_top_ops).on_click(edit(at, |pv| pv.show_top_ops = !pv.show_top_ops, cx)))
             .child(toggle("plan-props", ph::SIDEBAR_SIMPLE, "Properties", "The selected operator's properties", pv.show_properties).on_click(edit(at, |pv| pv.show_properties = !pv.show_properties, cx)));
@@ -511,7 +517,7 @@ fn findings(pv: &PlanView, at: PlanAt, cx: &mut Cx) -> Option<AnyElement> {
             .role(Role::List)
             .aria_label("plan findings")
             .test_support()
-            .flex_shrink_0()
+            .min_h(px(34.))
             .max_h(px(118.))
             .overflow_y_scroll()
             .px_2()

@@ -9,6 +9,7 @@
 
 pub mod compare;
 pub mod error;
+pub mod flame;
 pub mod icons;
 pub mod import;
 pub mod insights;
@@ -20,6 +21,7 @@ pub mod summary;
 
 pub use compare::{compare_figures, compare_operators, Figure, OpAgg, OpRow};
 pub use error::PlanError;
+pub use flame::{flame, times, Bar, OpTime};
 pub use icons::{icon_for, IconCategory, OpIcon};
 pub use insights::{analyze, Confidence, Finding, FindingKind, Insights, Severity, ShareBasis};
 pub use layout::{layout, Edge, Layout, LayoutOptions, Rect};

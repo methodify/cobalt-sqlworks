@@ -1223,6 +1223,8 @@ pub struct PlanView {
     pub pan: emath::Vec2,
     pub show_properties: bool,
     pub show_top_ops: bool,
+    /// Operator times as a flame chart below the graph.
+    pub show_flame: bool,
     pub top_ops_sort: (usize, bool),
     pub find: String,
     /// What colours the nodes: 0 cost %, 1 est. rows, 2 actual rows, 3 elapsed ms, 4 logical reads.
@@ -1258,6 +1260,7 @@ impl PlanView {
             pan: emath::Vec2::ZERO,
             show_properties: true,
             show_top_ops: false,
+            show_flame: false,
             top_ops_sort: (5, true),
             find: String::new(),
             metric: 0,

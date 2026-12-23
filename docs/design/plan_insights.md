@@ -46,6 +46,24 @@ The verdict is one sentence: the top finding with its share, or, with no finding
 costliest step. The findings are the same rules for every engine; the PostgreSQL and DuckDB
 importers map their operators onto the model (scans are recognised by name).
 
+## Flame chart (w-3f66, built 2026-12-23)
+
+**Flame chart** opens a panel below the graph. Each operator that took time has a bar, under its
+parent's. A bar's width is the time of the operator and everything below it; its colour is the
+operator's own share. A click selects the operator, as in **Top operations**. Bars are in plan order,
+which says nothing about when an operator ran.
+
+`cobalt_plan::flame::times` works out the times, and the findings use the same figures:
+
+- A row-mode time includes the children's, so the operator's own time is the rest. A batch-mode time
+  (and every DuckDB time) is the operator's own, so the children's are added.
+- Children that add up to more than their parent overlapped, as parallel branches do. The slowest one
+  counts, and their bars share its width.
+- An estimated plan has no run times, and the panel says so. It has its own message for a plan whose
+  operators all took 0 ms.
+
+*Settings › Advanced › Features › Plan flame chart* hides it.
+
 ## Notes from building it
 
 - Estimated plans: a scan with no filter is not a finding (a TOP's row goal reads a handful of

@@ -122,35 +122,6 @@ pub struct Insights {
     pub basis: ShareBasis,
 }
 
-/// Own elapsed time per operator (ms), when the plan has timings. Row-mode times include the
-/// children's, so the slowest child is taken off; batch-mode times are the operator's own.
-fn own_elapsed(stmt: &Statement) -> Option<Vec<f64>> {
-    if !stmt.nodes.iter().any(|n| n.actual.as_ref().is_some_and(|a| a.elapsed_ms > 0 || a.elapsed_exact_ms.is_some_and(|e| e > 0.0))) {
-        return None;
-    }
-    Some(
-        stmt.nodes
-            .iter()
-            .map(|n| {
-                let Some(a) = &n.actual else { return 0.0 };
-                let batch = a.execution_mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("batch"));
-                let own = a.elapsed_exact_ms.unwrap_or(a.elapsed_ms as f64);
-                if batch {
-                    return own;
-                }
-                let kids = n
-                    .children
-                    .iter()
-                    .filter_map(|&c| stmt.nodes[c].actual.as_ref())
-                    .filter(|c| !c.execution_mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("batch")))
-                    .map(|c| c.elapsed_exact_ms.unwrap_or(c.elapsed_ms as f64))
-                    .fold(0.0f64, f64::max);
-                (own - kids).max(0.0)
-            })
-            .collect(),
-    )
-}
-
 struct Ctx<'a> {
     stmt: &'a Statement,
     own_time: Option<Vec<f64>>,
@@ -212,7 +183,7 @@ fn pct(f: f64) -> String {
 
 /// The plain-language findings for one statement.
 pub fn analyze(stmt: &Statement) -> Insights {
-    let own_time = own_elapsed(stmt);
+    let own_time: Option<Vec<f64>> = crate::flame::times(stmt).map(|t| t.iter().map(|t| t.own).collect());
     let total_time = match &own_time {
         Some(t) => stmt.query_time_ms.map(|(_, e)| e as f64).filter(|e| *e > 0.0).unwrap_or_else(|| t.iter().sum()),
         None => 0.0,

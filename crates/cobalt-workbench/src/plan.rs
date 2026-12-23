@@ -47,6 +47,7 @@ pub fn set_compare(pv: &mut PlanView, plan: Arc<cobalt_plan::Plan>, label: Strin
     other.statement_index = 10_000 + pv.statement_index; // its own canvas ids
     other.show_properties = false;
     other.show_top_ops = false;
+    other.show_flame = false;
     // the same statement position when the other plan has one
     other.shown_statement = pv.shown_statement.min(other.parsed.as_ref().map(|p| p.all_statements().len().saturating_sub(1)).unwrap_or(0));
     ensure_parsed(&mut other);

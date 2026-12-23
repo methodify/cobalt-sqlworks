@@ -32,6 +32,14 @@
   - Filter an operator's properties, and copy one by clicking it.
   - Compare the plan with an earlier run or a saved plan file.
   - Save the plan, or copy its XML or `EXPLAIN` JSON.
+- **See where a plan's time went.** Choose **Flame chart** above an actual plan for a bar per
+  operator, as wide as the time it and everything below it took. Click a bar to select the operator.
+  It works on SQL Server, PostgreSQL, and DuckDB plans. To hide it, clear **Plan flame chart** in
+  **Settings > Advanced > Features**.
+- **Plan panels fit a short pane.** With the findings and **Top operations** open in a small results
+  pane, the table ran off the bottom of the window. The panels now shrink and scroll.
+- **Findings count an operator's own time correctly.** An operator that read from two or more inputs,
+  such as a join, was given some of its inputs' time.
 - **Estimated rows are the estimate.** On an actual plan, the viewer showed the actual rows as the
   estimate too. Each operator now shows both.
 - **Importing connections keeps their engine.** Importing a connection library turned SQLite,

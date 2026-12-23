@@ -248,14 +248,81 @@ pub(super) fn operations(pv: &PlanView, at: PlanAt, shown: &Shown, cx: &mut Cx) 
         .id("plan-operations")
         .role(Role::Table)
         .aria_label("top operations")
-        .flex_shrink_0()
         .h(px(170.))
+        .min_h(px(64.))
         .max_h(relative(0.4))
         .border_t_1()
         .border_color(theme.border)
         .text_xs()
         .overflow_x_scroll()
         .child(v_flex().w(px(width)).h_full().child(head).child(list))
+        .into_any_element()
+}
+
+/// Operator times as a flame chart, the root on top: a click selects the operator.
+pub(super) fn flame(pv: &PlanView, at: PlanAt, shown: &Shown, cx: &mut Cx) -> AnyElement {
+    const ROW: f32 = 20.0;
+    let theme = cx.theme().clone();
+    let stmt = shown.stmt();
+    let panel = v_flex()
+        .id("plan-flame-chart")
+        .role(Role::Group)
+        .aria_label("flame chart")
+        .test_support()
+        .border_t_1()
+        .border_color(theme.border)
+        .text_xs();
+    let Some(bars) = cobalt_plan::flame(stmt) else {
+        let why = if stmt.nodes.iter().any(|n| n.actual.is_some()) {
+            "This plan has no run times above 0 ms, so there is nothing to chart."
+        } else {
+            "This plan has no run times, because it is an estimate. To see them, run the query with its actual plan."
+        };
+        return panel.p_2().text_color(theme.muted_foreground).child(div().id("plan-flame-none").role(Role::Status).aria_label(why).test_support().child(why)).into_any_element();
+    };
+    let whole = bars[0].time.total;
+    let rows = bars.iter().map(|b| b.depth + 1).max().unwrap_or(1);
+    let height = rows as f32 * ROW;
+    let ms = |t: f64| if t < 100.0 && t.fract() != 0.0 { format!("{t:.2} ms") } else { format!("{} ms", fmt_thousands(t.round())) };
+    let bars = bars.into_iter().map(|b| {
+        let (i, name) = (b.node, node_label(stmt, b.node));
+        let (on, own) = (pv.selected_node == Some(i), b.time.own / whole);
+        let label = format!("{name}: {} ({:.0}%), {} of it its own", ms(b.time.total), b.time.total / whole * 100.0, ms(b.time.own));
+        let tip = SharedString::from(format!("{name}\n{} with everything below it ({:.1}%)\n{} its own ({:.1}%)", ms(b.time.total), b.time.total / whole * 100.0, ms(b.time.own), own * 100.0));
+        div()
+            .id(("plan-bar", i))
+            .role(Role::Button)
+            .aria_label(format!("flame bar {label}"))
+            .aria_selected(on)
+            .test_support()
+            .absolute()
+            .top(px(b.depth as f32 * ROW))
+            .left(relative(b.start as f32))
+            .w(relative(b.width as f32))
+            .min_w(px(2.))
+            .h(px(ROW - 1.0))
+            .px(px(if b.width > 0.02 { 4.0 } else { 0.0 }))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .bg(heat_color(own as f32, theme.is_dark()))
+            .border_1()
+            .border_color(if on { theme.primary } else { theme.background })
+            .hover(|s| s.border_color(theme.foreground))
+            .child(format!("{name}  {}", ms(b.time.total)))
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .on_click(edit(at, move |pv| {
+                go_to(pv, i);
+                pv.show_properties = true;
+            }, cx))
+    });
+    panel
+        .h(px((height + 9.0).min(190.0)))
+        // a short pane: scroll, rather than run off its end
+        .min_h(px(50.))
+        .max_h(relative(0.4))
+        .overflow_y_scroll()
+        .p_1()
+        .child(div().relative().w_full().h(px(height)).flex_shrink_0().children(bars.collect::<Vec<_>>()))
         .into_any_element()
 }
 

@@ -1672,6 +1672,7 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
             if let Some(b) = arg_bool(args, "heaviest_path") { pv.heaviest_path = b; }
             if let Some(b) = arg_bool(args, "minimap") { pv.minimap = b; }
             if let Some(b) = arg_bool(args, "top_ops") { pv.show_top_ops = b; }
+            if let Some(b) = arg_bool(args, "flame") { pv.show_flame = b; }
             if let Some(b) = arg_bool(args, "insights") { pv.show_insights = b; }
             if let Some(z) = args.and_then(|a| a.get("zoom")).and_then(|v| v.as_f64()) { pv.zoom = z as f32; }
             // {finding: n}: what clicking the nth finding does

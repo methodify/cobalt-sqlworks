@@ -689,3 +689,57 @@ fn compare_scan_against_seek() {
     let same = compare_operators(sa, sa);
     assert!(same.iter().all(|r| r.a.is_some() && r.b.is_some() && r.status().is_empty()), "{same:?}");
 }
+
+// ───────────────────────────── flame chart ─────────────────────────────
+
+fn check_flame(stmt: &Statement) {
+    let bars = flame(stmt).expect("run times");
+    assert_eq!((bars[0].node, bars[0].depth, bars[0].start, bars[0].width), (stmt.root.unwrap(), 0, 0.0, 1.0));
+    for b in &bars[1..] {
+        let p = bars.iter().find(|p| Some(p.node) == stmt.nodes[b.node].parent).expect("the parent has a bar");
+        assert_eq!(b.depth, p.depth + 1);
+        assert!(b.start >= p.start - 1e-9 && b.start + b.width <= p.start + p.width + 1e-9, "{b:?} is inside {p:?}");
+        for o in bars.iter().filter(|o| o.depth == b.depth && o.node != b.node) {
+            assert!(o.start >= b.start + b.width - 1e-9 || b.start >= o.start + o.width - 1e-9, "{b:?} overlaps {o:?}");
+        }
+    }
+}
+
+#[test]
+fn flame_row_and_batch_times() {
+    // row mode: a time includes the children's
+    let p = load("key_lookup_actual");
+    let stmt = p.all_statements()[0].clone();
+    check_flame(&stmt);
+    let t = times(&stmt).unwrap();
+    let by = |op: &str| t[stmt.nodes.iter().position(|n| n.physical_op == op).unwrap()];
+    assert_eq!(by("Nested Loops"), OpTime { total: 5.0, own: 1.0 });
+    assert_eq!(by("Key Lookup"), OpTime { total: 4.0, own: 4.0 });
+    assert_eq!(flame(&stmt).unwrap().len(), 3, "the 0 ms seek has no bar");
+    // batch mode: every time is the operator's own
+    let p = load("sort_spill_actual");
+    let stmt = p.all_statements()[0].clone();
+    check_flame(&stmt);
+    let t = times(&stmt).unwrap();
+    assert_eq!(t[stmt.root.unwrap()], OpTime { total: 3.0 + 40.0 + 7644.0 + 199.0, own: 3.0 });
+}
+
+#[test]
+fn flame_children_that_overlap_share_the_room() {
+    let p = load("key_lookup_actual");
+    let mut stmt = p.all_statements()[0].clone();
+    let i = stmt.nodes.iter().position(|n| n.physical_op == "Index Seek").unwrap();
+    stmt.nodes[i].actual.as_mut().unwrap().elapsed_ms = 3; // 3 + 4 under a parent of 5
+    check_flame(&stmt);
+    let j = stmt.nodes[i].parent.unwrap();
+    assert_eq!(times(&stmt).unwrap()[j], OpTime { total: 5.0, own: 1.0 });
+}
+
+#[test]
+fn flame_other_engines_and_estimates() {
+    let read = |f: &str| std::fs::read_to_string(fixture_dir().join(f)).unwrap();
+    for p in [from_postgres_json(&read("pg_analyze.json"), "").unwrap(), from_duckdb_json(&read("duckdb_analyze.json"), "").unwrap(), load("actual_sort")] {
+        check_flame(p.all_statements()[0]);
+    }
+    assert_eq!(flame(load("hash_join_aggregate").all_statements()[0]), None);
+}
