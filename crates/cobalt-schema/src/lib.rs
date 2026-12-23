@@ -1,6 +1,7 @@
 //! A SQL Server database's schema as one model ([`Schema`]), whichever way it was read: from the
 //! `model.xml` in a dacpac or bacpac ([`dac`]), or from the catalog of a live database
-//! ([`catalog`]). Reading one database both ways gives equal models.
+//! ([`catalog`]). Reading one database both ways gives equal models. [`pack`] writes a model as a
+//! dacpac, and [`publish`] plans what makes one database like another.
 //!
 //! Neither reader drops anything silently: what it met and could not put in the model is counted in
 //! [`Reading::unread`]. No UI, no driver: the driver runs [`catalog::queries`] and hands back rows.

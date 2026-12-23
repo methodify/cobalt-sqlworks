@@ -96,6 +96,8 @@ pub enum MetadataRequest {
     SampleValues { obj: ObjectRef, column: String, names: Option<NameLookup>, limit: usize, scan: usize },
     /// A table's foreign keys both ways (the grid's referenced and related rows).
     TableLinks { obj: ObjectRef },
+    /// The whole schema (a dacpac).
+    ReadSchema { database: String },
 }
 
 /// Session runtime → UI.
@@ -150,4 +152,5 @@ pub enum MetadataResponse {
     NamedValues(Vec<NamedValue>),
     /// `outgoing`: the table's foreign keys; `incoming`: other tables' keys pointing at it.
     Links { outgoing: Vec<KeyInfo>, incoming: Vec<KeyInfo> },
+    Schema { engine: EngineInfo, reading: Box<cobalt_schema::Reading> },
 }

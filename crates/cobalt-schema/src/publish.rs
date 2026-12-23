@@ -638,7 +638,8 @@ impl<'a> Planner<'a> {
         let native = |s: &Schema, other: &Schema| s.modules.iter().any(|m| crate::refs::parts(m).is_some_and(|p| p.native) && !other.modules.iter().any(|o| o.name == m.name && same_module(o, m)));
         self.out.transaction = !(memory(self.d, self.t) || memory(self.t, self.d) || native(self.d, self.t) || native(self.t, self.d));
         if !self.out.transaction {
-            self.note("The plan makes or drops memory-optimized objects, which the server doesn't take in a transaction. If a step fails, the steps before it stay.".into());
+            // first, because it matters most
+            self.out.notes.insert(0, "The plan makes or drops memory-optimized objects, which the server doesn't take in a transaction. If a step fails, the steps before it stay.".into());
         }
 
         self.drop_modules();

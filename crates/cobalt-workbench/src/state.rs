@@ -196,6 +196,8 @@ pub enum MetaPurpose {
     CompletionValues { tab: TabId, key: String },
     /// Fabric Studio: a lakehouse SQL endpoint's catalog for a drift check.
     FabricDrift { item_id: String },
+    /// A dacpac dialog's database (`dacpac::on_read`).
+    Dacpac { id: u64 },
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1962,6 +1964,10 @@ pub enum Dialog {
     AzureBrowse { form: Option<Box<ConnectionDialog>>, search: String },
     /// Azure SQL's firewall refused this computer's address: add a rule?
     Firewall(Box<crate::azure::FirewallPrompt>),
+    /// Extract a database's schema to a dacpac.
+    Extract(Box<crate::dacpac::ExtractDialog>),
+    /// What publishing a dacpac would do, and the buttons that do it.
+    Publish(Box<crate::dacpac::PublishDialog>),
     Password { profile: ConnectionProfile, password: String, remember: bool, purpose: ConnectPurpose, error: Option<String> },
     AuthWaiting { profile: ConnectionProfile, purpose: ConnectPurpose, message: String, device: Arc<parking_lot::Mutex<Option<(String, String)>>>, url: Arc<parking_lot::Mutex<Option<String>>>, cancel: Arc<std::sync::atomic::AtomicBool>, started: Instant },
     Group { group: ServerGroup, is_new: bool },
@@ -2261,6 +2267,11 @@ impl AppState {
         let mut out = Vec::new();
         match ev {
             Event::Connected { tab, engine, spid, database } => {
+                // the tree browses with the tab's credentials, and its menus depend on the engine
+                let profile = self.tab_mut(tab).and_then(|t| t.profile.as_ref().map(|p| p.id));
+                if let Some(node) = profile.and_then(|p| self.library.servers.get_mut(&p)) {
+                    node.engine.get_or_insert_with(|| engine.clone());
+                }
                 if let Some(t) = self.tab_mut(tab) {
                     t.conn = ConnState::Connected { engine, spid, database: database.clone() };
                     t.last_database = Some(database.clone());
@@ -2718,6 +2729,14 @@ impl AppState {
                 Err(e) => tracing::warn!(error = %e, "catalog load failed"),
                 _ => {}
             },
+            MetaPurpose::Dacpac { id } => out.push(Followup::DacpacRead {
+                id,
+                result: match result {
+                    Ok(R::Schema { engine, reading }) => Ok((engine, reading)),
+                    Ok(_) => Err("unexpected answer".into()),
+                    Err(e) => Err(e),
+                },
+            }),
             MetaPurpose::FabricDrift { item_id } => {
                 if let Some(j) = self.fabric.drift.get_mut(&item_id) {
                     j.sql = Some(match result {
@@ -2827,6 +2846,8 @@ pub enum Followup {
     ConnectRefused { profile: Box<ConnectionProfile>, purpose: ConnectPurpose, error: String },
     /// Reload a database's objects in the Servers tree (after an import created a table).
     RefreshDatabase { profile: ProfileId, database: String },
+    /// A dacpac dialog's database was read.
+    DacpacRead { id: u64, result: Result<(EngineInfo, Box<cobalt_schema::Reading>), String> },
     /// Reconnect the tab to its profile and last database (after a session was lost for good).
     Reconnect(TabId),
     /// Reconnect the tab to its profile's default database (the remembered one is gone).

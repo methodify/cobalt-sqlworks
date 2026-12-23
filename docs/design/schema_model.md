@@ -49,17 +49,20 @@ The backup of WideWorldImporters has a security policy and its function that Mic
 does not. They were dropped from the restored copy before the comparison.
 
 The names DacFx gives these properties are assumed, because no file at hand had them. If a name is
-wrong, the property shows up in `unread` and the model has the default:
+wrong, the property shows up in `unread` and the model has the default. The package writer uses the
+same names, so Microsoft's tools could refuse or ignore them:
 
-- an index's `IsDisabled`, `FillFactor`, `IsPadded`, `DoIgnoreDuplicateKey`,
-  `DoRecomputeStatistics`, and `BucketCount`
-- a column's `IsSparse`, `IsHidden`, and `IsFileStream`
+- an index's `IsPadded`, `DoIgnoreDuplicateKey`, and `DoRecomputeStatistics`
+- a column's `IsSparse` and `IsHidden`
 - a sequence's `MinValue`, `MaxValue`, `IsCycling`, `IsCached`, and `CacheSize`
-- `IsDisabled` on a trigger, a check, or a foreign key
+- `IsDisabled` on a trigger or a check
 - a user's `DefaultSchema`
+- `XmlStyle`, for `xml(DOCUMENT …)`
+- the class names of some things that extended properties are on
+- the schema provider of a Fabric package, `SqlDbFabric`, with format version 3.5
 
-These are not read from a file at all, and show up in `unread`: a secondary XML index's primary index,
-and `xml(DOCUMENT …)`.
+Public packages that other people's builds made confirmed `FillFactor`, `BucketCount`,
+`IsFileStream`, `IsDisabled` on a foreign key, and the names for secondary XML indexes.
 
 To settle these, extract `cobalt_features` with SqlPackage and compare. SqlPackage has licence terms
 to accept, which is the founder's decision.

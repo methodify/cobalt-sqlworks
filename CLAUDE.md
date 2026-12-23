@@ -25,7 +25,7 @@ crates/cobalt-duckdb    DuckDB through its C API loaded at run time (libloading;
 crates/cobalt-results   Arrow chunk store: spill, display cache, sort/filter views, summaries
 crates/cobalt-sql       T-SQL lexer, batches/statements, completion, format, snippets
 crates/cobalt-plan      showplan XML -> model, layout, icons (fixtures from real SQL Server)
-crates/cobalt-schema    one model of a SQL Server schema, read from a dacpac's model.xml or from the catalog (docs/design/schema_model.md)
+crates/cobalt-schema    one model of a SQL Server schema, read from a dacpac's model.xml or from the catalog; writes dacpacs and plans a publish (docs/design/dacpac.md)
 crates/cobalt-store     SQLite: connection library, history (FTS5), tab snapshots, settings TOML, ADS import
 crates/cobalt-auth      Entra PKCE loopback / device code / az CLI / service principal, keyring
 crates/cobalt-export    CSV/TSV/JSON/JSONL/XML/Markdown/Excel/Parquet/Arrow; cobalt-export-delta = delta-rs
@@ -39,7 +39,7 @@ assets/world.bin        outlines under the map view (scripts/make-world.py, from
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)
 site/                   GitHub Pages homepage (static; lists the latest release via the GitHub API)
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)
-scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes.sh (checks on a test copy)
+scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/dacpac.sh (checks on a test copy)
 tests/seed.sql          test database for the Docker SQL Server
 tests/seed_postgres.sql test database for the Docker PostgreSQL
 ```
@@ -69,6 +69,8 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
   `target/sshd`), then `COBALT_TEST_SSH=1 cargo test -p cobalt-driver --test ssh`. `scripts/gpui-ssh.sh` checks the dialog.
 - Azure browsing and firewall rules: `scripts/gpui-azure.sh` runs against `tests/azure_stand_in.py`, a stand-in for
   Azure; it never signs in.
+- Dacpac publish: `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver --test publish`; add `COBALT_TEST_SCHEMA=1` for the four
+  sample databases (docs/design/schema_model.md). `scripts/gpui-dacpac.sh` checks the dialogs.
 - File databases: `cargo test -p cobalt-driver --test files`; set `COBALT_TEST_DUCKDB` to the app's data folder
   (it holds the DuckDB library) to include DuckDB.
 - Linux: `docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target-linux rust:1.100-bookworm

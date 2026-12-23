@@ -14,6 +14,7 @@ pub mod azure;
 pub mod agent;
 pub mod commands;
 pub mod copy;
+pub mod dacpac;
 pub mod dashboard;
 pub mod delta_schema;
 pub mod dispatch;

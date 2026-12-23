@@ -78,6 +78,9 @@ pub struct ExecOptions {
     pub lock_timeout_ms: Option<i32>,
     /// `SET DEADLOCK_PRIORITY`: -10..=10 (LOW = -5, NORMAL = 0, HIGH = 5).
     pub deadlock_priority: Option<i8>,
+    /// Run the batches after one that failed, as SSMS and sqlcmd do. A publish script needs it: it
+    /// looks for the error itself, undoes its transaction, and skips the rest.
+    pub continue_after_error: bool,
     /// PostgreSQL / DuckDB plan modes: plain `EXPLAIN` text instead of JSON for the plan viewer
     /// (the Features switch `engine_plan_graphs` off). Set per run, never saved.
     #[serde(skip)]
@@ -124,6 +127,7 @@ impl Default for ExecOptions {
             statistics_io: false,
             statistics_time: false,
             xact_abort: false,
+            continue_after_error: false,
             batch_rows: 4096,
             ansi_nulls: None,
             ansi_padding: None,

@@ -49,6 +49,7 @@ brief plus four parallel research passes (web + source-code reading), ~25k words
 - `design/procedure_mode.md` — proposal: deploy a stored procedure and run it with values from the parameter strip.
 - `design/workspace_snapshots.md` — proposal: save a Fabric workspace's items and definitions, and compare two.
 - `design/schema_model.md` — one model of a SQL Server schema, read from a dacpac or the catalog (Slate 8).
+- `design/dacpac.md` — extract a dacpac and publish one: the plan, its risk labels, and how the script undoes itself.
 - `design/feedback.md` — Help › Send Feedback: a marked-up picture and a note; where it goes is open.
 - `design/pop_out_windows.md` — proposal: open the plan, cell viewer, results, and dashboards in their own window.
 - `design/roadmap_sqlly.md` — feature roadmap informed by a review of SQLly (gaps by area, the slates, the founder's calls).

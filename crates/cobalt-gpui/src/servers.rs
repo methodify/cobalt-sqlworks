@@ -374,7 +374,7 @@ fn row_element(v: &mut CobaltView, row: &Row, pal: &Palette, window: &mut Window
     }
 
     let (ready, starting) = v.servers_ui.spark;
-    let items = menu::items(&v.wb.state, row, ready, starting);
+    let items = menu::items(&v.wb.state, row, ready, starting, v.wb.settings.features.dacpac);
     if items.is_empty() {
         return el.into_any_element();
     }

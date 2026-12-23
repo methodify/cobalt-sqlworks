@@ -82,6 +82,8 @@ async fn publish(source: &Schema, to: &str, choices: Choices) -> Plan {
     let p = plan(source, &target, Platform::SqlServer(16), choices);
     assert_eq!(p.blocked, None);
     let script = p.script(&[]);
+    // a query tab would ask for the values of its parameters
+    assert_eq!(cobalt_sql::params::find(&script, cobalt_sql::Dialect::TSql), []);
     if let Ok(folder) = std::env::var("COBALT_PUBLISH_SCRIPTS") {
         std::fs::write(format!("{folder}/{to}.sql"), &script).unwrap();
     }

@@ -11,6 +11,7 @@
 
 mod azure;
 mod confirm;
+mod dacpac;
 mod edit;
 mod pickers;
 mod status;
@@ -99,6 +100,8 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         Dialog::HostKey { .. } => confirm::host_key(v, window, cx),
         Dialog::AzureBrowse { .. } => azure::browse(v, window, cx),
         Dialog::Firewall(_) => azure::firewall(v, window, cx),
+        Dialog::Extract(_) => dacpac::extract(v, window, cx),
+        Dialog::Publish(_) => dacpac::publish(v, window, cx),
         Dialog::ConfirmFabricSave { .. } => confirm::fabric_save(v, window, cx),
         Dialog::ConfirmClose { .. } => confirm::close(v, window, cx),
         Dialog::ConfirmCloseMany { .. } => confirm::close_many(v, window, cx),
@@ -146,6 +149,8 @@ fn dialog_key(d: &Dialog) -> Option<String> {
         Dialog::HostKey { profile, .. } => format!("host-key:{}", profile.id),
         Dialog::AzureBrowse { .. } => "azure".into(),
         Dialog::Firewall(f) => format!("firewall:{}", f.server),
+        Dialog::Extract(d) => format!("extract:{}", d.path.display()),
+        Dialog::Publish(d) => format!("publish:{}", d.path.display()),
         Dialog::ConfirmFabricSave { tab_index } => format!("fabric-save:{tab_index}"),
         Dialog::ConfirmClose { tab_index } => format!("close:{tab_index}"),
         Dialog::ConfirmCloseMany { tab_ids, .. } => format!("close-many:{}", tab_ids.len()),

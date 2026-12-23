@@ -306,6 +306,9 @@ async fn run_script(
                 shared.emit(Event::Message { tab, run, message: m.clone(), batch_start_line: text_line });
                 shared.emit(Event::BatchDone { tab, run, batch: bi, error: Some(m), elapsed: batch_started.elapsed() });
                 failed = true;
+                if opts.continue_after_error {
+                    continue;
+                }
                 break;
             }
             Err(e) => {
@@ -490,7 +493,9 @@ async fn run_script(
         }
         if had_error {
             failed = true;
-            break 'batches;
+            if !opts.continue_after_error {
+                break 'batches;
+            }
         }
     }
     if let Some(s) = &sink {
@@ -601,6 +606,10 @@ async fn serve(conn: &mut dyn Connection, kind: MetadataRequest) -> Result<Metad
             let outgoing = conn.list_keys(&obj).await?.into_iter().filter(|k| k.kind == KeyKind::ForeignKey).collect();
             let incoming = conn.list_referencing(&obj).await.unwrap_or_default();
             MetadataResponse::Links { outgoing, incoming }
+        }
+        MetadataRequest::ReadSchema { database } => {
+            let reading = conn.read_schema(&database).await?;
+            MetadataResponse::Schema { engine: conn.engine().clone(), reading: Box::new(reading) }
         }
     })
 }

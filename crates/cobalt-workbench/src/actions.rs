@@ -142,6 +142,8 @@ pub enum TreeAction {
     LoadTableStats { profile: ProfileId, obj: ObjectRef },
     /// Import a flat file into a new or existing table of this database.
     ImportFile { profile: ProfileId, database: String },
+    ExtractDacpac { profile: ProfileId, database: String },
+    PublishDacpac { profile: ProfileId, database: String },
     /// A Spark SQL query tab on this lakehouse (None = plain local Spark, no lakehouse).
     SparkQuery(Option<crate::sparkq::SparkEntry>),
     /// A Spark SQL tab whose lakehouse is picked from its toolbar.

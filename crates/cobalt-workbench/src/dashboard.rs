@@ -110,7 +110,7 @@ pub fn save(state: &mut AppState, cx: &Ctx, idx: usize, save_as: bool) {
     }
 }
 
-fn sanitize(title: &str) -> String {
+pub(crate) fn sanitize(title: &str) -> String {
     let s: String = title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
     let s = s.trim().to_string();
     if s.is_empty() { "dashboard".into() } else { s }

@@ -50,7 +50,7 @@ pub fn it(label: impl Into<String>, a: TreeAction) -> Item {
 }
 
 /// The row's context menu (empty: the row has none).
-pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: bool) -> Vec<Item> {
+pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: bool, dacpacs: bool) -> Vec<Item> {
     match &row.kind {
         RowKind::SparkRoot => {
             let session = if !spark_ready && !spark_starting { it("Start session", TreeAction::SparkSession(true)) } else { it("Stop session", TreeAction::SparkSession(false)) };
@@ -92,12 +92,19 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
             it("Delete group", TreeAction::DeleteGroup(*id)),
         ],
         RowKind::Server(id) => server(state, *id),
-        RowKind::Database { profile, database } => vec![
-            it("New Query", TreeAction::NewQuery { profile: *profile, database: Some(database.clone()) }),
-            it("Refresh", TreeAction::RefreshDatabase { profile: *profile, database: database.clone() }),
-            it("Import data from file…", TreeAction::ImportFile { profile: *profile, database: database.clone() }),
-            it("Copy name", TreeAction::CopyText(database.clone())),
-        ],
+        RowKind::Database { profile, database } => {
+            let mut v = vec![
+                it("New Query", TreeAction::NewQuery { profile: *profile, database: Some(database.clone()) }),
+                it("Refresh", TreeAction::RefreshDatabase { profile: *profile, database: database.clone() }),
+                it("Import data from file…", TreeAction::ImportFile { profile: *profile, database: database.clone() }),
+            ];
+            if dacpacs && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::dacpac::supports) {
+                v.push(it("Extract dacpac…", TreeAction::ExtractDacpac { profile: *profile, database: database.clone() }));
+                v.push(it("Publish dacpac…", TreeAction::PublishDacpac { profile: *profile, database: database.clone() }));
+            }
+            v.push(it("Copy name", TreeAction::CopyText(database.clone())));
+            v
+        }
         RowKind::Folder { profile, database, folder } => {
             if matches!(folder, Folder::Programmability | Folder::Schemas) {
                 return vec![];

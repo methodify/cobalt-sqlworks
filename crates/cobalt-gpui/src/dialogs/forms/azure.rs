@@ -17,17 +17,17 @@ use gpui_kit::*;
 
 type Cx<'a> = Context<'a, CobaltView>;
 
-fn cancel_button(v: &mut CobaltView, cx: &mut Cx) -> Button {
+pub(super) fn cancel_button(v: &mut CobaltView, cx: &mut Cx) -> Button {
     crate::dialogs::choice(v, "cancel-dialog", "&Cancel", true, |v, window, cx| super::cancel(v, window, cx), cx)
 }
 
 /// A line a screen reader and the check scripts can find.
-fn status(id: &'static str, s: impl Into<SharedString>) -> Stateful<Div> {
+pub(super) fn status(id: &'static str, s: impl Into<SharedString>) -> Stateful<Div> {
     let s: SharedString = s.into();
     div().id(id).role(Role::Status).aria_label(s.clone()).test_support().text_sm().child(s)
 }
 
-fn busy(id: &'static str, s: impl Into<SharedString>) -> AnyElement {
+pub(super) fn busy(id: &'static str, s: impl Into<SharedString>) -> AnyElement {
     h_flex().gap_2().child(Spinner::new().small()).child(status(id, s)).into_any_element()
 }
 

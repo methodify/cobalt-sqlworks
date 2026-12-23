@@ -20,6 +20,7 @@ cobalt-workbench.workspace = true
 cobalt-core.workspace = true
 cobalt-results.workspace = true
 cobalt-sql.workspace = true
+cobalt-schema.workspace = true
 cobalt-plan.workspace = true
 cobalt-notebook.workspace = true
 cobalt-store.workspace = true

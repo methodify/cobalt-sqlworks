@@ -1581,6 +1581,8 @@ pub fn tree_action(state: &mut AppState, cx: &Ctx, action: TreeAction) {
                 }
             }
         }
+        TreeAction::ExtractDacpac { profile, database } => crate::dacpac::extract(state, cx, profile, &database, None),
+        TreeAction::PublishDacpac { profile, database } => crate::dacpac::publish(state, cx, profile, &database, None),
         TreeAction::MoveProfile { profile, group } => move_profile(state, cx, profile, group),
         TreeAction::PlaceProfile { profile, before } => place_profile(state, cx, profile, before),
         TreeAction::PlaceGroup { group, before } => place_group(state, cx, group, before),
@@ -2647,6 +2649,7 @@ pub fn handle_followups(state: &mut AppState, cx: &Ctx, followups: Vec<Followup>
             Followup::OpenScriptTab { title, sql, profile, database, run: run_after } => {
                 new_query_tab(state, cx, Some(profile), Some(database), Some((title, sql)), run_after);
             }
+            Followup::DacpacRead { id, result } => crate::dacpac::on_read(state, cx, id, result),
             Followup::Toast(kind, msg) => cx.toast(kind, msg),
             Followup::RefreshDatabase { profile, database } => {
                 // only when the tree already shows that database (otherwise nothing to refresh)

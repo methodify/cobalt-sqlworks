@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Extract and publish dacpacs.** In the **Servers** tree, right-click a database on SQL Server 2016
+  or later, Azure SQL, or SQL database in Fabric. **Extract dacpac** writes the database's schema to a
+  file, and tells you what the file leaves out. **Publish dacpac** compares a file with the database
+  and lists every step, with its SQL and a label: safe, can fail, drops, or loses data. Cobalt drops
+  nothing unless you turn on **Drop what only the database has**. Nothing changes until you choose
+  **Publish**. **Open script** gives you the script to read or run yourself. If a step fails, Cobalt
+  undoes the whole publish, except where the preview says it can't. To hide the commands, clear
+  **Dacpacs** in **Settings > Advanced > Features**.
+- **Continue after an error.** To run the batches after one that failed, as SSMS does, turn on
+  **Continue after an error** in a tab's execution options.
 - **More themes, including high contrast.** In **Settings > Appearance**, choose High Contrast Light
   or Dark, Solarized Light or Dark, Catppuccin Latte, Dracula, Gruvbox Dark, or Nord. The editor,
   the grid, query plans, and charts all follow the theme. **Follow system** still switches between

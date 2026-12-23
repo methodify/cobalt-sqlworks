@@ -257,6 +257,7 @@ pub fn exec_options(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
         ("SET XACT_ABORT ON", o.xact_abort, |o, b| o.xact_abort = b),
         ("SET STATISTICS IO ON", o.statistics_io, |o, b| o.statistics_io = b),
         ("SET STATISTICS TIME ON", o.statistics_time, |o, b| o.statistics_time = b),
+        ("Continue after an error", o.continue_after_error, |o, b| o.continue_after_error = b),
     ]
     .into_iter()
     .enumerate()
