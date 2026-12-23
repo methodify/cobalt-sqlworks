@@ -71,7 +71,7 @@ impl CobaltView {
             vec![
                 Some(RunQuery), Some(RunCurrentStatement), Some(RunToFile), Some(CancelQuery), None,
                 Some(EstimatedPlan), Some(ToggleActualPlan), Some(ToggleStatistics), Some(ParseQuery), None,
-                Some(ConnectTab), Some(ChangeConnection), Some(DisconnectTab), None,
+                Some(ConnectTab), Some(ChangeConnection), Some(DisconnectTab), Some(BrowseAzure), None,
                 Some(ExecutionOptions), None,
                 Some(RunAllCells), Some(RunCellsAbove), Some(RunCellsBelow), Some(RunCellSelection),
                 Some(KernelRestart), Some(KernelStop), Some(KernelLog), Some(Shadows), Some(RefreshIntelliSense),

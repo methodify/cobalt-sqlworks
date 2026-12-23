@@ -1760,6 +1760,7 @@ pub struct AppState {
     pub fonts: FontsState,
     pub library: Library,
     pub fabric: crate::fabric::FabricState,
+    pub azure: crate::azure::AzureState,
     pub files: FilesState,
     pub lakehouse_pane: LakehousePane,
     pub tabs: Vec<EditorTab>,
@@ -1924,6 +1925,11 @@ pub enum Dialog {
     /// An SSH server seen for the first time: trust its host key? `form` is the connection dialog
     /// a test started from; it comes back afterwards.
     HostKey { profile: Box<ConnectionProfile>, creds: ResolvedCredentials, purpose: ConnectPurpose, key: cobalt_driver::ssh::HostKey, form: Option<Box<ConnectionDialog>> },
+    /// Browse Azure for a SQL database to connect to. `form` is the connection dialog it was opened
+    /// from; it comes back on Cancel.
+    AzureBrowse { form: Option<Box<ConnectionDialog>>, search: String },
+    /// Azure SQL's firewall refused this computer's address: add a rule?
+    Firewall(Box<crate::azure::FirewallPrompt>),
     Password { profile: ConnectionProfile, password: String, remember: bool, purpose: ConnectPurpose, error: Option<String> },
     AuthWaiting { profile: ConnectionProfile, purpose: ConnectPurpose, message: String, device: Arc<parking_lot::Mutex<Option<(String, String)>>>, url: Arc<parking_lot::Mutex<Option<String>>>, cancel: Arc<std::sync::atomic::AtomicBool>, started: Instant },
     Group { group: ServerGroup, is_new: bool },
@@ -2116,6 +2122,7 @@ impl AppState {
             sidebar_visible: true,
             sidebar_view: SidebarView::Servers,
             fabric: Default::default(),
+            azure: Default::default(),
             files: FilesState::default(),
             lakehouse_pane: LakehousePane::default(),
             sidebar_width: 280.0,
@@ -2251,6 +2258,11 @@ impl AppState {
                         out.push(Followup::ReconnectDefault(tab));
                     } else {
                         t.conn = ConnState::Failed { error: error.clone(), hint: hint.clone() };
+                        let profile = t.profile.clone();
+                        // a dashboard's tiles connect by themselves: no question for those
+                        if let Some(profile) = profile.filter(|_| self.tabs.iter().any(|t| t.id == tab)) {
+                            out.push(Followup::ConnectRefused { profile: Box::new(profile), purpose: ConnectPurpose::Tab { tab, database }, error: error.clone() });
+                        }
                         out.push(Followup::Toast(ToastKind::Error, format!("Connection failed: {error}{}", hint.map(|h| format!("\n{h}")).unwrap_or_default())));
                     }
                 }
@@ -2600,6 +2612,9 @@ impl AppState {
                     (MetadataRequest::ListDatabases, Ok(R::Databases(d))) => node.databases = Loadable::Loaded(d),
                     (MetadataRequest::ListDatabases, Err(e)) => {
                         node.databases = Loadable::Failed(e.clone());
+                        if let Some(p) = self.library.profile(profile) {
+                            out.push(Followup::ConnectRefused { profile: Box::new(p.clone()), purpose: ConnectPurpose::Tree { profile }, error: e.clone() });
+                        }
                         out.push(Followup::Toast(ToastKind::Error, e));
                     }
                     (MetadataRequest::ListObjects { database }, Ok(R::Objects(o))) => node.db_nodes.entry(database).or_default().objects = Loadable::Loaded(o),
@@ -2757,6 +2772,8 @@ pub enum Followup {
     CacheCatalog { profile: ProfileId, database: String, catalog: Arc<DatabaseCatalog> },
     OpenScriptTab { title: String, sql: String, profile: ProfileId, database: String, run: bool },
     Toast(ToastKind, String),
+    /// A connection failed: see whether Azure's firewall refused it.
+    ConnectRefused { profile: Box<ConnectionProfile>, purpose: ConnectPurpose, error: String },
     /// Reload a database's objects in the Servers tree (after an import created a table).
     RefreshDatabase { profile: ProfileId, database: String },
     /// Reconnect the tab to its profile and last database (after a session was lost for good).

@@ -268,6 +268,13 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
             }
         }
         Command::NewConnection => ops::open_connection_dialog(state, cx, None, None, None),
+        Command::BrowseAzure => {
+            if cx.settings.features.azure_discovery {
+                crate::azure::browse(state, cx);
+            } else {
+                cx.toast(ToastKind::Info, "Browsing Azure is turned off (Settings › Advanced › Features).");
+            }
+        }
         Command::OpenSqliteDatabase => ops::pick_file_database(state, cx, false, None),
         Command::NewSqliteDatabase => ops::pick_file_database(state, cx, true, Some(cobalt_core::EngineFamily::Sqlite)),
         Command::NewDuckDbDatabase => ops::pick_file_database(state, cx, true, Some(cobalt_core::EngineFamily::DuckDb)),

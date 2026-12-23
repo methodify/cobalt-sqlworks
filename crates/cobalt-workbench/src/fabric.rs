@@ -140,6 +140,7 @@ impl FabricState {
 
 /// Results from the background tasks.
 pub enum FabricEvent {
+    Azure(crate::azure::AzureEvent),
     SignedIn { slot: ProfileId, account: EntraAccount, scope: String },
     SignInFailed(String),
     NeedSignIn,
@@ -1293,6 +1294,7 @@ pub fn load_detail(state: &mut AppState, cx: &Ctx, item_id: &str) {
 
 pub fn on_event(state: &mut AppState, cx: &Ctx, ev: FabricEvent) {
     match ev {
+        FabricEvent::Azure(ev) => crate::azure::on_event(state, cx, ev),
         FabricEvent::DriftDelta { item_id, result } => {
             if let Some(j) = state.fabric.drift.get_mut(&item_id) {
                 j.delta = Some(result);

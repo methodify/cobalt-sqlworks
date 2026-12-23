@@ -291,7 +291,7 @@ impl Workbench {
                     ops::on_host_key(state, &cx, done, key);
                     continue;
                 }
-                if ops::on_test_result(state, &done) {
+                if ops::on_test_result(state, &cx, &done) {
                     continue;
                 }
                 ops::on_auth_done(state, &cx, done);

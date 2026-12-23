@@ -70,6 +70,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let groups: Vec<String> = v.wb.state.library.groups.iter().map(|g| g.name.clone()).collect();
     let duck_root = v.wb.paths.local_data_dir.clone();
     let ssh_on = v.wb.settings.features.ssh_tunnels;
+    let azure_on = v.wb.settings.features.azure_discovery;
     let ui = &mut v.dialogs_ui.data;
     let Dialog::Connection(d) = &mut v.wb.state.dialog else { return div().into_any_element() };
     ui.open(format!("conn:{:?}", d.profile.id));
@@ -194,6 +195,9 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         if postgres {
             form = form.child(row("Authentication", div().text_sm().child("User name and password")));
         } else {
+            if azure_on {
+                form = form.child(row("", button("conn-azure", "Browse Azure…", true, |v, _, cx| v.op(cobalt_workbench::azure::browse, cx), cx).tooltip("Find an Azure SQL database in your subscriptions")));
+            }
             if let Some(cs) = &conn_string {
                 let empty = d.conn_string.trim().is_empty();
                 form = form.child(

@@ -18,7 +18,8 @@ count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin)
 centre() { uia find "$1" | python -c 'import json,sys
 e = [x for x in json.load(sys.stdin).get("elements") or [] if x["enabled"]]
 print("" if not e else "%d %d" % (e[-1]["rect"][0] + e[-1]["rect"][2] // 2, e[-1]["rect"][1] + e[-1]["rect"][3] // 2))'; }
-click() { local a; a=$(centre "$1"); [ -z "$a" ] && { echo "  (nothing matches $1)"; return 1; }; set -- $a
+# waits for its element: on a busy computer a dialog can take a moment to show one
+click() { local a; for _ in $(seq 20); do a=$(centre "$1"); [ -n "$a" ] && break; sleep 0.25; done; [ -z "$a" ] && { echo "  (nothing matches $1)"; return 1; }; set -- $a
   A pointer --args "{\"action\":\"click\",\"x\":$1,\"y\":$2,\"screen\":true}" >/dev/null; sleep 0.5; }
 typ() { A type_text --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.2; }
 fill() { click "name=$1;role=edit" && typ "$2"; }

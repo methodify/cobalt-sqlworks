@@ -5,6 +5,7 @@
 //! Verbs (all take/return JSON):
 //! - `state` → tabs, connections, run states
 //! - `views {layout?: stacked|tabs|canvas, columns?, active?: <set>, set?, format?: {col: key|null}}` → the active tab's run: layout, and per result set its `-- cobalt` binding, chart, pivot and formats
+//! - `azure_stand_in {base, token}`: read Azure's subscriptions and servers from another address, without signing in (the check scripts)
 //! - `guard_profile {profile, on?}`: switch a connection's read-only guard; tabs already connected keep theirs
 //! - `add_profile {name?, server, user, password, database?, trust_server_certificate?}` → profile id (SQL login; the password is stored in the OS keychain)
 //! - `remove_profile {profile: <name or id>}` → deletes the connection from the library (every profile with that name)
@@ -238,6 +239,8 @@ pub fn dialog_name(d: &crate::state::Dialog) -> &'static str {
         ConfirmFabricSave { .. } => "confirm_fabric_save",
         Connection(_) => "connection",
         HostKey { .. } => "host_key",
+        AzureBrowse { .. } => "azure_browse",
+        Firewall(_) => "firewall",
         Password { .. } => "password",
         AuthWaiting { .. } => "auth_waiting",
         Group { .. } => "group",
@@ -413,6 +416,10 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                 }
             });
             ActionResult::with(&json!({"removed": n}))
+        }
+        "azure_stand_in" => {
+            wb.state.azure.stand_in = arg_str(args, "base").map(|b| (b, arg_str(args, "token").unwrap_or_default()));
+            ActionResult::ok()
         }
         "guard_profile" => {
             let Some(mut p) = arg_str(args, "profile").and_then(|k| find_profile(wb, &k)) else { return ActionResult::BadArgs("profile not found".into()) };

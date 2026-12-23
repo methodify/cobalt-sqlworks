@@ -71,6 +71,7 @@ pub enum Command {
     Quit,
     // connections
     NewConnection,
+    BrowseAzure,
     ConnectTab,
     DisconnectTab,
     ChangeConnection,
@@ -256,6 +257,7 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::ImportLocalFile, id: "file.import_local_file", label: "Import This Local Tab's File into a Connection…", category: Category::File, default_key: None },
     CommandInfo { cmd: Command::Quit, id: "file.quit", label: "Quit", category: Category::File, default_key: Some("Ctrl+Q") },
     CommandInfo { cmd: Command::NewConnection, id: "connection.new", label: "New Connection…", category: Category::Connection, default_key: Some("Ctrl+Shift+N") },
+    CommandInfo { cmd: Command::BrowseAzure, id: "connection.browse_azure", label: "Browse Azure SQL…", category: Category::Connection, default_key: None },
     CommandInfo { cmd: Command::ConnectTab, id: "connection.connect", label: "Connect", category: Category::Connection, default_key: None },
     CommandInfo { cmd: Command::DisconnectTab, id: "connection.disconnect", label: "Disconnect", category: Category::Connection, default_key: None },
     CommandInfo { cmd: Command::ChangeConnection, id: "connection.change", label: "Change Connection…", category: Category::Connection, default_key: None },

@@ -9,6 +9,7 @@
 //! a change made to the dialog elsewhere (an agent verb, a reopen) is pushed back into the box.
 //! Enter confirms and Escape cancels where the egui dialogs do.
 
+mod azure;
 mod confirm;
 mod edit;
 mod pickers;
@@ -96,6 +97,8 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         Dialog::AuthWaiting { .. } => status::auth(v, window, cx),
         Dialog::UpdateAvailable { .. } => status::update(v, window, cx),
         Dialog::HostKey { .. } => confirm::host_key(v, window, cx),
+        Dialog::AzureBrowse { .. } => azure::browse(v, window, cx),
+        Dialog::Firewall(_) => azure::firewall(v, window, cx),
         Dialog::ConfirmFabricSave { .. } => confirm::fabric_save(v, window, cx),
         Dialog::ConfirmClose { .. } => confirm::close(v, window, cx),
         Dialog::ConfirmCloseMany { .. } => confirm::close_many(v, window, cx),
@@ -141,6 +144,8 @@ fn dialog_key(d: &Dialog) -> Option<String> {
         Dialog::AuthWaiting { profile, .. } => format!("auth:{}", profile.id),
         Dialog::UpdateAvailable { info } => format!("update:{}", info.version),
         Dialog::HostKey { profile, .. } => format!("host-key:{}", profile.id),
+        Dialog::AzureBrowse { .. } => "azure".into(),
+        Dialog::Firewall(f) => format!("firewall:{}", f.server),
         Dialog::ConfirmFabricSave { tab_index } => format!("fabric-save:{tab_index}"),
         Dialog::ConfirmClose { tab_index } => format!("close:{tab_index}"),
         Dialog::ConfirmCloseMany { tab_ids, .. } => format!("close-many:{}", tab_ids.len()),
@@ -361,6 +366,10 @@ pub(super) fn closed(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
 pub(super) fn cancel(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) {
     if matches!(v.wb.state.dialog, Dialog::HostKey { .. }) {
         return confirm::host_key_answer(v, false, window, cx);
+    }
+    if matches!(v.wb.state.dialog, Dialog::AzureBrowse { .. } | Dialog::Firewall(_)) {
+        cobalt_workbench::azure::close(&mut v.wb.state);
+        return closed(v, window, cx);
     }
     match std::mem::take(&mut v.wb.state.dialog) {
         Dialog::AuthWaiting { purpose, cancel, .. } => {

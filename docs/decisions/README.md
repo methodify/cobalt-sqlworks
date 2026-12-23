@@ -22,3 +22,4 @@ than re-litigating.
 | [D014](D014_scope_additions_roadmap.md) | Schema compare, source control and SQL Agent move into scope (reversing D002's outs); roadmap order, MCP server off by default, Kusto and Quack next, directives as SQL comments | 2026-12-16 |
 | [D015](D015_roadmap_triage.md) | Roadmap triage: Slates 7 and 8, the leftovers and part of the gap table stay; the backlog is declined (amends D014); rejected scope kept in `docs/rejected_scope.md` | 2026-12-22 |
 | [D016](D016_ssh_tunnels.md) | SSH tunnels: in-process with russh and no local port, a session per connection, the host key pinned to the connection | 2026-12-23 |
+| [D017](D017_azure_resource_manager.md) | Azure Resource Manager: browse subscriptions to add a connection; the one write is a firewall rule for one address, after a click | 2026-12-23 |

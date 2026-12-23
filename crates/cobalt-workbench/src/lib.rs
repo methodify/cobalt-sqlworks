@@ -9,6 +9,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::new_without_default, clippy::result_unit_err)]
 
 pub mod actions;
+pub mod azure;
 #[cfg(feature = "agent")]
 pub mod agent;
 pub mod commands;

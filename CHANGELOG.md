@@ -138,6 +138,12 @@
   so keep using permissions to protect data.
 - **Dashboards no longer freeze the app.** Since the GPUI version, a dashboard with a tile that
   refreshes on an interval stopped the window from responding. Tiles now refresh on their interval.
+- **Browse Azure for a SQL database.** In the connection dialog, choose **Browse Azure…** to see
+  your subscriptions, their Azure SQL servers, and the databases on each. Pick a database to fill in
+  the connection. The command is also in the **Query** menu and the command palette.
+- **Add a firewall rule when Azure SQL refuses your address.** Cobalt offers to add a rule for your
+  address only. It adds nothing until you choose **Add firewall rule**. To turn off both, clear
+  **Azure SQL browsing and firewall rules** in **Settings > Advanced > Features**.
 
 ## 0.19.3 — 2026-12-21
 

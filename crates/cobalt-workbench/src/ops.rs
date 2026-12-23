@@ -1176,7 +1176,7 @@ pub fn finish_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile
 
 /// Test-connection result arrives through `on_auth_done` with purpose TestOnly and a
 /// synthetic `SqlLogin{user: message}` — unpack it here.
-pub fn on_test_result(state: &mut AppState, done: &AuthDone) -> bool {
+pub fn on_test_result(state: &mut AppState, cx: &Ctx, done: &AuthDone) -> bool {
     if !matches!(done.purpose, ConnectPurpose::TestOnly) {
         return false;
     }
@@ -1187,6 +1187,9 @@ pub fn on_test_result(state: &mut AppState, done: &AuthDone) -> bool {
             Ok(_) => Ok("Connected.".into()),
             Err(e) => Err(e.clone()),
         });
+    }
+    if let Err(e) = &done.result {
+        crate::azure::offer_rule(state, cx, done.profile.clone(), ConnectPurpose::TestOnly, e);
     }
     true
 }
@@ -2568,6 +2571,7 @@ pub fn change_database(state: &mut AppState, cx: &Ctx, idx: usize, db: String) {
 pub fn handle_followups(state: &mut AppState, cx: &Ctx, followups: Vec<Followup>) {
     for f in followups {
         match f {
+            Followup::ConnectRefused { profile, purpose, error } => crate::azure::offer_rule(state, cx, *profile, purpose, &error),
             Followup::LoadTabDatabases(tab) => {
                 if let Some(t) = state.tab_mut(tab) {
                     let Some(p) = t.profile.clone() else { continue };

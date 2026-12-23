@@ -5,6 +5,7 @@
 //! batch by the caller; this crate knows nothing about Entra. Pagination and `Retry-After` are
 //! handled here. Everything is modelled from the v1 REST reference (2026-09).
 
+pub mod arm;
 pub mod client;
 pub mod model;
 pub mod onelake;

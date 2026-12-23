@@ -44,7 +44,7 @@ impl DriverError {
             return Some("Check the user name and password, and that the login is allowed on this database.");
         }
         if text.contains("firewall") || text.contains("not allowed to access the server") {
-            return Some("Your IP isn't allowed by the server firewall. Add a rule in the Azure portal.");
+            return Some("The server's firewall doesn't allow this computer's address. An administrator can add a rule for it.");
         }
         if text.contains("no such host") || text.contains("could not resolve") || text.contains("getaddrinfo") {
             return Some("The server name didn't resolve. Check for typos and VPN.");
