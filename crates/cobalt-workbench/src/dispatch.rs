@@ -594,7 +594,7 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         }
         Command::ShowSettings => state.settings_open = true,
         Command::ToggleTheme => {
-            let next = if dark { ThemeChoice::Light } else { ThemeChoice::Dark };
+            let next = cx.settings.appearance.theme.toggled(dark);
             state.settings_patch.push(SettingsPatch::Theme(next));
         }
         Command::ZoomIn => state.settings_patch.push(SettingsPatch::UiScale((cx.settings.appearance.ui_scale + 0.1).min(2.5))),

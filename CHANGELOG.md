@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **More themes, including high contrast.** In **Settings > Appearance**, choose High Contrast Light
+  or Dark, Solarized Light or Dark, Catppuccin Latte, Dracula, Gruvbox Dark, or Nord. The editor,
+  the grid, query plans, and charts all follow the theme. **Follow system** still switches between
+  Cobalt Light and Cobalt Dark. **Toggle Light / Dark Theme** switches between the two sides of High
+  Contrast and of Solarized, and goes from any other theme to Cobalt Light or Cobalt Dark.
 - **See a result on a map.** When a result has a latitude and a longitude column (`lat` and `lon`,
   `pickup_latitude` and `pickup_longitude`), shapes as WKT text, or a SQL Server `geography` or
   `geometry` column, choose **Map** above it. Cobalt draws points, lines, and areas over country

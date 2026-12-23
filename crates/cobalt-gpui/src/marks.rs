@@ -33,7 +33,7 @@ struct Band(Rc<RefCell<Option<Range<usize>>>>);
 impl LineDecorationProvider for Band {
     fn line_decorations(&self, rows: Range<usize>, cx: &App) -> Vec<LineDecoration> {
         let Some(band) = self.0.borrow().clone() else { return Vec::new() };
-        let color: Hsla = rgb(if cx.theme().is_dark() { 0x171C25 } else { 0xF2F6FD }).into();
+        let color: Hsla = crate::themes::band(cx.theme());
         (band.start.max(rows.start)..band.end.min(rows.end)).map(|r| LineDecoration::new(r).with_background(color)).collect()
     }
 
@@ -46,7 +46,7 @@ impl LineDecorationProvider for Band {
 /// hides the band on the caret's row, all of it for a one-line statement). Run when the theme may
 /// have changed; it looks the same as the theme's outside the band.
 pub fn tint_current_line(cx: &mut App) {
-    let tint = if cx.theme().is_dark() { white().opacity(0.055) } else { black().opacity(0.04) };
+    let tint = crate::themes::current_line(cx.theme());
     if cx.theme().highlight_theme.style.editor_active_line != Some(tint) {
         Theme::update(cx, |t| std::sync::Arc::make_mut(&mut t.highlight_theme).style.editor_active_line = Some(tint));
     }

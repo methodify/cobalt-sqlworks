@@ -38,7 +38,7 @@ assets/world.bin        outlines under the map view (scripts/make-world.py, from
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)
 site/                   GitHub Pages homepage (static; lists the latest release via the GitHub API)
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)
-scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback.sh (checks on a test copy)
+scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes.sh (checks on a test copy)
 tests/seed.sql          test database for the Docker SQL Server
 tests/seed_postgres.sql test database for the Docker PostgreSQL
 ```

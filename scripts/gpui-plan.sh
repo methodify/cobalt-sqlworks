@@ -66,7 +66,7 @@ check "The header has the run's figures" "$(names 'name^=plan figures' | python 
 click "name^=finding Scan of dbo.big"
 check "A finding selects its operator" "$(names 'name^=properties ' | grep -c 'Clustered Index Scan on dbo.big')" "1"
 check "Properties include rows read, mode and output list" "$(names 'name^=property ' | grep -cE '^property (Rows read|Execution mode|Output list):')" "3"
-click "name=insert fix 1"
+click "name^=insert fix" # findings are ordered by time, so its number varies
 check "The missing index goes into the editor" "$(tab '"CREATE NONCLUSTERED INDEX" in t["text"]')" "True"
 
 z=$(plan 'p["zoom"]')

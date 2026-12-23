@@ -174,9 +174,9 @@ fn heat(stmt: &Statement, metric: usize) -> Vec<f32> {
     vals.into_iter().map(|x| (x / full).clamp(0.0, 1.0) as f32).collect()
 }
 
-/// Low, middle and high colours of the scale, by theme.
-fn heat_color(t: f32, dark: bool) -> Hsla {
-    let [low, mid, high] = if dark { [0x222934, 0x6B551C, 0x8A2F2B] } else { [0xE9EEF5, 0xFFD78A, 0xF27A6B] }.map(rgb);
+/// The scale's colour, by theme.
+fn heat_color(t: f32, theme: &Theme) -> Hsla {
+    let [low, mid, high] = crate::themes::heat(theme).map(rgb);
     let t = t.clamp(0.0, 1.0).powf(0.6);
     let (a, b, t) = if t < 0.5 { (low, mid, t * 2.0) } else { (mid, high, (t - 0.5) * 2.0) };
     let mix = |x: f32, y: f32| x + (y - x) * t;
@@ -220,21 +220,6 @@ fn op_glyph(icon: OpIcon) -> &'static str {
         Cursor => ph::CURSOR,
         Other => ph::CIRCLE,
     }
-}
-
-fn category_color(c: IconCategory, dark: bool) -> Hsla {
-    let (light, night) = match c {
-        IconCategory::Scan => (0xD15B3E, 0xE87A5C),
-        IconCategory::Seek => (0x2E8B57, 0x4CC37A),
-        IconCategory::Join => (0x1F6FEB, 0x6FA8FF),
-        IconCategory::Aggregate => (0x8A4FD3, 0xC98BF0),
-        IconCategory::Sort => (0xD29A22, 0xE8B34B),
-        IconCategory::Dml => (0xC92A2A, 0xF06A6A),
-        IconCategory::Parallel => (0x169CA8, 0x4EC9B0),
-        IconCategory::Spool | IconCategory::Other => (0x6B7280, 0x9AA3B2),
-        IconCategory::Scalar => (0x5C6674, 0xA0A8B4),
-    };
-    rgb(if dark { night } else { light }).into()
 }
 
 /// The viewer for plan `plan` of tab `tab`'s run.
@@ -558,7 +543,7 @@ fn finding(i: usize, f: &cobalt_plan::Finding, at: PlanAt, theme: &Theme, cx: &m
                 .px_1()
                 .rounded_sm()
                 .hover(|s| s.bg(theme.list_hover))
-                .child(div().flex_shrink_0().w(px(52.)).rounded_sm().text_center().text_color(gpui_kit::white()).bg(severity_color(f.severity, theme)).child(f.severity.label()))
+                .child(div().flex_shrink_0().w(px(52.)).rounded_sm().text_center().text_color(crate::themes::readable_on(severity_color(f.severity, &theme))).bg(severity_color(f.severity, theme)).child(f.severity.label()))
                 .child(div().flex_shrink_0().max_w(relative(0.6)).whitespace_nowrap().text_ellipsis().child(f.title.clone()))
                 .children(share.map(|s| div().flex_shrink_0().text_color(theme.muted_foreground).child(s)))
                 .child(div().flex_1().min_w_0().whitespace_nowrap().text_ellipsis().text_color(theme.primary).child(format!("Fix: {}", f.fix)))
@@ -664,7 +649,6 @@ fn place(v: &mut CobaltView, at: PlanAt, shown: &Shown) {
 /// The plan as a graph.
 fn canvas_of(v: &mut CobaltView, at: PlanAt, shown: &Shown, cx: &mut Cx) -> AnyElement {
     let theme = cx.theme().clone();
-    let dark = theme.is_dark();
     let cell = v.plan_ui.canvases.entry((at.tab, at.other)).or_default().bounds.clone();
     let minimap_on = v.wb.settings.features.plan_minimap;
     let Some(pv) = view(v, at) else { return div().into_any_element() };
@@ -709,7 +693,7 @@ fn canvas_of(v: &mut CobaltView, at: PlanAt, shown: &Shown, cx: &mut Cx) -> AnyE
             }
             let border = if pv.selected_node == Some(n) { Some(theme.primary) } else if matches.contains(&n) { Some(theme.warning) } else if heavy.contains(&n) { Some(theme.primary) } else { None };
             let selected = pv.selected_node == Some(n);
-            let card = card(stmt, n, z, heats[n], dark, &theme)
+            let card = card(stmt, n, z, heats[n], &theme)
                 .id(SharedString::from(format!("plan-node-{}-{n}", at.other)))
                 .role(Role::TreeItem)
                 .aria_label(format!("plan node {}", node_label(stmt, n)))
@@ -742,7 +726,7 @@ fn canvas_of(v: &mut CobaltView, at: PlanAt, shown: &Shown, cx: &mut Cx) -> AnyE
             cards.push(card.into_any_element());
         }
     }
-    let map = (minimap_on && pv.minimap && z > 0.0).then(|| size.and_then(|s| minimap(shown, at, z, pan, s, heats, dark, &theme, cx))).flatten();
+    let map = (minimap_on && pv.minimap && z > 0.0).then(|| size.and_then(|s| minimap(shown, at, z, pan, s, heats, &theme, cx))).flatten();
     div()
         .id(if at.other { "plan-canvas-b" } else { "plan-canvas" })
         .role(Role::Tree)
@@ -830,9 +814,9 @@ fn paint_edges(p: &mut impl Painter, b: Bounds<Pixels>, layout: &Layout, origin:
 }
 
 /// An operator's card: its icon and name, its object, its cost and rows.
-fn card(stmt: &Statement, n: usize, z: f32, heat: f32, dark: bool, theme: &Theme) -> Div {
+fn card(stmt: &Statement, n: usize, z: f32, heat: f32, theme: &Theme) -> Div {
     let node = &stmt.nodes[n];
-    let base = v_flex().rounded(px(6. * z)).bg(heat_color(heat, dark)).overflow_hidden();
+    let base = v_flex().rounded(px(6. * z)).bg(heat_color(heat, theme)).overflow_hidden();
     if z < TEXT_ZOOM {
         return base;
     }
@@ -855,10 +839,10 @@ fn card(stmt: &Statement, n: usize, z: f32, heat: f32, dark: bool, theme: &Theme
         .child(
             h_flex()
                 .gap(px(5. * z))
-                .child(icon(op_glyph(op)).text_size(px(16. * z)).text_color(category_color(op.category(), dark)))
+                .child(icon(op_glyph(op)).text_size(px(16. * z)).text_color(crate::themes::category(op.category(), theme)))
                 .child(line(div().flex_1().font_weight(FontWeight::SEMIBOLD)).child(name))
-                .when(node.parallel, |d| d.child(icon(ph::ARROWS_SPLIT).text_color(category_color(IconCategory::Parallel, dark))))
-                .when(!node.warnings.is_empty(), |d| d.child(icon(ph::WARNING).text_color(if dark { theme.warning } else { theme.danger }))),
+                .when(node.parallel, |d| d.child(icon(ph::ARROWS_SPLIT).text_color(crate::themes::category(IconCategory::Parallel, theme))))
+                .when(!node.warnings.is_empty(), |d| d.child(icon(ph::WARNING).text_color(if theme.is_dark() { theme.warning } else { theme.danger }))),
         )
         .child(line(div()).opacity(0.75).child(object))
         .child(
@@ -900,7 +884,7 @@ fn node_tip(stmt: &Statement, n: usize, theme: &Theme) -> Div {
 /// The overview in the corner when the plan does not fit: the operators, the part in view, and a
 /// click or a drag to move there.
 #[allow(clippy::too_many_arguments)]
-fn minimap(shown: &Shown, at: PlanAt, z: f32, pan: (f32, f32), (w, h): (f32, f32), heats: Vec<f32>, dark: bool, theme: &Theme, cx: &mut Cx) -> Option<AnyElement> {
+fn minimap(shown: &Shown, at: PlanAt, z: f32, pan: (f32, f32), (w, h): (f32, f32), heats: Vec<f32>, theme: &Theme, cx: &mut Cx) -> Option<AnyElement> {
     let (lw, lh) = shown.layout.size;
     let (x0, y0, x1, y1) = (-pan.0 / z, -pan.1 / z, (w - pan.0) / z, (h - pan.1) / z);
     if lw <= 0.0 || lh <= 0.0 || (x0 <= 0.0 && y0 <= 0.0 && x1 >= lw && y1 >= lh) {
@@ -920,6 +904,7 @@ fn minimap(shown: &Shown, at: PlanAt, z: f32, pan: (f32, f32), (w, h): (f32, f32
         pv.pan.y = h / 2.0 - f32::from(p.y - b.origin.y) / scale * z;
         cx.notify();
     };
+    let fills: Vec<Hsla> = heats.iter().map(|h| heat_color(*h, theme)).collect();
     let (layout, frame, paint_place) = (shown.layout.clone(), theme.primary, place.clone());
     let drawn = canvas(
         |_, _, _| (),
@@ -928,7 +913,7 @@ fn minimap(shown: &Shown, at: PlanAt, z: f32, pan: (f32, f32), (w, h): (f32, f32
             let mut p = GpuiPainter { window, cx, mask: Some(ContentMask { bounds: b }) };
             let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
             for (n, r) in &layout.rects {
-                p.rect(ox + r.x * scale, oy + r.y * scale, ox + r.right() * scale, oy + r.bottom() * scale, heat_color(heats[*n], dark));
+                p.rect(ox + r.x * scale, oy + r.y * scale, ox + r.right() * scale, oy + r.bottom() * scale, fills[*n]);
             }
             let (l, t) = (ox + x0.max(0.0) * scale, oy + y0.max(0.0) * scale);
             let (r, d) = (ox + x1.min(lw) * scale - 1.0, oy + y1.min(lh) * scale - 1.0);

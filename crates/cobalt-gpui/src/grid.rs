@@ -496,7 +496,7 @@ impl TableDelegate for Grid {
             _ => None,
         };
         if let Some(f) = style.and_then(|s| s.fill) {
-            bg = Some(results::rgb(f, if theme.is_dark() { 0.59 } else { 0.78 }));
+            bg = Some(results::rgb(f, crate::themes::cell_fill(&theme)));
         }
         let editing = l.edits.as_ref().and_then(|e| e.editing.as_ref()).is_some_and(|ce| ce.row == row && ce.col == col);
         let input = l.edit_input.clone().filter(|_| editing);
@@ -504,7 +504,7 @@ impl TableDelegate for Grid {
         let (is_null, text) = self.shown(row, col);
         let right = rs.columns[col].sql_type.right_align();
         let color = match style.and_then(|s| s.text) {
-            Some(t) if !is_null => results::rgb(t, 1.0),
+            Some(t) if !is_null => crate::themes::cell_text(results::rgb(t, 1.0), &theme),
             _ if is_null => theme.muted_foreground,
             _ => theme.foreground,
         };

@@ -14,10 +14,9 @@ mod settings;
 mod windows;
 
 use crate::app::CobaltView;
-use cobalt_core::ThemeChoice;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex, ActiveTheme as _, Sizable as _, Theme, ThemeMode,
+    h_flex, v_flex, ActiveTheme as _, Sizable as _, Theme,
 };
 use gpui_kit::component::input::Escape;
 use gpui_kit::TestSupportExt as _;
@@ -89,19 +88,16 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
 /// The parts of the settings this front end draws with: theme, scale, key bindings.
 fn follow_settings(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) {
     let s = &v.wb.settings.appearance;
-    let dark = match s.theme {
-        ThemeChoice::Dark => true,
-        ThemeChoice::Light => false,
-        ThemeChoice::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
-    };
-    if dark != cx.theme().is_dark() {
-        Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
+    let system_dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+    let theme = s.theme;
+    if crate::themes::apply(theme, system_dark, window, cx) {
         // a theme change reloads the theme's sizes too
         v.overlays_ui.applied_scale = None;
     }
     crate::marks::tint_current_line(cx);
     // the OS title bar follows the app's theme (GPUI sets it from the system's appearance, and
     // sets it again when that changes)
+    let dark = cx.theme().is_dark();
     let titlebar = (dark, window.appearance());
     if v.overlays_ui.applied_titlebar != Some(titlebar) {
         v.overlays_ui.applied_titlebar = Some(titlebar);

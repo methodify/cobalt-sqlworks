@@ -304,7 +304,7 @@ pub(super) fn flame(pv: &PlanView, at: PlanAt, shown: &Shown, cx: &mut Cx) -> An
             .px(px(if b.width > 0.02 { 4.0 } else { 0.0 }))
             .overflow_hidden()
             .whitespace_nowrap()
-            .bg(heat_color(own as f32, theme.is_dark()))
+            .bg(heat_color(own as f32, &theme))
             .border_1()
             .border_color(if on { theme.primary } else { theme.background })
             .hover(|s| s.border_color(theme.foreground))

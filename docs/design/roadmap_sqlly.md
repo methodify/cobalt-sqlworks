@@ -116,6 +116,8 @@ pending). Map view for lat/long and WKT results. More themes, including high con
 
 **Map (built 2026-12-23, w-a4cf).** Base map: country outlines in the app (Natural Earth 1:50m, public domain, 330 KB), not online tiles, so there is no network request and it works offline. The outlines help down to about a region; there are no streets. Cap: 10,000 rows and 200,000 points.
 
+**Themes (built 2026-12-23, w-cc0d).** Eight more, two of them high contrast. Each is a short list of colours in `crates/cobalt-gpui/src/themes.rs`, from which every colour of the window, the editor, the plan, and charts is made. A unit test holds the main text to a contrast of 4.5:1, and to 7:1 in the high contrast themes.
+
 **Kept from the gap table (2026-12-22).** A time flame chart for plans; procedure deploy mode; foreign-key names for id columns; Fabric snapshots; graph view, donut, SVG export and a chart library; translations; pop-out dialogs; feedback with an annotated screenshot.
 
 **Leftovers of the built slates (2026-12-22).** Query Store insights; Fabric capacity usage in CU; a graph view for lineage; the editor gaps left by the GPUI port.

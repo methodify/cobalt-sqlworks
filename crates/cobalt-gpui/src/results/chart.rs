@@ -159,20 +159,6 @@ impl Charts {
 /// Where a plot was last painted (the canvas writes it; clicks read it).
 type PlotCell = Rc<Cell<Option<Bounds<Pixels>>>>;
 
-/// Eight categorical colours that read on both themes (Vega's category10 minus the greys).
-// TODO(shared): the egui chart's `PALETTE` / `series_color`, which return egui colours.
-const PALETTE: [u32; 8] = [0x4C78A8, 0xF58518, 0x54A24B, 0xE45756, 0x72B7B2, 0xEECA3B, 0xB279A2, 0xFF9DA6];
-
-fn series_color(i: usize) -> Hsla {
-    let base = rgb(PALETTE[i % PALETTE.len()]);
-    if i < PALETTE.len() {
-        return base.into();
-    }
-    // later series: lighter tints of the same eight
-    let t = 0.35;
-    Rgba { r: base.r + (1.0 - base.r) * t, g: base.g + (1.0 - base.g) * t, b: base.b + (1.0 - base.b) * t, a: 1.0 }.into()
-}
-
 /// The strip and the chart for set `set` of tab `idx`.
 pub(crate) fn render(v: &mut CobaltView, idx: usize, set: usize, _window: &mut Window, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
     let fmt = view_fmt(v, idx, set);
@@ -538,7 +524,7 @@ fn picture(v: &mut CobaltView, host: ChartHost, key: ChartKey, cx: &mut Context<
     let win = charts.win(&key, &data);
     let (w, h) = charts.bounds.get(&key).and_then(|b| b.get()).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).filter(|(w, h)| *w >= 50.0 && *h >= 50.0).unwrap_or((900.0, 480.0));
     let theme = cx.theme();
-    let colors = Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background };
+    let colors = Colors::of(theme);
     Some(chart_svg(&data, &c.spec, win, w, h, colors))
 }
 
@@ -848,6 +834,24 @@ struct Colors {
     muted: Hsla,
     grid: Hsla,
     bg: Hsla,
+    series: [u32; 8],
+}
+
+impl Colors {
+    fn of(theme: &gpui_kit::component::Theme) -> Colors {
+        Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background, series: crate::themes::series(theme) }
+    }
+
+    fn series(&self, i: usize) -> Hsla {
+        let n = self.series.len();
+        let base = rgb(self.series[i % n]);
+        if i < n {
+            return base.into();
+        }
+        // later series: lighter tints of the same eight
+        let t = 0.35;
+        Rgba { r: base.r + (1.0 - base.r) * t, g: base.g + (1.0 - base.g) * t, b: base.b + (1.0 - base.b) * t, a: 1.0 }.into()
+    }
 }
 
 /// What the chart is drawn with: the GPUI canvas or the SVG writer. Text is centred on `y`.
@@ -1024,7 +1028,7 @@ impl Painter for SvgPainter {
 #[allow(clippy::too_many_arguments)]
 fn plot(host: ChartHost, key: ChartKey, data: Arc<ChartData>, spec: ChartSpec, cell: PlotCell, hover: Option<Point<Pixels>>, win: Option<Win>, boxed: Option<(Point<Pixels>, Point<Pixels>)>, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();
-    let colors = Colors { fg: theme.foreground, muted: theme.muted_foreground, grid: theme.border.opacity(0.6), bg: theme.background };
+    let colors = Colors::of(&theme);
     let pie = spec.kind.is_round();
     let paint_data = data.clone();
     let paint_spec = spec.clone();
@@ -1281,7 +1285,7 @@ fn paint_plot(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &
             let mut pos = vec![0.0f64; n];
             let mut neg = vec![0.0f64; n];
             for (s, series) in data.series.iter().enumerate() {
-                let color = series_color(s);
+                let color = c.series(s);
                 let (w, offset) = if stacked { (width, 0.0) } else { (width / ns as f64, (s as f64 - (ns as f64 - 1.0) / 2.0) * width / ns as f64) };
                 for i in 0..n {
                     let v = series.values[i];
@@ -1325,7 +1329,7 @@ fn paint_plot(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &
             }
             let order: Vec<usize> = if stacked { (0..data.series.len()).rev().collect() } else { (0..data.series.len()).collect() };
             for s in order {
-                let color = series_color(s);
+                let color = c.series(s);
                 let pts: Vec<Point<Pixels>> = (0..n).filter(|i| tops[s][*i].is_finite()).map(|i| g.at(g.xv(data, i), tops[s][i])).collect();
                 if spec.kind == ChartKind::Area && pts.len() >= 2 {
                     let floor = g.val_px(0.0f64.clamp(g.vmin, g.vmax));
@@ -1340,7 +1344,7 @@ fn paint_plot(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &
         ChartKind::Scatter => {
             let r = if n > 20_000 { 1.5 } else { 2.5 };
             for (s, series) in data.series.iter().enumerate() {
-                let color = series_color(s);
+                let color = c.series(s);
                 for i in 0..n {
                     let v = series.values[i];
                     if v.is_finite() {
@@ -1378,7 +1382,7 @@ fn paint_plot(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &
     if data.series.len() > 1 {
         let mut y = g.y0 + 6.0;
         for (s, series) in data.series.iter().enumerate().take(12) {
-            p.rect(g.x1 - 150.0, y - 4.0, g.x1 - 142.0, y + 4.0, series_color(s));
+            p.rect(g.x1 - 150.0, y - 4.0, g.x1 - 142.0, y + 4.0, c.series(s));
             p.text(&super::clip(&series.name, 20), g.x1 - 138.0, y, Align::Left, c.fg, 11.0);
             y += 15.0;
         }
@@ -1469,7 +1473,7 @@ fn paint_pie(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &C
             let a = angle + sweep * k as f32 / steps as f32;
             pts.push(point(px(cx0 + inner * a.cos()), px(cy0 + inner * a.sin())));
         }
-        let color = if hovered == Some(i) { series_color(i).opacity(0.8) } else { series_color(i) };
+        let color = if hovered == Some(i) { c.series(i).opacity(0.8) } else { c.series(i) };
         p.polygon(&pts, color);
         angle += sweep;
     }
@@ -1486,7 +1490,7 @@ fn paint_pie(p: &mut impl Painter, b: Bounds<Pixels>, data: &ChartData, spec: &C
         if y > by1 - 20.0 {
             break;
         }
-        p.rect(x0, y - 5.0, x0 + 10.0, y + 5.0, series_color(i));
+        p.rect(x0, y - 5.0, x0 + 10.0, y + 5.0, c.series(i));
         let label = format!("{}  {} ({:.1}%)", super::clip(&data.x_label(i), 18), chart::fmt_num(v), v / total * 100.0);
         p.text(&label, x0 + 16.0, y, Align::Left, if hovered == Some(i) { c.fg } else { c.muted }, 11.5);
         y += 16.0;
@@ -1538,7 +1542,7 @@ mod tests {
     }
 
     fn colors() -> Colors {
-        Colors { fg: hsla(0., 0., 0.1, 1.), muted: hsla(0., 0., 0.45, 1.), grid: hsla(0., 0., 0.8, 0.6), bg: hsla(0., 0., 1., 1.) }
+        Colors { fg: hsla(0., 0., 0.1, 1.), muted: hsla(0., 0., 0.45, 1.), grid: hsla(0., 0., 0.8, 0.6), bg: hsla(0., 0., 1., 1.), series: [0x4C78A8; 8] }
     }
 
     fn renders(svg: &str) {

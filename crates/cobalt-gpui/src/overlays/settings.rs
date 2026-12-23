@@ -535,7 +535,7 @@ impl P<'_, '_> {
     // ---- pages ----
 
     fn appearance(&mut self) -> AnyElement {
-        let theme_row = self.choice("theme", vec![opt(ThemeChoice::System, "Follow system"), opt(ThemeChoice::Light, "Cobalt Light"), opt(ThemeChoice::Dark, "Cobalt Dark")], |s| &mut s.appearance.theme);
+        let theme_row = self.choice("theme", ThemeChoice::ALL.into_iter().map(|t| opt(t, t.label())).collect(), |s| &mut s.appearance.theme);
         let scale = self.num("ui-scale", "UI scale", 80., |s| &mut s.appearance.ui_scale);
         let ed = self.num("editor-font-size", "Editor font size", 70., |s| &mut s.appearance.editor_font_size);
         let grid = self.num("grid-font-size", "Grid font size", 70., |s| &mut s.appearance.grid_font_size);

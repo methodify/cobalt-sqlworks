@@ -82,6 +82,10 @@ pub trait Front {
     fn run_command(&mut self, wb: &mut Workbench, c: Command);
     /// "dark" or "light", for `state`.
     fn theme_name(&self) -> &'static str;
+    /// The theme by its own name, and a few of the colours it draws with.
+    fn look(&self) -> Value {
+        Value::Null
+    }
     /// Show toasts a verb raised.
     fn show_toasts(&mut self, list: Vec<(ToastKind, String)>);
     /// Save new settings (the `settings` verb) and follow the parts the front end owns (theme,
@@ -218,6 +222,7 @@ pub fn state_json(wb: &Workbench, front: &dyn Front) -> Value {
         "font_packs": front.font_packs(),
         "local_tables": wb.local.tables(),
         "theme": front.theme_name(),
+        "look": front.look(),
     })
 }
 

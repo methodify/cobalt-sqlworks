@@ -34,10 +34,9 @@ pub(crate) struct State {
     loaded: HashMap<(PathBuf, u32), Option<SharedString>>,
     /// The families the downloaded packs add, in the order they are tried after the theme's font.
     pub(crate) fallbacks: Option<FontFallbacks>,
-    /// What the fonts were last set for: the chosen UI and editor fonts and the theme mode (a
-    /// theme change puts the theme's own fonts back).
-    applied: Option<(String, String, bool)>,
-    /// The theme's own fonts, for an empty choice.
+    /// The UI and editor fonts chosen when the fonts were last set.
+    applied: Option<(String, String)>,
+    /// The fonts for an empty choice.
     defaults: Option<(SharedString, SharedString)>,
     /// A font pack was installed or removed: load the packs again.
     pub(crate) reload: bool,
@@ -58,16 +57,15 @@ pub(crate) fn watch_missing(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
 pub(crate) fn follow(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
     GRID_PX.store((v.wb.settings.appearance.grid_font_size.clamp(9.0, 28.0) * 100.0) as u32, std::sync::atomic::Ordering::Relaxed);
     let f = &v.wb.settings.fonts;
-    let key = (f.ui_font.trim().to_string(), f.mono_font.trim().to_string(), cx.theme().is_dark());
+    let key = (f.ui_font.trim().to_string(), f.mono_font.trim().to_string());
     let first = v.fonts_ui.applied.is_none();
     if !first && !v.fonts_ui.reload && v.fonts_ui.applied.as_ref() == Some(&key) {
         return;
     }
     let packs_changed = first || v.fonts_ui.reload;
     v.fonts_ui.reload = false;
-    let theme_changed = v.fonts_ui.applied.as_ref().map(|a| a.2) != Some(key.2);
-    if v.fonts_ui.defaults.is_none() || theme_changed {
-        // the theme's fonts as it set them (Theme::change puts them back)
+    if v.fonts_ui.defaults.is_none() {
+        // the fonts before any choice; another theme keeps the fonts that are on
         let t = cx.theme();
         v.fonts_ui.defaults = Some((t.font_family.clone(), t.mono_font_family.clone()));
     }

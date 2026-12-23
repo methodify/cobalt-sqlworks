@@ -67,6 +67,69 @@ pub enum ThemeChoice {
     System,
     Light,
     Dark,
+    HighContrastDark,
+    HighContrastLight,
+    SolarizedDark,
+    SolarizedLight,
+    Nord,
+    Dracula,
+    Gruvbox,
+    Latte,
+}
+
+impl ThemeChoice {
+    /// In the order Settings lists them.
+    pub const ALL: [ThemeChoice; 11] = [
+        ThemeChoice::System,
+        ThemeChoice::Light,
+        ThemeChoice::Dark,
+        ThemeChoice::HighContrastLight,
+        ThemeChoice::HighContrastDark,
+        ThemeChoice::Latte,
+        ThemeChoice::SolarizedLight,
+        ThemeChoice::SolarizedDark,
+        ThemeChoice::Dracula,
+        ThemeChoice::Gruvbox,
+        ThemeChoice::Nord,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeChoice::System => "Follow system",
+            ThemeChoice::Light => "Cobalt Light",
+            ThemeChoice::Dark => "Cobalt Dark",
+            ThemeChoice::HighContrastDark => "High Contrast Dark",
+            ThemeChoice::HighContrastLight => "High Contrast Light",
+            ThemeChoice::SolarizedDark => "Solarized Dark",
+            ThemeChoice::SolarizedLight => "Solarized Light",
+            ThemeChoice::Nord => "Nord",
+            ThemeChoice::Dracula => "Dracula",
+            ThemeChoice::Gruvbox => "Gruvbox Dark",
+            ThemeChoice::Latte => "Catppuccin Latte",
+        }
+    }
+
+    /// Whether it is dark; `None` when the system decides.
+    pub fn dark(self) -> Option<bool> {
+        match self {
+            ThemeChoice::System => None,
+            ThemeChoice::Light | ThemeChoice::HighContrastLight | ThemeChoice::SolarizedLight | ThemeChoice::Latte => Some(false),
+            ThemeChoice::Dark | ThemeChoice::HighContrastDark | ThemeChoice::SolarizedDark | ThemeChoice::Nord | ThemeChoice::Dracula | ThemeChoice::Gruvbox => Some(true),
+        }
+    }
+
+    /// What **Toggle Light / Dark Theme** goes to: the same theme's other side where it has one.
+    /// `dark` is what the window shows now.
+    pub fn toggled(self, dark: bool) -> ThemeChoice {
+        match self {
+            ThemeChoice::HighContrastDark => ThemeChoice::HighContrastLight,
+            ThemeChoice::HighContrastLight => ThemeChoice::HighContrastDark,
+            ThemeChoice::SolarizedDark => ThemeChoice::SolarizedLight,
+            ThemeChoice::SolarizedLight => ThemeChoice::SolarizedDark,
+            _ if dark => ThemeChoice::Light,
+            _ => ThemeChoice::Dark,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

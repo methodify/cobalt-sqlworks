@@ -318,7 +318,8 @@ store can be cleared.
   style, date format, max column width), Export defaults, Connections (default auth, Entra client
   ID, tenant), History, Advanced (memory budget, temp dir, logging).
 - **Themes**: Cobalt Light and Cobalt Dark; follow OS by default; consistent tokens across the
-  editor, grid, and plan viewer. High-contrast variants later.
+  editor, grid, plan viewer, and charts. Also High Contrast Light and Dark, Solarized Light and
+  Dark, Catppuccin Latte, Dracula, Gruvbox Dark, and Nord (`crates/cobalt-gpui/src/themes.rs`).
 - **Key bindings**: ADS/SSMS defaults; a Keyboard Shortcuts tab lists every command and lets
   you rebind (V1.x); conflicts flagged.
 - **UI scale**: Ctrl+= / Ctrl+- zooms the whole UI; grid and editor font sizes independently

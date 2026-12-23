@@ -135,6 +135,7 @@ use gpui_kit::component::ActiveTheme as _;
 #[derive(Default)]
 struct GpuiFront {
     dark: bool,
+    look: serde_json::Value,
     commands: Vec<Command>,
     toasts: Vec<(ToastKind, String)>,
     settings: Option<cobalt_core::Settings>,
@@ -151,6 +152,10 @@ impl verbs::Front for GpuiFront {
         } else {
             "light"
         }
+    }
+
+    fn look(&self) -> serde_json::Value {
+        self.look.clone()
     }
 
     fn show_toasts(&mut self, list: Vec<(ToastKind, String)>) {
@@ -179,7 +184,7 @@ impl CobaltView {
 
     fn agent_request(&mut self, req: Request, window: &mut Window, cx: &mut Context<Self>) {
         self.pull_editors(cx);
-        let mut front = GpuiFront { dark: cx.theme().is_dark(), ..Default::default() };
+        let mut front = GpuiFront { dark: cx.theme().is_dark(), look: crate::themes::describe(cx.theme()), ..Default::default() };
         match req {
             Request::Snapshot { reply } => {
                 let _ = reply.send(Reply::Snapshot(verbs::state_json(&self.wb, &front)));

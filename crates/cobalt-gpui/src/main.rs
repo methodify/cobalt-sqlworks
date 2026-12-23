@@ -31,6 +31,7 @@ mod plan;
 mod servers;
 mod setviews;
 mod tabbody;
+mod themes;
 
 use gpui_kit::*;
 
