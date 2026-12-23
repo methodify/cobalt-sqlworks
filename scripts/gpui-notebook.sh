@@ -94,6 +94,9 @@ key '{"key":"End"}'; key '{"key":"Home"}'
 check "Home goes to the first character" "$(val 'c["cursors"]')" "[[4, 4]]"
 key '{"key":"Home"}'
 check "Home again goes to the line start" "$(val 'c["cursors"]')" "[[0, 0]]"
+cell 0 "$(printf 'aaaaaaaa\nbbbbbbbb')"
+key '{"key":"End","ctrl":true}'; for _ in 1 2 3; do key '{"key":"ArrowLeft","shift":true}'; done; key '{"key":"ArrowUp"}'
+check "Up from a selection goes above its start" "$(val 'c["cursors"]')" "[[5, 5]]"
 cell 0 "$(printf '%%%%sql\nselect 1 as a')"
 cmd editor.uppercase_keywords
 check "Uppercase keywords changes the cell and keeps its magic line" "$(src)" "%%sql|SELECT 1 AS a"

@@ -105,8 +105,17 @@ click "name=sort operations by Actual rows"
 check "Top operations sorts by a column" "$(plan 'p["top_ops_sort"]')" "[3, True]"
 A plan_view --args '{"top_ops":true,"insights":true}' >/dev/null
 click "name=plan flame chart"
-# the top and the bottom of an element
-edges() { uia find "$1" | python -c 'import json,sys; r=json.load(sys.stdin)["elements"][0]["rect"]; print(r[1], r[1] + r[3])' | tr -d '\r'; }
+# the top and the bottom of an element, once it is there
+edges() {
+  local e
+  for _ in $(seq 10); do
+    e=$(uia find "$1" | python -c 'import json,sys
+for x in json.load(sys.stdin).get("elements", [])[:1]: print(x["rect"][1], x["rect"][1] + x["rect"][3])' | tr -d '\r')
+    [ -n "$e" ] && break
+    sleep 0.4
+  done
+  echo "$e"
+}
 check "The panels stay above the status bar" "$(o=$(edges 'name=top operations'); st=$(edges 'role=statusbar;name^=local ·'); [ "${o#* }" -le "${st% *}" ] && echo yes)" "yes"
 A plan_view --args '{"top_ops":false,"insights":false}' >/dev/null; sleep 0.6   # room for every bar
 bars=$(count 'name^=flame bar ')

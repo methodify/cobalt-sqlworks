@@ -78,6 +78,8 @@ pub enum EdOp {
     Cut,
     Paste,
     Home { extend: bool },
+    /// Up: from the start of each selection.
+    Up,
     DocEdge { end: bool, extend: bool },
     /// Tab: accept the highlighted completion when the list is open, else go to the snippet's next
     /// stop, else indent.
@@ -131,6 +133,7 @@ pub fn bind(cx: &mut App) {
         b("ctrl-c", Copy),
         b("ctrl-x", Cut),
         b("ctrl-v", Paste),
+        b("up", Up),
         b("home", Home { extend: false }),
         b("shift-home", Home { extend: true }),
         b("ctrl-up", DocEdge { end: false, extend: false }),
@@ -164,6 +167,19 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
             cx.propagate();
         }
         return;
+    }
+    if op == Up {
+        // The editor's own Up does the move, but from a selection it starts two characters before
+        // the selection (gpui-base 1.0, `move_vertical`). So leave it carets, not selections.
+        if !list_open(&on.editor, cx) {
+            on.editor.update(cx, |e, cx| {
+                let sels = e.selections();
+                if sels.iter().any(|(r, _)| !r.is_empty()) {
+                    e.set_selections(sels.into_iter().map(|(r, _)| (r.start..r.start, false)).collect(), cx);
+                }
+            });
+        }
+        return cx.propagate();
     }
     let text = on.editor.read(cx).value().to_string();
     let cursors = crate::app::cursors_of(&text, &on.editor.read(cx).selections());
@@ -243,7 +259,7 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
                 c.set_single(if extend { p } else { Sel::cursor(to) });
             });
         }
-        AcceptCompletion | PreviousStop | LeaveSnippet => {}
+        AcceptCompletion | PreviousStop | LeaveSnippet | Up => {}
     }
 }
 

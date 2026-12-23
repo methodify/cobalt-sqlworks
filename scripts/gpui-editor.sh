@@ -240,6 +240,20 @@ setting '"appearance.editor_font_size":24'; large=$(col_at)
 check "The editor font size changes an open editor ($small, then $large columns)" "$(python -c 'import sys; a,b=map(int,sys.argv[1:]); print(1.6 < a / max(b, 1) < 2.6)' "$small" "$large")" "True"
 setting '"appearance.editor_font_size":14'
 
+# ---- Up from a selection: the line above its start, in that column
+set_text "$(printf 'aaaaaaaa\nbbbbbbbb\ncccccccc')"
+right() { for _ in $(seq "$1"); do key "{\"key\":\"ArrowRight\",\"shift\":${2:-false}}"; done; }
+third() { key '{"key":"End","ctrl":true}'; key '{"key":"Home"}'; }
+third; right 5; right 2 true; key '{"key":"ArrowUp"}'
+check "Up from a selection goes above its start" "$(tab 't["cursors"]')" "[[14, 14]]"
+third; right 5; for _ in 1 2 3; do key '{"key":"ArrowLeft","shift":true}'; done; key '{"key":"ArrowUp"}'
+check "... a backward one too" "$(tab 't["cursors"]')" "[[11, 11]]"
+third; right 3 true; key '{"key":"ArrowUp"}'
+check "... and from the line start it goes up one line, not two" "$(tab 't["cursors"]')" "[[9, 9]]"
+key '{"key":"ArrowRight"}'; key '{"key":"ArrowDown","ctrl":true,"alt":true}'; right 3 true; key '{"key":"ArrowUp"}'
+check "... with two cursors, each goes up" "$(tab 'sorted(t["cursors"])')" "[[1, 1], [10, 10]]"
+key '{"key":"Escape"}'
+
 # ---- column select, and Alt+click on a cursor
 set_text "$(printf 'abcdef\nab\n\nabcdef')"
 key '{"key":"Home","ctrl":true}'; for i in 1 2 3; do key '{"key":"ArrowRight"}'; done

@@ -176,6 +176,9 @@
 - Settings that nothing used are gone from `settings.toml`: `auto_save`, `copy_include_headers`,
   `default_auth`, `metadata_connection`, `stop_on_error`, `arithabort` (under `[execution]`),
   `temp_dir`, and `renderer`. A file that still has them loads as before.
+- **The Up arrow from a selection** goes to the line above the start of the selection, in the same
+  column. It landed two columns to the left, or skipped a line when the selection began near the
+  start of its line.
 
 ## 0.19.3 — 2026-12-21
 

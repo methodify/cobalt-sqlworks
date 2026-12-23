@@ -211,7 +211,8 @@ Recorded here as they are made, with the reason.
     key opens find in results, whatever key it is bound to. `scripts/gpui-results.sh` checks it.
   - A name dragged from a sidebar lands at the pointer (w-ff00, 2026-12-23), in query editors and
     notebook cells (`editkeys::drop_text`). `scripts/gpui-pointer.sh` checks the query editor.
-  - Still wrong: GPUI's own Up arrow from a selection puts the caret in the wrong place.
+  - Up from a selection starts at the selection's start (w-57e4, 2026-12-23). GPUI's own Up starts
+    two characters before it, so `editkeys.rs` collapses the selections first.
   - `scripts/gpui-editor.sh` checks the keys and the runs (38 checks).
 - **Audit of what the port dropped, 2026-12-22.** Three static comparisons with the last egui
   source (`cde6d93:crates/cobalt-app/src`): settings no code reads, UI text that is gone, and
