@@ -90,6 +90,27 @@ fn spawn_scan(rs: Arc<ResultSet>, fmt: CellFormatter, is_match: cobalt_workbench
     Scan { rx, cancel }
 }
 
+/// Open a set's find bar and give it the keyboard; a bar that is open gets its text selected.
+pub(crate) fn open(v: &mut CobaltView, idx: usize, set: usize, window: &mut Window, cx: &mut Context<CobaltView>) {
+    let tab = v.wb.state.tabs[idx].id;
+    let Some(view) = view_mut(v, idx, set) else { return };
+    view.grid.find.get_or_insert_with(Default::default);
+    v.wb.state.tabs[idx].results_visible = true;
+    if let Some((input, ..)) = v.grid_ui.find.inputs.get(&(tab, set)) {
+        input.update(cx, |s, cx| s.select_all(window, cx));
+    }
+    v.grid_ui.find.want_focus(tab, set);
+    cx.notify();
+}
+
+/// The set that Find looks in when the keyboard is in the shown grid or its find bar.
+pub(crate) fn focused_set(v: &CobaltView, idx: usize, window: &Window, cx: &App) -> Option<usize> {
+    let tab = v.wb.state.tabs[idx].id;
+    let ui = v.tabs.get(&tab)?;
+    let set = ui.shown?;
+    (ui.grid.read(cx).focus_handle(cx).is_focused(window) || v.grid_ui.find.focused(tab, set, window, cx)).then_some(set)
+}
+
 /// Move to the next (`1`) or previous (`-1`) match.
 pub(crate) fn step(v: &mut CobaltView, idx: usize, set: usize, dir: i32) {
     let Some(view) = view_mut(v, idx, set) else { return };

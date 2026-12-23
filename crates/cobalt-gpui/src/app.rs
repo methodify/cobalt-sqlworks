@@ -795,6 +795,12 @@ impl CobaltView {
             Command::PlanZoomIn => return crate::plan::zoom_active(self, 1.2, cx),
             Command::PlanZoomOut => return crate::plan::zoom_active(self, 1.0 / 1.2, cx),
             Command::PlanZoomFit => return crate::plan::zoom_active(self, 0.0, cx),
+            // the find bar needs the keyboard too, so the shown set's is opened here
+            Command::FindInResults => {
+                if let Some((i, set)) = self.active_index().and_then(|i| Some((i, self.tabs.get(&self.wb.state.tabs[i].id)?.shown?))) {
+                    return crate::grid::results::find::open(self, i, set, window, cx);
+                }
+            }
             _ => {}
         }
         self.pull_editors(cx);
@@ -849,6 +855,10 @@ impl CobaltView {
                 });
             }
             Command::Find | Command::Replace => {
+                // Find follows the keyboard: in the results it looks in them
+                if let Some(set) = crate::grid::results::find::focused_set(self, i, window, cx).filter(|_| cmd == Command::Find) {
+                    return crate::grid::results::find::open(self, i, set, window, cx);
+                }
                 if let Some(on) = on {
                     on.editor.update(cx, |e, cx| e.focus(window, cx));
                     window.dispatch_action(Box::new(gpui_kit::component::input::Search), cx);

@@ -1,6 +1,7 @@
 //! The grid's keyboard, ported from the egui grid: arrows, Page Up/Down, Home/End and
 //! Ctrl+Home/End move the anchor (with Shift they extend the selection), Ctrl+A selects every
-//! cell, Enter opens the cell viewer, Ctrl+F the find bar, Escape restores a maximized result.
+//! cell, Enter opens the cell viewer, Escape restores a maximized result. Find (Ctrl+F, or the key it is
+//! bound to) is a command, which opens the find bar when the keyboard is here.
 //! With Edit Data on: F2 or typing edits the anchor cell, Delete marks the selected rows; in
 //! the inline editor Enter commits, Tab / Shift+Tab commit and move on, Escape cancels.
 //! The find box takes Enter / Shift+Enter (next / previous) and Escape (close).
@@ -149,14 +150,6 @@ pub(crate) fn on_key(v: &mut CobaltView, ev: &KeystrokeEvent, window: &mut Windo
             if let Some(view) = view_mut(v, idx, set) {
                 view.grid.selection = Selection::All;
                 view.grid.anchor.get_or_insert((0, 0));
-            }
-            cx.notify();
-            true
-        }
-        "f" if ctrl && !m.shift => {
-            if let Some(view) = view_mut(v, idx, set) {
-                view.grid.find.get_or_insert_with(Default::default);
-                v.grid_ui.find.want_focus(tab, set);
             }
             cx.notify();
             true

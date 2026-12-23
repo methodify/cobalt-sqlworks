@@ -207,7 +207,9 @@ Recorded here as they are made, with the reason.
     settings reach the editor. A restored tab gets its caret back.
   - Keyboard column select (Ctrl+Shift+Alt+arrows) and Alt+click to remove a cursor came back on
     2026-12-23 (w-c985), in query editors and notebook cells.
-  - Still missing: Find in results from a focused grid, and dropping a name at the
+  - Find follows the keyboard (w-fb96, 2026-12-23): with the grid or its find bar focused, the Find
+    key opens find in results, whatever key it is bound to. `scripts/gpui-results.sh` checks it.
+  - Still missing: dropping a name at the
     pointer. GPUI's own Up arrow from a selection puts the caret in the wrong place.
   - `scripts/gpui-editor.sh` checks the keys and the runs (38 checks).
 - **Audit of what the port dropped, 2026-12-22.** Three static comparisons with the last egui

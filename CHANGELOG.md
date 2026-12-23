@@ -77,6 +77,9 @@
   goes to every line. Lines too short to reach the box are skipped.
 - **Alt+click removes a cursor again.** With several cursors, **Alt**+click one, or a selection, to
   take it away.
+- **Find stays in the results.** With the results grid focused, **Ctrl+F** opens find in results. It
+  now also does so when the result has no rows, and when you give **Find** another key. Pressing it
+  again selects the search text; it used to jump to the editor's find.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21
