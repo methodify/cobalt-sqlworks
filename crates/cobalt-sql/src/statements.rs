@@ -13,6 +13,7 @@
 //! body of a `CREATE PROCEDURE/FUNCTION/TRIGGER`. `SET` inside an `UPDATE` or `MERGE` is
 //! not a statement start.
 
+use crate::batches::split_batches;
 use crate::lexer::{tokenize, tokenize_dialect, Dialect, Token, TokenKind};
 
 /// The location of one statement inside a batch. `start..end` is a half-open byte range
@@ -102,6 +103,15 @@ pub fn statement_at(sql: &str, cursor: usize) -> Option<StatementSpan> {
         return Some(*s);
     }
     spans.iter().rev().find(|s| s.end <= cursor).or(spans.first()).copied()
+}
+
+/// [`statement_at`] for a whole script: the statement stays inside its `GO` batch, so it never
+/// takes in the separator (or its repeat count). A cursor on a `GO` line belongs to the batch above.
+pub fn statement_at_in_script(script: &str, cursor: usize) -> Option<StatementSpan> {
+    let batches = split_batches(script);
+    let b = batches.iter().rev().find(|b| b.start_offset <= cursor).or(batches.first())?;
+    let s = statement_at(&b.sql, cursor.saturating_sub(b.start_offset).min(b.sql.len()))?;
+    Some(StatementSpan { start: b.start_offset + s.start, end: b.start_offset + s.end, line: b.start_line + s.line - 1 })
 }
 
 struct Splitter<'a> {
@@ -387,6 +397,20 @@ mod tests {
 
     fn texts(sql: &str) -> Vec<&str> {
         statements(sql).iter().map(|s| s.text(sql)).collect()
+    }
+
+    #[test]
+    fn a_statement_in_a_script_stops_at_go() {
+        let script = "select 1\nselect 2\n  as b\nGO 5\n\nselect 3\nGO\n";
+        let at = |needle: &str| {
+            let s = statement_at_in_script(script, script.find(needle).unwrap()).unwrap();
+            (s.text(script), s.line)
+        };
+        assert_eq!(at("select 1"), ("select 1", 1));
+        assert_eq!(at("as b"), ("select 2\n  as b", 2));
+        assert_eq!(at("GO 5"), ("select 2\n  as b", 2));
+        assert_eq!(at("select 3"), ("select 3", 6));
+        assert_eq!(statement_at_in_script("GO\n", 0), None);
     }
 
     #[test]

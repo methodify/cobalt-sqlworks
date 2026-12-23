@@ -18,6 +18,7 @@ mod grid;
 mod host;
 mod keymap;
 mod kit;
+mod marks;
 mod menubar;
 mod overlays;
 mod pages;

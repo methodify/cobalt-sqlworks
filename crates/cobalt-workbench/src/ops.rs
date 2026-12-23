@@ -2020,7 +2020,7 @@ pub(crate) fn script_for(t: &EditorTab, mode: RunMode) -> Option<(String, u32)> 
             Some(sel) => sel,
             None => {
                 let cursor = char_to_byte(&t.text, t.editor.cursor);
-                match cobalt_sql::statements::statement_at(&t.text, cursor) {
+                match cobalt_sql::statements::statement_at_in_script(&t.text, cursor) {
                     Some(s) => (t.text[s.start..s.end].to_string(), s.line),
                     None => (t.text.clone(), 1),
                 }
@@ -2044,7 +2044,7 @@ fn run_range(t: &EditorTab, mode: RunMode) -> Option<(usize, usize)> {
     match mode {
         RunMode::Current => {
             let cursor = char_to_byte(&t.text, t.editor.cursor);
-            Some(cobalt_sql::statements::statement_at(&t.text, cursor).map(|s| (s.start, s.end)).unwrap_or((0, t.text.len())))
+            Some(cobalt_sql::statements::statement_at_in_script(&t.text, cursor).map(|s| (s.start, s.end)).unwrap_or((0, t.text.len())))
         }
         _ => Some((0, t.text.len())),
     }

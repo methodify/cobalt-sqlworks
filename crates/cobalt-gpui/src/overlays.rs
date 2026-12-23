@@ -96,6 +96,7 @@ fn follow_settings(v: &mut CobaltView, window: &mut Window, cx: &mut Context<Cob
         // a theme change reloads the theme's sizes too
         v.overlays_ui.applied_scale = None;
     }
+    crate::marks::tint_current_line(cx);
     // the OS title bar follows the app's theme (GPUI sets it from the system's appearance, and
     // sets it again when that changes)
     let titlebar = (dark, window.appearance());

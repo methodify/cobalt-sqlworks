@@ -43,6 +43,8 @@ pub fn bind_keys(cx: &mut App, settings: &cobalt_core::Settings) {
 /// The widgets of one query tab.
 pub(crate) struct TabUi {
     pub(crate) editor: Entity<EditorState>,
+    /// The statement band and the batch times.
+    pub(crate) marks: crate::marks::Marks,
     /// The editor's selections (UTF-8 byte ranges) last copied into the state's cursors.
     pub(crate) synced_sels: Vec<(std::ops::Range<usize>, bool)>,
     /// The text last written into the editor from the state (or read back from it).
@@ -501,7 +503,8 @@ impl CobaltView {
                 let g = Grid::default();
                 let queue = g.queue.clone();
                 let grid = cx.new(|cx| TableState::new(g, window, cx).cell_selectable(true).sortable(true));
-                TabUi { editor, synced: text, synced_sels: Vec::new(), grid, queue, shown: None, refreshed: None, others: HashMap::new() }
+                let marks = crate::marks::attach(&editor, cx);
+                TabUi { editor, marks, synced: text, synced_sels: Vec::new(), grid, queue, shown: None, refreshed: None, others: HashMap::new() }
             });
             if t.text != ui.synced {
                 ui.synced = t.text.clone();
@@ -1236,11 +1239,14 @@ impl CobaltView {
         let editor = self.tabs.get(&id).map(|u| u.editor.clone());
         let chips = if t.spark.is_some() { crate::tabbody::spark_chips(self, i, window, cx) } else { Vec::new() };
         let toolbar = self.render_toolbar(i, chips, window, cx);
+        let times = crate::marks::follow(self, i, window, cx);
         let hl = theme.drop_target;
         let editor_el = div()
             .id("editor-drop")
+            .relative()
             .size_full()
             .children(editor.map(|e| Editor::new(&e).h_full().aria_label("editor")))
+            .children(times)
             .on_action(cx.listener(|v, a: &crate::editkeys::Ed, window, cx| crate::editkeys::run(v, a.0, window, cx)))
             // an object's name dragged from a tree lands at the caret
             .drag_over::<crate::kit::DragText>(move |s, _, _, _| s.bg(hl))

@@ -136,5 +136,22 @@ typ "sele"; sleep 1; key '{"key":"Escape"}'
 A command --args '{"id":"editor.save_completion_report"}' >/dev/null; sleep 0.7
 check "The last suggestions are saved as a test case" "$(python -c 'import glob,json,sys; d=[json.load(open(f,encoding="utf-8")) for f in glob.glob(sys.argv[1]+"/*.json")]; print(len(d), d[0]["text"], d[0]["cursor"], any(i["label"]=="SELECT" for i in d[0]["items"]))' "$reports")" "1 sele 4 True"
 
+# the statement at the caret is highlighted, and each batch's time shows in the gutter until an edit
+key '{"key":"N","ctrl":true}'
+A set_query --args '{"text":"select 1 as a\nselect 2\n  as b\nGO\nselect 4 as c\nGO\nselect 1/0 as d\n"}' >/dev/null; sleep 0.5
+key '{"key":"Home","ctrl":true}'
+check "The statement at the caret is highlighted" "$(tab 't["statement"]')" "select 1 as a"
+key '{"key":"ArrowDown"}'; key '{"key":"ArrowDown"}'
+check "The highlight follows the caret" "$(tab 't["statement"].replace("\n", "|")')" "select 2|  as b"
+key '{"key":"F5"}'
+for i in $(seq 40); do
+  s=$(tab '(t["run"] or {}).get("state", "none")')
+  case "$s" in running|cancelling|none) sleep 0.5 ;; *) break ;; esac
+done
+times() { uia find "name^=batch times" | python -c 'import json,re,sys; print("; ".join(re.sub(r"[0-9.]+ m?s", "N", e["name"]) for e in json.load(sys.stdin).get("elements", [])))'; }
+check "Each batch's time is in the gutter" "$(times)" "batch times: line 1 N, line 5 N, line 7 N failed"
+key '{"key":"End"}'; typ " "
+check "An edit takes the times away" "$(times)" ""
+
 echo "$fails failed"
 exit $((fails > 0))

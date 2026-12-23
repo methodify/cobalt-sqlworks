@@ -9,6 +9,13 @@
   **Edit > Wrong Suggestions? Save a Test Case** (also in the command palette). Cobalt saves the
   last list, with your query text and the cursor position, as a JSON file in its data folder.
   Nothing is sent anywhere. The GPUI version had lost this.
+- **The current statement is highlighted again.** The statement at the cursor, which **Ctrl+Enter**
+  runs, has a light band behind it. To turn the band off, clear **Highlight the current statement**
+  in the editor settings.
+- **Batch times are back in the gutter.** After a run, each batch's first line shows how long the
+  batch took, in red if it failed. The times go away when you edit the query.
+- **Ctrl+Enter stops at `GO`.** The statement at the cursor used to take in the `GO` line after it,
+  so **Ctrl+Enter** above a `GO 5` ran the statement five times. It now runs once.
 
 ## 0.19.3 — 2026-12-21
 

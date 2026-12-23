@@ -17,6 +17,47 @@ pub fn completion_options(e: &cobalt_core::EditorSettings) -> cobalt_sql::Comple
     cobalt_sql::CompletionOptions { joins: e.completion_joins, values: e.completion_values, alias_style: cobalt_sql::AliasStyle::parse(&e.alias_style), alias_on_table: e.alias_on_table_insert }
 }
 
+/// A batch's time for the gutter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BatchLabel {
+    /// The batch's first line, from 0.
+    pub row: usize,
+    pub text: String,
+    pub failed: bool,
+}
+
+/// The finished batches of a run (`RunView::batch_times`) as gutter labels, in line order. Batches
+/// on the same line (`GO 5`) show the last one's.
+pub fn batch_labels(times: &[(u32, Option<std::time::Duration>, bool)]) -> Vec<BatchLabel> {
+    let mut by_row = std::collections::BTreeMap::new();
+    for (line, elapsed, failed) in times {
+        if let Some(d) = elapsed {
+            by_row.insert((*line).max(1) as usize - 1, (batch_time(*d), *failed));
+        }
+    }
+    by_row.into_iter().map(|(row, (text, failed))| BatchLabel { row, text, failed }).collect()
+}
+
+/// "12 ms", "1.3 s", "2m 05s".
+fn batch_time(d: std::time::Duration) -> String {
+    let ms = d.as_millis();
+    if ms < 1000 {
+        format!("{ms} ms")
+    } else if ms < 59_950 {
+        format!("{:.1} s", d.as_secs_f64())
+    } else {
+        let s = d.as_secs_f64().round() as u64;
+        format!("{}m {:02}s", s / 60, s % 60)
+    }
+}
+
+/// The rows (from 0) that the bytes `start..end` of `text` touch.
+pub fn rows_of(text: &str, start: usize, end: usize) -> std::ops::Range<usize> {
+    let breaks = |s: &str| s.bytes().filter(|b| *b == b'\n').count();
+    let first = breaks(&text[..start]);
+    first..first + breaks(&text[start..end]) + 1
+}
+
 /// Where completion test cases go (`<data dir>/completion-reports`); set by the app at start-up.
 pub static REPORT_DIR: RwLock<Option<std::path::PathBuf>> = RwLock::new(None);
 
@@ -159,5 +200,32 @@ mod report_tests {
         assert_eq!(doc["items"][0]["label"], "customers");
         assert_eq!(doc["database"], "shop");
         assert!(doc["expected"].is_string());
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn batch_times_read_short() {
+        let t = |ms| batch_time(Duration::from_millis(ms));
+        assert_eq!([t(0), t(999), t(1000), t(59_900), t(59_960), t(125_000)], ["0 ms", "999 ms", "1.0 s", "59.9 s", "1m 00s", "2m 05s"]);
+    }
+
+    #[test]
+    fn labels_cover_finished_batches_and_the_last_run_of_a_line() {
+        let ms = Duration::from_millis;
+        let l = batch_labels(&[(4, Some(ms(7)), true), (1, Some(ms(3)), false), (4, Some(ms(9)), false), (8, None, false)]);
+        assert_eq!(l, [BatchLabel { row: 0, text: "3 ms".into(), failed: false }, BatchLabel { row: 3, text: "9 ms".into(), failed: false }]);
+    }
+
+    #[test]
+    fn rows_of_a_statement() {
+        let text = "select 1;\nselect 2\n  from t;\nselect 3";
+        assert_eq!(rows_of(text, 0, 9), 0..1);
+        assert_eq!(rows_of(text, 10, 28), 1..3);
+        assert_eq!(rows_of(text, 29, text.len()), 3..4);
     }
 }

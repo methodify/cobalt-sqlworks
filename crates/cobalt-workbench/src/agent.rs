@@ -112,6 +112,7 @@ pub fn state_json(wb: &Workbench, front: &dyn Front) -> Value {
                     "elapsed_ms": if r.is_live() { r.started.elapsed().as_millis() } else { r.elapsed.as_millis() },
                     "total_rows": r.total_rows,
                     "paused": r.paused_set,
+                    "batch_times": r.batch_times.iter().map(|(line, d, failed)| json!({"line": line, "ms": d.map(|d| d.as_millis()), "failed": failed})).collect::<Vec<_>>(),
                 })
             });
             let cells = t.notebook.as_deref().map(|nb| nb.cells.iter().enumerate().map(|(ci, c)| {
@@ -185,6 +186,8 @@ pub fn state_json(wb: &Workbench, front: &dyn Front) -> Value {
                 },
                 "text": t.text,
                 "cursor": t.editor.cursor,
+                // the highlighted statement (absent while the editor isn't focused or it's off)
+                "statement": t.editor.statement_range.and_then(|(s, e)| t.text.get(s..e)),
                 "selection_summary": crate::results::summary::cached_summary(t),
                 "cursors": t.editor.cursors.sels.iter().map(|s| json!([s.anchor, s.head])).collect::<Vec<_>>(),
                 "primary": t.editor.cursors.primary,
