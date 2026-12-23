@@ -18,6 +18,7 @@ mod config;
 mod connect;
 mod convert;
 mod exec;
+mod schema;
 mod script;
 mod transport;
 
@@ -317,6 +318,10 @@ impl Connection for MssqlConnection {
     async fn load_catalog(&mut self, database: &str, foreign_keys: bool) -> Result<DatabaseCatalog> {
         self.settle().await?;
         catalog::load_catalog(self, database, foreign_keys).await
+    }
+    async fn read_schema(&mut self, database: &str) -> Result<cobalt_schema::Reading> {
+        self.settle().await?;
+        schema::read(self, database).await
     }
     async fn list_referencing(&mut self, obj: &ObjectRef) -> Result<Vec<KeyInfo>> {
         self.settle().await?;

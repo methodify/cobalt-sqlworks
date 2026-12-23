@@ -25,6 +25,7 @@ crates/cobalt-duckdb    DuckDB through its C API loaded at run time (libloading;
 crates/cobalt-results   Arrow chunk store: spill, display cache, sort/filter views, summaries
 crates/cobalt-sql       T-SQL lexer, batches/statements, completion, format, snippets
 crates/cobalt-plan      showplan XML -> model, layout, icons (fixtures from real SQL Server)
+crates/cobalt-schema    one model of a SQL Server schema, read from a dacpac's model.xml or from the catalog (docs/design/schema_model.md)
 crates/cobalt-store     SQLite: connection library, history (FTS5), tab snapshots, settings TOML, ADS import
 crates/cobalt-auth      Entra PKCE loopback / device code / az CLI / service principal, keyring
 crates/cobalt-export    CSV/TSV/JSON/JSONL/XML/Markdown/Excel/Parquet/Arrow; cobalt-export-delta = delta-rs

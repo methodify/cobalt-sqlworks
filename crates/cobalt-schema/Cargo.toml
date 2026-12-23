@@ -1,0 +1,16 @@
+[package]
+name = "cobalt-schema"
+description = "A SQL Server database's schema as one model, read from a dacpac's model.xml or from the catalog"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+quick-xml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zip.workspace = true

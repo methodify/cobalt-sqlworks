@@ -14,6 +14,7 @@ members = [
     "crates/cobalt-export-delta",
     "crates/cobalt-import",
     "crates/cobalt-plan",
+    "crates/cobalt-schema",
     "crates/cobalt-fabric",
     "crates/cobalt-tabular",
     "crates/cobalt-notebook",
@@ -48,6 +49,7 @@ cobalt-import = { path = "crates/cobalt-import" }
 cobalt-fabric = { path = "crates/cobalt-fabric" }
 cobalt-tabular = { path = "crates/cobalt-tabular" }
 cobalt-plan = { path = "crates/cobalt-plan" }
+cobalt-schema = { path = "crates/cobalt-schema" }
 cobalt-notebook = { path = "crates/cobalt-notebook" }
 cobalt-runtime = { path = "crates/cobalt-runtime" }
 cobalt-workbench = { path = "crates/cobalt-workbench" }
@@ -83,6 +85,7 @@ tiny_http = "0.12"
 # --- sql / text ---
 sqlparser = "0.63"
 sqlformat = "0.5"
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
 quick-xml = { version = "0.42", features = ["serialize"] }
 rust_xlsxwriter = "0.99"
 csv = "1"

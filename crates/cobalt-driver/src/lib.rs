@@ -151,6 +151,11 @@ pub trait Connection: Send {
     async fn load_catalog(&mut self, database: &str, foreign_keys: bool) -> Result<DatabaseCatalog>;
     /// T-SQL for "Script as ...".
     async fn script(&mut self, obj: &ObjectRef, kind: ScriptKind) -> Result<String>;
+
+    /// The whole schema of `database`, as a dacpac would hold it.
+    async fn read_schema(&mut self, _database: &str) -> Result<cobalt_schema::Reading> {
+        Err(DriverError::Unsupported("reading a whole schema needs SQL Server"))
+    }
     /// Up to `limit` distinct non-null values of a column, as text, sorted (the Explore filter
     /// picker). May be unsupported on an engine.
     async fn distinct_values(&mut self, obj: &ObjectRef, column: &str, limit: usize) -> Result<Vec<String>> {

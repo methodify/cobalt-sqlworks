@@ -33,6 +33,7 @@ rusqlite.workspace = true
 cobalt-sqlite.workspace = true
 cobalt-duckdb.workspace = true
 cobalt-sql.workspace = true
+cobalt-schema.workspace = true
 tokio-postgres.workspace = true
 postgres-native-tls.workspace = true
 native-tls.workspace = true
