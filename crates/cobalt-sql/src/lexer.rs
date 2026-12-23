@@ -493,12 +493,17 @@ pub fn tokenize_line_dialect(line: &str, state: LineState, dialect: Dialect) -> 
     lx.run()
 }
 
+/// A no-break space and its like, which SQL Server reads as spaces.
+fn is_wide_space(c: char) -> bool {
+    !c.is_ascii() && c.is_whitespace()
+}
+
 fn is_ident_start(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_' || !c.is_ascii()
+    c.is_ascii_alphabetic() || c == '_' || (!c.is_ascii() && !is_wide_space(c))
 }
 
 fn is_ident_continue(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '#' || c == '@' || !c.is_ascii()
+    c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '#' || c == '@' || (!c.is_ascii() && !is_wide_space(c))
 }
 
 struct Lexer<'a> {
@@ -629,17 +634,24 @@ impl<'a> Lexer<'a> {
                 self.consume_delimited('\'');
                 self.push(TokenKind::String, start);
             }
+            b'E' | b'e' if matches!(self.dialect, Dialect::Postgres | Dialect::DuckDb) && self.peek(1) == Some(b'\'') => {
+                // `E'it\'s'`: a backslash escapes
+                self.pos += 2;
+                self.consume_escaped();
+                self.push(TokenKind::String, start);
+            }
             b'"' => {
                 self.pos += 1;
                 self.consume_delimited('"');
                 self.push(if matches!(self.dialect, Dialect::TSql | Dialect::Sqlite | Dialect::DuckDb | Dialect::Postgres) { TokenKind::QuotedIdentifier } else { TokenKind::String }, start);
             }
-            b'`' if self.dialect.is_sparkish() => {
+            b'`' if self.dialect.is_sparkish() || self.dialect == Dialect::Sqlite => {
                 self.pos += 1;
                 self.consume_delimited('`');
                 self.push(TokenKind::QuotedIdentifier, start);
             }
-            b'[' if self.dialect.is_sparkish() => {
+            // an array subscript
+            b'[' if self.dialect.is_sparkish() || matches!(self.dialect, Dialect::Postgres | Dialect::DuckDb) => {
                 self.pos += 1;
                 self.push(TokenKind::Punct, start);
             }
@@ -720,6 +732,9 @@ impl<'a> Lexer<'a> {
                     let word = &self.src[start..self.pos];
                     let kind = self.classify_word(word);
                     self.push(kind, start);
+                } else if is_wide_space(c) {
+                    self.bump_char();
+                    self.push(TokenKind::Whitespace, start);
                 } else {
                     self.bump_char();
                     self.push(TokenKind::Unknown, start);
@@ -894,6 +909,29 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// The body of an `E'…'` string: a backslash takes the next character with it.
+    fn consume_escaped(&mut self) {
+        loop {
+            match (self.peek(0), self.peek(1)) {
+                (None, _) => {
+                    self.state.in_string = Some('\'');
+                    return;
+                }
+                (Some(b'\\'), Some(_)) => {
+                    self.pos += 1;
+                    self.bump_char();
+                }
+                (Some(b'\''), Some(b'\'')) => self.pos += 2,
+                (Some(b'\''), _) => {
+                    self.pos += 1;
+                    self.state.in_string = None;
+                    return;
+                }
+                _ => self.bump_char(),
+            }
+        }
+    }
+
     fn consume_delimited(&mut self, open: char) {
         let close = if open == '[' { b']' } else { open as u8 };
         loop {
@@ -926,7 +964,8 @@ impl<'a> Lexer<'a> {
                     self.state.block_comment_depth = depth;
                     return;
                 }
-                (Some(b'/'), Some(b'*')) => {
+                // SQLite's comments end at the first `*/`
+                (Some(b'/'), Some(b'*')) if self.dialect != Dialect::Sqlite => {
                     depth += 1;
                     self.pos += 2;
                 }

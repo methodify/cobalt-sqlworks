@@ -129,6 +129,15 @@
   - When you change a connection's account, Cobalt signs in to the new one. It used to go on with the
     old one.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
+- **The read-only guard catches more writes.** On a connection with the read-only guard, Cobalt now
+  asks before `SELECT … INTO`, a keyword followed by a line break or tab, a procedure called without
+  `EXEC`, and commands such as `BACKUP`, `RESTORE`, `DBCC`, and `COPY`. For PostgreSQL, SQLite, and
+  DuckDB, it asks before any statement it doesn't recognize as a read. It no longer asks about words
+  in strings and comments, or about your session's own temporary tables. A dashboard tile that would
+  write shows an error instead of running. The guard can't see what a function does on the server,
+  so keep using permissions to protect data.
+- **Dashboards no longer freeze the app.** Since the GPUI version, a dashboard with a tile that
+  refreshes on an interval stopped the window from responding. Tiles now refresh on their interval.
 
 ## 0.19.3 — 2026-12-21
 

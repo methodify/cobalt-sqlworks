@@ -5,6 +5,7 @@
 //! Verbs (all take/return JSON):
 //! - `state` → tabs, connections, run states
 //! - `views {layout?: stacked|tabs|canvas, columns?, active?: <set>, set?, format?: {col: key|null}}` → the active tab's run: layout, and per result set its `-- cobalt` binding, chart, pivot and formats
+//! - `guard_profile {profile, on?}`: switch a connection's read-only guard; tabs already connected keep theirs
 //! - `add_profile {name?, server, user, password, database?, trust_server_certificate?}` → profile id (SQL login; the password is stored in the OS keychain)
 //! - `remove_profile {profile: <name or id>}` → deletes the connection from the library (every profile with that name)
 //! - `edit {action: begin|off|set|insert|delete|undelete|save|discard|pending, set?, row?, col?, value?}` → Edit Data on the active tab's grid (the pending summary comes back)
@@ -412,6 +413,15 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                 }
             });
             ActionResult::with(&json!({"removed": n}))
+        }
+        "guard_profile" => {
+            let Some(mut p) = arg_str(args, "profile").and_then(|k| find_profile(wb, &k)) else { return ActionResult::BadArgs("profile not found".into()) };
+            p.read_only_guard = arg_bool(args, "on").unwrap_or(true);
+            if let Err(e) = wb.store.upsert_profile(&p) {
+                return ActionResult::Rejected(format!("save failed: {e}"));
+            }
+            with_ctx(wb, front, ops::load_library);
+            ActionResult::ok()
         }
         "add_profile" => {
             // engine: "sqlite" | "duckdb" with a `path` makes a file connection (read_only?, create?)

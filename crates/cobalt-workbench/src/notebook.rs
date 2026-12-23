@@ -1039,12 +1039,10 @@ pub fn pump(state: &mut AppState, cx: &Ctx, tab: TabId, failed: bool) {
         let tab = t.id;
         return pump(state, cx, tab, false);
     }
-    if t.profile.as_ref().map(|p| p.read_only_guard).unwrap_or(false) {
-        if let Some(stmt) = ops::read_only_violation(&script) {
-            nb.queue.clear();
-            cx.toast(ToastKind::Warning, format!("Read-only connection: cell {} would run `{stmt}`. Switch the connection to run it.", cell_idx + 1));
-            return;
-        }
+    if let Some(stmt) = t.profile.as_ref().and_then(|p| ops::guarded_write(p, &script)) {
+        nb.queue.clear();
+        cx.toast(ToastKind::Warning, format!("Read-only connection: cell {} would run `{stmt}`. Switch the connection to run it.", cell_idx + 1));
+        return;
     }
     let mut opts = t.exec.clone().with_defaults(&cx.settings.execution.session);
     opts.row_cap = cx.settings.execution.row_cap;

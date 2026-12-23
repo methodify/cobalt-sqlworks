@@ -2210,19 +2210,16 @@ pub fn save_file(state: &mut AppState, cx: &Ctx, idx: usize, save_as: bool) {
 // Running
 // ---------------------------------------------------------------------------------------------
 
-pub fn read_only_violation(script: &str) -> Option<String> {
-    let lower = script.to_ascii_lowercase();
-    for kw in ["insert ", "update ", "delete ", "merge ", "drop ", "alter ", "create ", "truncate ", "exec ", "execute ", "grant ", "deny ", "revoke "] {
-        if let Some(pos) = lower.find(kw) {
-            // crude: ignore if inside a comment line
-            let line_start = lower[..pos].rfind('\n').map(|i| i + 1).unwrap_or(0);
-            if lower[line_start..pos].trim_start().starts_with("--") {
-                continue;
-            }
-            return Some(script[pos..].lines().next().unwrap_or("").trim().to_string());
-        }
-    }
-    None
+/// On a connection with the read-only guard, the first statement of `script` that writes.
+pub fn guarded_write(p: &ConnectionProfile, script: &str) -> Option<String> {
+    use cobalt_core::EngineFamily;
+    let dialect = match p.engine {
+        EngineFamily::Tds => cobalt_sql::Dialect::TSql,
+        EngineFamily::Sqlite => cobalt_sql::Dialect::Sqlite,
+        EngineFamily::DuckDb => cobalt_sql::Dialect::DuckDb,
+        EngineFamily::Postgres => cobalt_sql::Dialect::Postgres,
+    };
+    p.read_only_guard.then(|| cobalt_sql::readonly::first_write(script, dialect)).flatten()
 }
 
 /// The text a run mode executes: every selection (multi-cursor) in document order, the whole
@@ -2452,8 +2449,8 @@ pub fn run_sql(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
         _ => PlanMode::None,
     };
     if let Some(p) = &t.profile {
-        if p.read_only_guard && mode != RunMode::EstimatedPlan {
-            if let Some(stmt) = read_only_violation(&script) {
+        if mode != RunMode::EstimatedPlan {
+            if let Some(stmt) = guarded_write(p, &script) {
                 state.dialog = Dialog::ConfirmWrite { tab_index: idx, statement_preview: stmt, script, opts, start_line };
                 return;
             }

@@ -293,6 +293,12 @@ fn run_tile(state: &mut AppState, cx: &Ctx, idx: usize, ti: usize) {
         cx.session.send(crate::session::Command::RunTabular { tab: tab_id, run: run_id, target, auth, text, opts, sink: None });
         return;
     }
+    // a tile refreshes by itself, so there is nobody to ask
+    if let Some(stmt) = tile.tab.profile.as_ref().and_then(|p| ops::guarded_write(p, &tile.spec.sql)) {
+        tile.error = Some(format!("Read-only connection: this tile would run `{stmt}`."));
+        tile.tab.run = None;
+        return;
+    }
     let mut opts = tile.tab.exec.clone().with_defaults(&cx.settings.execution.session);
     if opts.timeout_secs == 0 {
         opts.timeout_secs = cx.settings.execution.command_timeout_secs;

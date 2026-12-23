@@ -29,11 +29,11 @@ lane() { # slot, then groups of scripts; a group shares one copy
 }
 lane a editor messages plan &
 lane b "keys pointer dialogs ssh" &
-lane c results local notebook &
+lane c results local notebook guard &
 wait
 
 bad=0
-for s in keys pointer dialogs ssh editor notebook local results messages plan; do
+for s in keys pointer dialogs ssh editor notebook local guard results messages plan; do
   log="$logs/$s.log"
   grep "^FAIL" "$log"
   echo "$s: $(grep -c '^ok' "$log") ok, $(tail -1 "$log")"

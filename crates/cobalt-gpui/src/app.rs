@@ -289,8 +289,9 @@ impl CobaltView {
             while let Some(first) = wakes.next().await {
                 let mut copies = Vec::new();
                 let mut after: Option<Duration> = None;
+                let mut now = false;
                 let mut handle = |w: Wake| match w {
-                    Wake::Repaint => {}
+                    Wake::Repaint => now = true,
                     Wake::After(d) => after = Some(after.map(|a| a.min(d)).unwrap_or(d)),
                     Wake::Copy(t) => copies.push(t),
                 };
@@ -307,8 +308,12 @@ impl CobaltView {
                         if let Some(d) = after {
                             v.schedule_wake(d, cx);
                         }
-                        v.pump(window, cx);
-                        cx.notify();
+                        // The pump itself asks for timed wakes (a dashboard's clock), so running it
+                        // for one would ask again at once and never let the window go.
+                        if now {
+                            v.pump(window, cx);
+                            cx.notify();
+                        }
                     })
                     .is_ok();
                 if !ok {
