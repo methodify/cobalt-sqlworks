@@ -1,4 +1,4 @@
-//! What a result set shows instead of the grid: Explore's matrix, a pivot or a chart (Slate 6
+//! What a result set shows instead of the grid: Explore's matrix, a pivot, a graph or a chart (Slate 6
 //! step D; ported from `cobalt-app/src/ui/results/{chart,matrix,pivotview}.rs`).
 
 use crate::app::CobaltView;
@@ -10,6 +10,7 @@ use cobalt_workbench::state::ResultSetView;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::*;
 use std::sync::Arc;
 
@@ -17,6 +18,8 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct State {
     pub(crate) charts: chart::Charts,
+    /// The graphs' zoom, pan and selection, by tab and set.
+    pub(crate) graphs: std::collections::HashMap<(cobalt_core::TabId, usize), std::rc::Rc<std::cell::RefCell<crate::graph::State>>>,
 }
 
 /// The view for set `set` of tab `idx` when it is not the plain grid; `None` shows the grid.
@@ -24,13 +27,16 @@ pub fn render(v: &mut CobaltView, idx: usize, set: usize, window: &mut Window, c
     let tab = v.wb.state.tabs.get(idx)?;
     let vw = view(v, idx, set)?;
     // Explore's matrix sits on the first set, unless a chart was asked for
-    if set == 0 && vw.chart.is_none() {
+    if set == 0 && vw.chart.is_none() && vw.graph.is_none() {
         if let Some(pt) = tab.explore.as_deref().filter(|e| e.matrix).and_then(|e| e.pivot.clone()) {
             return Some(matrix::render(SharedString::from(format!("explore-matrix-{}", tab.id)), pt, "explore matrix", cx));
         }
     }
     if vw.pivot.is_some() && vw.chart.is_none() {
         return pivot(v, idx, set, cx);
+    }
+    if vw.graph.is_some() && vw.chart.is_none() && v.wb.settings.features.result_graph {
+        return graph(v, idx, set, cx);
     }
     if vw.chart.is_some() {
         return chart::render(v, idx, set, window, cx);
@@ -55,6 +61,85 @@ fn ensure(view: &mut ResultSetView, fmt: &CellFormatter) {
         Arc::new(cobalt_results::pivot::pivot(&view.rs, &spec, fmt))
     });
     p.built_for = Some(key);
+}
+
+/// The graph with its strip: the two columns, what is shown, and the zoom.
+fn graph(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+    use cobalt_results::graph::{of_result, MAX_EDGES, MAX_NODES};
+    let fmt = view_fmt(v, idx, set);
+    let tab = v.wb.state.tabs[idx].id;
+    let state = v.setviews_ui.graphs.entry((tab, set)).or_default().clone();
+    let vw = view_mut(v, idx, set)?;
+    let g = vw.graph.as_mut()?;
+    let key = (g.spec, vw.rs.generation() ^ fmt.generation().rotate_left(32));
+    if g.built_for != Some(key) || g.data.is_none() {
+        g.data = Some(Arc::new(of_result(&vw.rs, g.spec, &fmt)));
+        g.built_for = Some(key);
+    }
+    let (spec, data) = (g.spec, g.data.clone()?);
+    let names: Vec<String> = vw.rs.columns.iter().map(|c| c.name.clone()).collect();
+    let theme = cx.theme().clone();
+    let muted = |t: String| div().text_color(theme.muted_foreground).child(t);
+    let plural = |n: usize, what: &str| format!("{} {what}{}", results::count(n as u64), if n == 1 { "" } else { "s" });
+    let mut end = |from: bool, cx: &mut Context<CobaltView>| {
+        let (label, picked) = if from { ("From", spec.from) } else { ("To", spec.to) };
+        let options = names.iter().enumerate().map(|(i, n)| (n.clone(), i, i == picked)).collect();
+        let state = state.clone();
+        h_flex().gap_1().child(muted(label.to_string())).child(results::windows::choice(SharedString::from(format!("graph-{label}-{set}")), names[picked].clone(), format!("graph {}", label.to_lowercase()), options, move |v, i| {
+            if let Some(g) = view_mut(v, idx, set).and_then(|vw| vw.graph.as_mut()) {
+                *(if from { &mut g.spec.from } else { &mut g.spec.to }) = i;
+            }
+            state.borrow_mut().fit();
+        }, cx))
+    };
+    let (from, to) = (end(true, cx), end(false, cx));
+    let shown = format!("{} · {}", plural(data.nodes.len(), "node"), plural(data.edges.len(), "edge"));
+    let picked = state.borrow().selected(&data).map(|n| {
+        let (into, out) = data.degree(n);
+        format!("{}: {into} in, {out} out", results::clip(&crate::graph::node_name(&data, n), 60))
+    });
+    let zoom = |id: &'static str, glyph: &'static str, tip: &'static str, a11y: &'static str, factor: f32, cx: &mut Context<CobaltView>| {
+        let state = state.clone();
+        results::icon_button((id, set), glyph, tip, a11y).on_click(cx.listener(move |_, _, _, cx| {
+            let mut s = state.borrow_mut();
+            if factor > 0.0 { s.zoom_by(factor) } else { s.fit() }
+            cx.notify();
+        }))
+    };
+    let strip = h_flex()
+        .flex_wrap()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .text_xs()
+        .bg(theme.sidebar)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(from)
+        .child(to)
+        .child(muted(shown.clone()).id(("graph-shown", set)).role(Role::Status).aria_label(format!("graph shows {shown}")).test_support())
+        .children((data.left_out > 0).then(|| {
+            let text = format!("{} left out: a graph shows up to {MAX_NODES} nodes and {} edges. Filter the result to see others.", plural(data.left_out, "row"), results::count(MAX_EDGES as u64));
+            div().id(("graph-left-out", set)).role(Role::Status).aria_label(text.clone()).test_support().text_color(theme.warning).child(text)
+        }))
+        .children(picked.map(|t| div().id(("graph-selected", set)).role(Role::Status).aria_label(format!("graph selected {t}")).test_support().child(t)))
+        .child(div().flex_1())
+        .child(zoom("graph-zoom-out", ph::MAGNIFYING_GLASS_MINUS, "Zoom out (Ctrl+wheel)", "graph zoom out", 1.0 / 1.2, cx))
+        .child(zoom("graph-zoom-in", ph::MAGNIFYING_GLASS_PLUS, "Zoom in (Ctrl+wheel)", "graph zoom in", 1.2, cx))
+        .child(zoom("graph-fit", ph::ARROWS_OUT_CARDINAL, "Zoom to fit", "graph zoom to fit", 0.0, cx))
+        .child(results::icon_button(("graph-close", set), ph::X, "Back to the grid", "graph close").on_click(cx.listener(move |v, _, _, cx| {
+            if let Some(vw) = view_mut(v, idx, set) {
+                vw.graph = None;
+            }
+            v.setviews_ui.graphs.remove(&(tab, set));
+            cx.notify();
+        })));
+    let body = if data.nodes.is_empty() {
+        div().p_3().text_color(theme.muted_foreground).child("No rows with a value in these columns.").into_any_element()
+    } else {
+        crate::graph::canvas_of("result graph", &data, &state, cx)
+    };
+    Some(v_flex().size_full().min_w_0().child(strip).child(div().flex_1().min_h_0().child(body)).into_any_element())
 }
 
 #[derive(Clone, Copy)]

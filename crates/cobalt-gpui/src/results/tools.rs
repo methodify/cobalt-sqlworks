@@ -104,6 +104,8 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
     let Some(vw) = view(v, idx, set) else { return div().into_any_element() };
     let charted = vw.chart.is_some();
     let pivoted = vw.pivot.is_some();
+    let graphed = vw.graph.is_some();
+    let can_graph = v.wb.settings.features.result_graph && vw.rs.columns.len() > 1;
     let editing = vw.edits.is_some();
     let filtered = !vw.rs.view_spec().is_identity();
     let mut row = h_flex().gap_0p5();
@@ -161,10 +163,18 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
                 } else {
                     view.pivot = Some(cobalt_workbench::results::pivotview::default_pivot(view));
                     view.chart = None;
+                    view.graph = None;
                 }
             }
             cx.notify();
         })))
+        .when(can_graph, |d| {
+            let tip = format!("Draw this result set as a graph: a from column and a to column make the edges (up to {} nodes)", cobalt_results::graph::MAX_NODES);
+            d.child(icon_button("graph-toggle", if graphed { ph::TABLE } else { ph::GRAPH }, if graphed { "Back to the grid".to_string() } else { tip }, "graph toggle").on_click(cx.listener(move |v, _, _, cx| {
+                toggle_graph(v, idx, set);
+                cx.notify();
+            })))
+        })
         .child(tool("maximize", if is_max { ph::ARROWS_IN } else { ph::ARROWS_OUT }, if is_max { "Restore the editor" } else { "Maximize this result set (hides the editor)" }, if is_max { "restore results" } else { "maximize results" }.into()).on_click(cx.listener(move |v, _, _, cx| {
             if let Some(r) = v.wb.state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()) {
                 r.maximized = if r.maximized.is_some() { None } else { Some(set) };
@@ -212,11 +222,30 @@ pub(crate) fn toggle_chart(v: &mut CobaltView, idx: usize, set: usize) {
         view.chart = None;
         return;
     }
-    let selected: Vec<usize> = match view.grid.selection {
+    let selected = selected_columns(view);
+    view.chart = Some(cobalt_workbench::state::ChartView::new(cobalt_results::chart::default_spec(&view.rs, &selected)));
+    view.pivot = None;
+    view.graph = None;
+}
+
+fn selected_columns(view: &cobalt_workbench::state::ResultSetView) -> Vec<usize> {
+    match view.grid.selection {
         Selection::Cols { c0, c1 } | Selection::Cells { c0, c1, .. } => (c0.min(c1)..=c0.max(c1)).collect(),
         _ => Vec::new(),
-    };
-    view.chart = Some(cobalt_workbench::state::ChartView::new(cobalt_results::chart::default_spec(&view.rs, &selected)));
+    }
+}
+
+/// The graph toggle: a graph of the first two selected columns (or the pair whose names fit), or back.
+fn toggle_graph(v: &mut CobaltView, idx: usize, set: usize) {
+    let tab = v.wb.state.tabs[idx].id;
+    v.setviews_ui.graphs.remove(&(tab, set));
+    let Some(view) = view_mut(v, idx, set) else { return };
+    if view.graph.take().is_some() {
+        return;
+    }
+    let selected = selected_columns(view);
+    view.graph = cobalt_results::graph::default_spec(&view.rs, &selected).map(cobalt_workbench::state::GraphView::new);
+    view.chart = None;
     view.pivot = None;
 }
 

@@ -99,6 +99,13 @@
   **Donut**. In a script, write `-- cobalt chart donut`.
 - **Save a chart as SVG.** Choose **Save SVG…** above a chart for a picture that stays sharp at any
   size and that you can edit in a drawing program.
+- **See a result as a graph.** When a result has a from and a to column, choose **Graph** above it
+  to draw the rows as nodes and edges. Cobalt picks the columns by name (such as `from` and `to`, or
+  `parent_id` and `id`), or takes the first two; select two columns first, or use the lists above
+  the graph, to choose others. Drag to pan, use **Ctrl** and the mouse wheel to zoom, and click a
+  node to see what it touches. Fabric lineage reports work too. A graph shows up to 300 nodes and
+  2,000 edges, and says how many rows it left out. To hide the button, clear **Graph view for
+  results** in **Settings > Advanced > Features**.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21

@@ -52,8 +52,10 @@ and looks for:
 
 The result has one row per edge: **From**, **From type**, **To**, **To type**, **To workspace**,
 and **Found in** (the definition part). Items whose definition can't be read (no permission, a
-protected label, an unsupported type) are listed once with the reason. A graph view is left for
-later; the table answers "what uses this lakehouse" with a filter.
+protected label, an unsupported type) are listed once with the reason. The table answers
+"what uses this lakehouse" with a filter. To see the edges drawn, choose **Graph** above the result:
+it's the graph every result has (`cobalt-results/src/graph.rs` lays it out, `cobalt-gpui/src/graph.rs`
+draws it), and it reads **From type** and **To type** to tell items with the same name apart.
 
 ## 3. SQL endpoint drift (slice C)
 

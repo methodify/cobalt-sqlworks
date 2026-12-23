@@ -8,7 +8,7 @@ set -u
 cd "$(dirname "$0")/.."
 pipe="${COBALT_PIPE:-cobalt.test}"
 pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
-pid=$(tr -d '\r\n' < target/uia.pid)
+pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 fails=0
 
 A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
@@ -99,6 +99,35 @@ r = E.parse(sys.argv[1] + ".svg").getroot(); ns = "{http://www.w3.org/2000/svg}"
 print(r.tag == ns + "svg", len(r.findall(".//" + ns + "polygon")), "8" in [t.text for t in r.iter(ns + "text")], open(sys.argv[1] + ".png", "rb").read(4) == b"\x89PNG")
 PY
 )" "True 3 True True"
+
+# ---- a result as a graph
+graph() { A views | python -c 'import json,sys
+g = json.load(sys.stdin)["invoked"]["result"]["sets"][0]["graph"]; print(eval(sys.argv[1]))' "$1" | tr -d '\r'; }
+left() { uia find "$1" | python -c 'import json,sys
+r = json.load(sys.stdin)["elements"][0]["rect"]; print(*r)' 2>/dev/null | tr -d '\r'; }
+query "select * from (values (1, 'a', 'b'), (2, 'b', 'c'), (3, 'c', 'a'), (4, 'a', 'b'), (5, 'd', null)) t(n, source, target)"
+click "name=graph toggle"
+check "The graph takes the columns by name" "$(graph 'g["from"], g["to"], g["nodes"], g["edges"], g["left_out"]')" "('source', 'target', 4, 3, 0)"
+check "... and draws a node for each value" "$(count 'name^=graph node ') $(count 'name=graph shows 4 nodes · 3 edges')" "4 1"
+click "name=graph node b"
+check "A click selects a node" "$(count 'name=graph selected b: 1 in, 1 out')" "1"
+read -r x y w h < <(left "name=result graph")
+read -r x0 y0 w0 h0 < <(left "name=graph node a")
+A pointer --args "{\"action\":\"drag\",\"x\":$((x + 6)),\"y\":$((y + 6)),\"x2\":$((x + 46)),\"y2\":$((y + 26)),\"screen\":true}" >/dev/null; sleep 0.6
+read -r x1 y1 w1 h1 < <(left "name=graph node a")
+check "A drag pans and leaves the selection" "$((x1 - x0 > 20)) $((y1 - y0 > 8)) $((w1 - w0)) $(count 'name^=graph selected b')" "1 1 0 1"
+A pointer --args "{\"action\":\"wheel\",\"x\":$((x + w / 2)),\"y\":$((y + h / 2)),\"dy\":3,\"ctrl\":true,\"screen\":true}" >/dev/null; sleep 0.6
+read -r x2 y2 w2 h2 < <(left "name=graph node b")
+check "Ctrl+wheel zooms" "$((w2 > w1))" "1"
+click "name=graph zoom to fit"
+check "Zoom to fit puts it back" "$(left 'name=graph node a')" "$x0 $y0 $w0 $h0"
+click "name=graph close"
+check "Closing goes back to the grid" "$(graph g)" "None"
+query "select top 400 concat('n', row_number() over (order by (select 1))) parent, concat('n', 1 + row_number() over (order by (select 1))) child from sys.all_columns"
+click "name=graph toggle"
+check "Past 300 nodes, rows are left out" "$(graph 'g["nodes"], g["left_out"]') $(count 'name^=101 rows left out: a graph shows up to 300 nodes')" "(300, 101) 1"
+query "select 1 a"
+check "One column has no Graph button" "$(count 'name=graph toggle')" "0"
 
 echo "$fails failed"
 exit $((fails > 0))

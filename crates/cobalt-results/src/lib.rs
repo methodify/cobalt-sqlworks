@@ -12,6 +12,7 @@ pub mod budget;
 pub mod chart;
 pub mod display;
 pub mod filter;
+pub mod graph;
 pub mod pivot;
 pub mod spill;
 pub mod summary;

@@ -109,7 +109,7 @@ done
 check "Alt+F1 runs sp_help on the selection or word" "$(tab 'len(t["run"]["result_sets"]) > 1')" "True"
 
 # the history icon clears the earlier runs; the run in view stays
-pid=$(tr -d '\r\n' < target/uia.pid)
+pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 # a click through the agent channel, not the desktop's mouse, so a locked screen does not matter
 uia_click() {
@@ -159,7 +159,7 @@ key '{"key":"End","ctrl":true}'; key '{"key":"Home"}'; key '{"key":"Tab"}'
 check "Moving out of the snippet's stops leaves it" "$(tab 't["text"].splitlines()[-1]')" "    WHERE condition;"
 
 # a wrong list can be saved as a test case, after the list itself has closed
-reports=target/uia-home/data/completion-reports
+reports=target/uia-home${COBALT_SLOT:+-$COBALT_SLOT}/data/completion-reports
 rm -rf "$reports"
 key '{"key":"N","ctrl":true}'
 typ "sele"; sleep 1; key '{"key":"Escape"}'

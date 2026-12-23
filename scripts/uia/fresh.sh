@@ -4,11 +4,15 @@
 # account, so nothing restores or signs in. A dev build opens the agent channel on the
 # `cobalt.test` pipe (COBALT_PIPE=cobalt.test for the scripts/agent-*.sh drivers).
 # Writes the new process id to target/uia.pid for `--pid`.
+# Set COBALT_SLOT=<name> for a copy with its own pipe (cobalt.test.<name>), data folder and pid file
+# (target/uia-<name>.pid), so several can run at once (scripts/gpui-all.sh).
 # Usage: scripts/uia/fresh.sh [exe]   (default target/debug/cobalt.exe)
 set -eu
 cd "$(dirname "$0")/../.."
 exe="${1:-target/debug/cobalt.exe}"
-home="$PWD/target/uia-home"
+slot="${COBALT_SLOT:-}"
+tag="uia${slot:+-$slot}"
+home="$PWD/target/uia-home${slot:+-$slot}"
 src="$APPDATA/Cobalt/Cobalt SQL Works"
 rm -rf "$home"; mkdir -p "$home/config" "$home/data"
 cp "$src/config/settings.toml" "$home/config/" 2>/dev/null || true
@@ -26,5 +30,5 @@ dst.commit()
 PY
 fi
 home_w=$(cygpath -w "$home"); exe_w=$(cygpath -w "$PWD/$exe"); log_w=$(cygpath -w "$PWD/target")
-powershell -NoProfile -Command "\$env:COBALT_HOME='$home_w'; \$env:COBALT_AGENT='1'; \$env:COBALT_AGENT_PIPE='cobalt.test'; (Start-Process -FilePath '$exe_w' -PassThru -RedirectStandardOutput '$log_w\\uia_out.log' -RedirectStandardError '$log_w\\uia_err.log').Id | Out-File -Encoding ascii '$log_w\\uia.pid'" </dev/null >/dev/null 2>&1
-tr -d '\r\n' < target/uia.pid
+powershell -NoProfile -Command "\$env:COBALT_HOME='$home_w'; \$env:COBALT_AGENT='1'; \$env:COBALT_AGENT_PIPE='cobalt.test${slot:+.$slot}'; (Start-Process -FilePath '$exe_w' -PassThru -RedirectStandardOutput '$log_w\\${tag}_out.log' -RedirectStandardError '$log_w\\${tag}_err.log').Id | Out-File -Encoding ascii '$log_w\\$tag.pid'" </dev/null >/dev/null 2>&1
+tr -d '\r\n' < "target/$tag.pid"

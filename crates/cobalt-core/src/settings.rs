@@ -41,11 +41,13 @@ pub struct FeatureSettings {
     /// Fabric Studio's reports in the Fabric panel's menus (inventory, lineage, drift, Query
     /// Insights).
     pub fabric_studio: bool,
+    /// The Graph button above a result: rows with a from and a to column as nodes and edges.
+    pub result_graph: bool,
 }
 
 impl Default for FeatureSettings {
     fn default() -> Self {
-        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true }
+        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true }
     }
 }
 

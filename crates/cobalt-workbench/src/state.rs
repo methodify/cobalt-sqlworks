@@ -1048,6 +1048,8 @@ pub struct ResultSetView {
     pub links: Option<Loadable<TableLinks>>,
     /// The pivot shown instead of the grid (the Pivot toggle, or `-- cobalt pivot`).
     pub pivot: Option<PivotView>,
+    /// The graph shown instead of the grid (the Graph toggle).
+    pub graph: Option<GraphView>,
     /// 0-based batch (`GO`) the set came from.
     pub batch: usize,
     /// The statement of the run's [`RunView::views`] this set belongs to, and its 1-based set
@@ -1080,7 +1082,7 @@ impl ResultSetView {
     }
 
     pub fn new(rs: Arc<ResultSet>, is_plan: bool) -> Self {
-        Self { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None, pivot: None, batch: 0, bound: None, written: None }
+        Self { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None, pivot: None, graph: None, batch: 0, bound: None, written: None }
     }
 }
 
@@ -1141,6 +1143,20 @@ pub struct TableLinks {
     pub outgoing: Vec<cobalt_core::KeyInfo>,
     /// Other tables' keys pointing here (`references` = the child table and the columns here).
     pub incoming: Vec<cobalt_core::KeyInfo>,
+}
+
+/// A result set as a graph: the two columns that name an edge's ends, and the graph of the view.
+pub struct GraphView {
+    pub spec: cobalt_results::graph::GraphSpec,
+    pub data: Option<Arc<cobalt_results::graph::Graph>>,
+    /// The spec and view generation the graph was built for.
+    pub built_for: Option<(cobalt_results::graph::GraphSpec, u64)>,
+}
+
+impl GraphView {
+    pub fn new(spec: cobalt_results::graph::GraphSpec) -> Self {
+        Self { spec, data: None, built_for: None }
+    }
 }
 
 /// A result set's pivot: the fields by column name and the matrix built from the view.

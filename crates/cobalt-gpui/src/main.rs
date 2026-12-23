@@ -14,6 +14,7 @@ mod dialogs;
 mod editkeys;
 mod floats;
 mod fonts;
+mod graph;
 mod grid;
 mod host;
 mod keymap;

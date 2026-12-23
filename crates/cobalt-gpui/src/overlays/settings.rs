@@ -1349,6 +1349,7 @@ impl P<'_, '_> {
             .child(self.check("plan-findings", "Plan findings", |s| &mut s.features.plan_findings).tooltip("The verdict and the ranked findings above the plan graph. Off: the plan shows without them."))
             .child(self.check("plan-minimap", "Plan minimap", |s| &mut s.features.plan_minimap).tooltip("The overview in the corner of a plan that doesn't fit."))
             .child(self.check("plan-flame", "Plan flame chart", |s| &mut s.features.plan_flame_chart).tooltip("The plan viewer's chart of where the time went, operator by operator."))
+            .child(self.check("result-graph", "Graph view for results", |s| &mut s.features.result_graph).tooltip("The Graph button above a result: rows with a from and a to column, drawn as nodes and edges."))
             .child(self.check("fabric-studio", "Fabric Studio reports", |s| &mut s.features.fabric_studio).tooltip("Inventory, Lineage, SQL endpoint drift and Query Insights in the Fabric panel's menus. They only read; turn them off if a Fabric API change breaks one."))
             .child(self.check("engine-plans", "PostgreSQL and DuckDB plans as graphs", |s| &mut s.features.engine_plan_graphs).tooltip("Est. plan and Actual plan run EXPLAIN (FORMAT JSON) and show a graph. Off: plain EXPLAIN text in the results and on the Messages tab."))
             .child(self.check("catalog-fks", "Load foreign keys with the catalog", |s| &mut s.features.catalog_foreign_keys).tooltip("One more query when a database's catalog loads; join suggestions need it. Off: no join suggestions."))

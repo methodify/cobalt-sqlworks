@@ -8,7 +8,7 @@ set -u
 cd "$(dirname "$0")/.."
 pipe="${COBALT_PIPE:-cobalt.test}"
 pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
-pid=$(tr -d '\r\n' < target/uia.pid)
+pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 fails=0
 
 A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }

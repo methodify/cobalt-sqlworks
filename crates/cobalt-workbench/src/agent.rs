@@ -1269,6 +1269,7 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                 "bound": s.bound.map(|(st, set)| json!({"statement": st, "set": set})),
                 "chart": s.chart.as_ref().map(|c| serde_json::to_value(&c.spec).unwrap_or(Value::Null)),
                 "pivot": s.pivot.as_ref().map(|p| json!({"rows": p.rows, "cols": p.cols, "values": p.values, "agg": p.agg.key(), "row_keys": p.table.as_ref().map(|t| t.row_keys.len()), "col_keys": p.table.as_ref().map(|t| t.col_keys.len()), "first": p.table.as_ref().and_then(|t| t.cell(0, 0, 0)).map(|c| c.text.to_string())})),
+                "graph": s.graph.as_ref().map(|g| json!({"from": s.rs.columns[g.spec.from].name, "to": s.rs.columns[g.spec.to].name, "nodes": g.data.as_ref().map(|d| d.nodes.len()), "edges": g.data.as_ref().map(|d| d.edges.len()), "left_out": g.data.as_ref().map(|d| d.left_out)})),
                 "formats": s.grid.formats.iter().map(|(k, v)| (k.clone(), json!(v.key()))).collect::<serde_json::Map<_, _>>(),
                 "cond_formats": s.grid.cond_formats.iter().map(|(k, v)| (k.clone(), json!(v.len()))).collect::<serde_json::Map<_, _>>(),
             })).collect();

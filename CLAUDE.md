@@ -54,6 +54,8 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
 - Run a test copy beside a working Cobalt with `bash scripts/uia/fresh.sh` (default `target/debug/cobalt.exe`; pipe
   `cobalt.test`, data in `target/uia-home`); drive it with `COBALT_PIPE=cobalt.test bash scripts/agent-smoke.sh` or
   `cobalt-uia`.
+- All the GPUI check scripts: `COBALT_PASSWORD=… bash scripts/gpui-all.sh` (three test copies at a time, about five
+  minutes; logs in `target/gpui-checks`). One script on its own needs a fresh copy first.
 - Test DB: Docker `cobalt-mssql` (SQL Server 2022, localhost:1433, sa / `Cobalt!Dev2026pw`,
   db `cobalt_test` from `tests/seed.sql`). Driver integration tests:
   `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver -- --test-threads=1`.
