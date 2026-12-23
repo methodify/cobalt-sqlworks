@@ -207,6 +207,24 @@ pub fn run(v: &mut CobaltView, act: Act, window: &mut Window, cx: &mut Context<C
     }
 }
 
+/// What an entry does or costs, where its label doesn't say it all.
+fn tip(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "Dashboard" => "This server's home page of tiles (a .cobalt-dash.json file Cobalt remembers for the server)",
+        "Empty scratch database…" => "Deletes every table in the built-in scratch database",
+        "Explore (pivot builder, no SQL)" => "Group, aggregate, filter, and pivot this table in the Explore builder; the SQL it writes runs on this connection",
+        "Copy to SQLite file…" => "Take this table with you: every row into a table of a SQLite database file",
+        "Copy to DuckDB file…" => "Take this table with you: every row into a table of a DuckDB database file (columnar, for analytics)",
+        "Edit Data" => "The table in an editable grid: change cells, and add and delete rows. Nothing is written until you save.",
+        "Query locally" => "Register the table with the local engine (read from the file on every scan) and open a Local tab: join it with results, files, scratch, and lakehouse tables, or Diff it against another",
+        "Explore" => "A pivot-table builder on this model",
+        "Model metadata (INFO.VIEW)" => "Tables, columns, measures, and relationships as result sets",
+        "Define all measures" => "A DEFINE block with every measure's expression, to edit and evaluate",
+        "Define measure" => "DEFINE MEASURE with the expression, to edit it in the query",
+        _ => return None,
+    })
+}
+
 /// The entries as a gpui-kit menu; a click runs the entry on the view.
 pub fn build(mut menu: PopupMenu, items: &Rc<Vec<Item>>, view: &WeakEntity<CobaltView>, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
     for item in items.iter() {
@@ -219,7 +237,11 @@ pub fn build(mut menu: PopupMenu, items: &Rc<Vec<Item>>, view: &WeakEntity<Cobal
             }
             Item::Act { label, act, danger, checked } => {
                 let (view, act) = (view.clone(), act.clone());
-                let mut entry = PopupMenuItem::new(label.clone()).on_click(move |_, window, cx| {
+                let mut entry = match tip(label) {
+                    Some(t) => crate::kit::tip_item(label.clone(), t, *danger),
+                    None => PopupMenuItem::new(label.clone()),
+                };
+                entry = entry.on_click(move |_, window, cx| {
                     let act = act.clone();
                     let _ = view.update(cx, |v, cx| run(v, act, window, cx));
                 });

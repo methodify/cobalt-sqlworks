@@ -17,13 +17,42 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::*;
 use std::sync::Arc;
 
+/// What an entry does, where its label doesn't say it all.
+fn tip(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "View row as record" => "Every column of this row, one per line, for wide tables",
+        "Open cell as query" => "This cell's text in a new query tab on the same connection (Query Insights' command column, a saved script)",
+        "Pin to dashboard…" => "A tile with this query, its connection, and its chart, refreshed on an interval",
+        "Find in results…" => "Ctrl+F while the grid has focus, with match case, whole word, and regular expressions",
+        "Edit row…" => "This row as a form: types, the rows its keys point at, and related rows. You can change it with Edit Data on.",
+        "Filter builder…" => "Conditions with AND and OR groups. Apply to Query writes them into the WHERE clause.",
+        "Profile columns…" => "Nulls, distinct values, min, max, average, top values, and distribution for each column",
+        "Save as table…" => "Load these rows into a new or existing table on any connected tab's database",
+        "Open in Excel" => "Writes a temporary .xlsx file and opens it",
+        "Filter to this value" | "Filter to selected values" => "Keep only rows whose values in the selected columns match the selected cells",
+        "Exclude this value" | "Exclude selected values" => "Hide rows whose values in the selected columns match the selected cells",
+        l if l.starts_with("Top values of ") => "The column's most frequent values over the visible rows. Click one to keep only it.",
+        l if l.starts_with("Conditional formatting of ") => "Colour scales, data bars, and highlight rules for this column",
+        _ => return None,
+    })
+}
+
+/// A menu entry with its tooltip, if it has one.
+fn entry(label: impl Into<SharedString>) -> PopupMenuItem {
+    let label = label.into();
+    match tip(&label) {
+        Some(t) => crate::kit::tip_item(label, t, false),
+        None => PopupMenuItem::new(label),
+    }
+}
+
 /// A menu entry that runs `f` on the window for the tab (found again by id when clicked).
 fn item<F>(label: impl Into<SharedString>, host: &WeakEntity<CobaltView>, tab: TabId, f: F) -> PopupMenuItem
 where
     F: Fn(&mut CobaltView, usize, &mut Context<CobaltView>) + 'static,
 {
     let host = host.clone();
-    PopupMenuItem::new(label).on_click(move |_, _, cx| {
+    entry(label).on_click(move |_, _, cx| {
         let _ = host.update(cx, |v, cx| {
             if let Some(idx) = tab_index(v, tab) {
                 f(v, idx, cx);
@@ -161,7 +190,7 @@ pub(crate) fn build(mut menu: PopupMenu, host: WeakEntity<CobaltView>, table: We
         }
     }));
     if let (true, Some((r, c))) = (info.text_cell, anchor) {
-        menu = menu.item(action("Open cell as query", h, tab, ResultsAction::OpenCellAsQuery { set, row: r, col: c }).accessibility_label("grid open cell as query"));
+        menu = menu.item(action("Open cell as query", h, tab, ResultsAction::OpenCellAsQuery { set, row: r, col: c }));
     }
     menu = menu.separator();
     menu = menu.item(action("Save results as…", h, tab, ResultsAction::Export { set, selection_only: false }));
@@ -202,8 +231,7 @@ pub(crate) fn build(mut menu: PopupMenu, host: WeakEntity<CobaltView>, table: We
                     view.grid.row_form = Some(r);
                 }
                 super::act(v, idx, ResultsAction::LoadLinks { set }, cx);
-            })
-            .accessibility_label("grid edit row"),
+            }),
         );
         if let Some((k, target)) = info.link.clone() {
             menu = menu.item(action(format!("Open referenced row in {target}"), h, tab, ResultsAction::OpenLink { set, row: r, link: LinkKind::Referenced(k) }));
@@ -215,8 +243,7 @@ pub(crate) fn build(mut menu: PopupMenu, host: WeakEntity<CobaltView>, table: We
                 if let Some(view) = view_mut(v, idx, set) {
                     view.grid.cond_dialog = Some(CondDialog::new(c));
                 }
-            })
-            .accessibility_label("grid conditional formatting"),
+            }),
         );
     }
     if info.editing {
@@ -254,12 +281,12 @@ pub(crate) fn build(mut menu: PopupMenu, host: WeakEntity<CobaltView>, table: We
     let to_label = if info.single { "Filter to this value" } else { "Filter to selected values" };
     menu = menu.item(match info.to_sel.clone() {
         Some(spec) => action(to_label, h, tab, ResultsAction::ApplyView { set, spec }),
-        None => PopupMenuItem::new(to_label).disabled(true),
+        None => entry(to_label).disabled(true),
     });
     let ex_label = if info.single { "Exclude this value" } else { "Exclude selected values" };
     menu = menu.item(match info.excl.clone() {
         Some(spec) => action(ex_label, h, tab, ResultsAction::ApplyView { set, spec }),
-        None => PopupMenuItem::new(ex_label).disabled(true),
+        None => entry(ex_label).disabled(true),
     });
     menu = menu.item(action("Clear filters and sorts", h, tab, ResultsAction::ApplyView { set, spec: ViewSpec::default() }));
     menu = menu.item(item(if info.maximized { "Restore" } else { "Maximize" }, h, tab, move |v, idx, _| {

@@ -20,6 +20,9 @@ check() { # name, got, want
   if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi
 }
 
+pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
+uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
+
 key '{"key":"N","ctrl":true}'
 typ "select 1 as a"; key '{"key":"Escape"}'; key '{"key":"Enter"}'
 typ "select 2 as b"; key '{"key":"Escape"}'; key '{"key":"Enter"}'
@@ -50,6 +53,7 @@ key '{"key":"D","ctrl":true}'
 check "Ctrl+D again adds the next match" "$(tab 'len(t["cursors"])')" "2"
 key '{"key":"L","ctrl":true,"shift":true}'
 check "Ctrl+Shift+L selects every match" "$(tab 'len(t["cursors"])')" "3"
+check "The status bar counts the selections" "$(uia find 'name=3 selections (18 characters selected)' | python -c 'import json,sys; print(len(json.load(sys.stdin).get("elements", [])))')" "1"
 check "Ctrl+Shift+L in the editor leaves the sidebar alone" "$(tab 'd["sidebar"]')" "Servers"
 key '{"key":"Escape"}'
 check "Escape keeps one cursor" "$(tab 'len(t["cursors"])')" "1"
@@ -109,8 +113,6 @@ done
 check "Alt+F1 runs sp_help on the selection or word" "$(tab 'len(t["run"]["result_sets"]) > 1')" "True"
 
 # the history icon clears the earlier runs; the run in view stays
-pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
-uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 # a click through the agent channel, not the desktop's mouse, so a locked screen does not matter
 uia_click() {
   local cx cy

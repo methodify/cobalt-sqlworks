@@ -14,7 +14,12 @@ type View = WeakEntity<CobaltView>;
 /// One menu entry: the command's label, its key binding shown from the `Cmd` action, a click runs it.
 fn item(w: &View, c: Command) -> PopupMenuItem {
     let w = w.clone();
-    PopupMenuItem::new(commands::info(c).label).action(Box::new(Cmd(c))).on_click(move |_, window, cx| {
+    let label = commands::info(c).label;
+    let entry = match c {
+        Command::SaveCompletionReport => crate::kit::tip_item(label, "Saves the query text, the cursor position, and the last suggestions as a JSON file in Cobalt's data folder, so you can attach it to an issue. Nothing is sent anywhere.", false),
+        _ => PopupMenuItem::new(label),
+    };
+    entry.action(Box::new(Cmd(c))).on_click(move |_, window, cx| {
         let _ = w.update(cx, |v, cx| {
             v.command(c, window, cx);
             cx.notify();
@@ -152,7 +157,12 @@ impl CobaltView {
             m = m.submenu("Engine", window, cx, move |mut sub, _, _| {
                 for (e, label) in &engines {
                     let (w, key) = (w2.clone(), e.key());
-                    sub = sub.item(PopupMenuItem::new(label.clone()).checked(*e == current).accessibility_label(format!("engine {key}")).on_click(move |_, _, cx| {
+                    let tip = if *e == cobalt_runtime::Engine::Sail {
+                        "Sail, a Rust Spark Connect server: Spark SQL and the DataFrame API on OneLake without Java. Read-only or write-through (no sandbox), and no RDDs. notebookutils and lakehouse Files for Python work as on Local Spark."
+                    } else {
+                        "local-spark-mcp: a JVM Spark that matches the Fabric runtime profile, with sandbox clones, shadows, and notebookutils"
+                    };
+                    sub = sub.item(crate::kit::tip_item(label.clone(), tip, false).checked(*e == current).accessibility_label(format!("engine {key}")).on_click(move |_, _, cx| {
                         let _ = w.update(cx, |v, cx| {
                             v.op(|state, c| cobalt_workbench::notebook::set_engine(state, c, key), cx);
                             cx.notify();

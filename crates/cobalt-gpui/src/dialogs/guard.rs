@@ -11,7 +11,7 @@ use super::data::KeyHandler;
 use crate::app::CobaltView;
 use cobalt_workbench::state::{Dialog, Loadable};
 use gpui_kit::component::{
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex, v_flex, ActiveTheme as _,
 };
 use gpui_kit::TestSupportExt as _;
@@ -149,6 +149,8 @@ pub fn wrap(v: &mut CobaltView, form: AnyElement, window: &mut Window, cx: &mut 
             close(v, window, cx);
         }
     };
+    // the letters are the question's now, not the form's
+    v.dialogs_ui.alt.clear();
     let ask = v_flex()
         .id("discard-changes")
         .role(Role::Dialog)
@@ -175,8 +177,8 @@ pub fn wrap(v: &mut CobaltView, form: AnyElement, window: &mut Window, cx: &mut 
             h_flex()
                 .justify_end()
                 .gap_2()
-                .child(Button::new("discard-changes-discard").label("Discard").accessibility_label("Discard").on_click(cx.listener(move |v, _, window, cx| discard(v, window, cx))))
-                .child(Button::new("discard-changes-keep").primary().label("Keep editing").accessibility_label("Keep editing").on_click(cx.listener(move |v, _, window, cx| keep(v, window, cx)))),
+                .child(super::choice(v, "discard-changes-discard", "&Discard", true, discard, cx))
+                .child(super::choice(v, "discard-changes-keep", "&Keep editing", true, keep, cx).primary()),
         );
     div()
         .relative()

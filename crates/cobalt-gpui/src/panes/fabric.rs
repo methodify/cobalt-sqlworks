@@ -220,8 +220,8 @@ fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Lin
                 let loaded_empty = items.and_then(|l| l.get()).map(|v| v.iter().all(|i| i.kind.is_child_endpoint())).unwrap_or(false);
                 let mut menu = Vec::new();
                 if studio {
-                    menu.push(Menu::named("Inventory", "fabric studio inventory", true, act(FabricAction::Inventory { workspace: Some(w.id.clone()) })));
-                    menu.push(Menu::named("Lineage", "fabric studio lineage", true, act(FabricAction::Lineage { workspace: w.id.clone() })));
+                    menu.push(Menu::named("Inventory", "fabric studio inventory", true, act(FabricAction::Inventory { workspace: Some(w.id.clone()) })).tip("Every item in this workspace, with its type, folder, and what Cobalt can do with it, as a result set"));
+                    menu.push(Menu::named("Lineage", "fabric studio lineage", true, act(FabricAction::Lineage { workspace: w.id.clone() })).tip("What each notebook, pipeline, report, and semantic model uses, read from the item definitions, as a graph"));
                 }
                 lines.push(Line::Row(Row {
                     chevron: Some(expanded),
@@ -307,8 +307,8 @@ fn folder_children(state: &AppState, theme: &Theme, studio: bool, c: &FolderCont
             dbl: Some(act(FabricAction::OpenNotebook { item_id: nb.id.clone(), copy: false })),
             tip: Some("Double-click: open in a notebook tab (PySpark cells run on the local Spark session, bound to this workspace's lakehouses)".into()),
             menu: vec![
-                Menu::item("Open notebook", act(FabricAction::OpenNotebook { item_id: nb.id.clone(), copy: false })),
-                Menu::item("Open a copy", act(FabricAction::OpenNotebook { item_id: nb.id.clone(), copy: true })),
+                Menu::item("Open notebook", act(FabricAction::OpenNotebook { item_id: nb.id.clone(), copy: false })).tip("Opens bound to the Fabric item: Save writes back"),
+                Menu::item("Open a copy", act(FabricAction::OpenNotebook { item_id: nb.id.clone(), copy: true })).tip("A detached local notebook; saving never touches Fabric"),
                 Menu::item("Open in Fabric portal", url_eff(nb.portal_url())),
             ],
             a11y: format!("fabric notebook {}", nb.display_name),
@@ -339,10 +339,10 @@ fn model_row(state: &AppState, theme: &Theme, m: &FabricItem, depth: usize, line
         tip: Some("Click: the model explorer. Double-click: a DAX query tab (runs through the Power BI Arrow query API as the signed-in account)".into()),
         menu: vec![
             Menu::item("New DAX query", act(FabricAction::DaxQuery { item_id: m.id.clone() })),
-            Menu::item("Explore", act(FabricAction::Explore { item_id: m.id.clone() })),
-            Menu::item(if expanded { "Hide model" } else { "Explore model" }, act(FabricAction::ToggleModel { item_id: m.id.clone() })),
+            Menu::item("Explore", act(FabricAction::Explore { item_id: m.id.clone() })).tip("A pivot-table builder: rows, columns, values, and filters; Cobalt writes the DAX"),
+            Menu::item(if expanded { "Hide model" } else { "Explore model" }, act(FabricAction::ToggleModel { item_id: m.id.clone() })).tip("Tables, columns, measures, and relationships under this row"),
             Menu::Sep,
-            Menu::item("Copy connection string", copy_eff(target.connection_string())),
+            Menu::item("Copy connection string", copy_eff(target.connection_string())).tip("The powerbi:// data source for Excel, SSMS, DAX Studio, or Tabular Editor"),
             Menu::item("Open in Fabric portal", url_eff(m.portal_url())),
         ],
         a11y: format!("fabric semantic model {}", m.display_name),
@@ -382,16 +382,16 @@ fn item_row(state: &AppState, theme: &Theme, studio: bool, item_id: &str, name: 
     menu.push(Menu::item(if pinned { "Unpin" } else { "Pin" }, act(FabricAction::TogglePin { item_id: id.clone() })));
     menu.push(Menu::Sep);
     if is_lakehouse {
-        menu.push(Menu::item("New Spark SQL query", act(FabricAction::SparkQuery { item_id: id.clone() })));
+        menu.push(Menu::item("New Spark SQL query", act(FabricAction::SparkQuery { item_id: id.clone() })).tip("A query tab on the local Spark session with this lakehouse as its default"));
         menu.push(Menu::item_if("Export results here…", known, act(FabricAction::ExportHere { item_id: id.clone() })));
     }
     let insights = matches!(kind, Some(SqlItemKind::Lakehouse | SqlItemKind::Warehouse | SqlItemKind::SqlEndpoint | SqlItemKind::MirroredDatabase));
     if insights && studio {
-        let subs: Vec<Menu> = Insights::ALL.into_iter().map(|k| Menu::named(k.title(), format!("fabric studio insights {}", k.key()), known, act(FabricAction::Insights { item_id: id.clone(), kind: k }))).collect();
+        let subs: Vec<Menu> = Insights::ALL.into_iter().map(|k| Menu::named(k.title(), format!("fabric studio insights {}", k.key()), known, act(FabricAction::Insights { item_id: id.clone(), kind: k })).tip(k.hover())).collect();
         menu.push(Menu::Sub("Query Insights".into(), Rc::new(subs)));
     }
     if is_lakehouse && studio {
-        menu.push(Menu::named("Check SQL endpoint drift", "fabric studio drift", known, act(FabricAction::Drift { item_id: id.clone() })));
+        menu.push(Menu::named("Check SQL endpoint drift", "fabric studio drift", known, act(FabricAction::Drift { item_id: id.clone() })).tip("Compare the lakehouse's Delta tables on OneLake with what its SQL analytics endpoint shows: missing tables and columns, and type differences"));
     }
     menu.push(Menu::item_if("Save to Servers…", known, act(FabricAction::SaveToServers { item_id: id.clone() })));
     menu.push(Menu::item_if("Copy connection string", known, act(FabricAction::CopyConnectionString { item_id: id.clone() })));

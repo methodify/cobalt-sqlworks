@@ -235,6 +235,8 @@ pub struct CobaltView {
     pub(crate) messages_ui: crate::messages::State,
     /// Files dropped on the window since the last pump.
     dropped: Vec<std::path::PathBuf>,
+    /// Files held over the window, and the lines that say what dropping them does.
+    hovering: Option<(Vec<std::path::PathBuf>, Vec<(String, String, bool)>)>,
 }
 
 impl CobaltView {
@@ -272,6 +274,7 @@ impl CobaltView {
             completion_ui: Default::default(),
             fonts_ui: Default::default(),
             dropped: Vec::new(),
+            hovering: None,
         };
         crate::fonts::watch_missing(&mut view, cx);
         view.listen(wakes, window, cx);
@@ -398,6 +401,7 @@ impl CobaltView {
         }
         crate::completion::refresh(self, cx);
         crate::editkeys::watch_typing(self, cx);
+        crate::dialogs::watch_alt_keys(self, window, cx);
         if self.wb.is_live() {
             self.schedule_wake(Duration::from_millis(100), cx);
         }
@@ -711,9 +715,9 @@ impl CobaltView {
         let theme = cx.theme().clone();
         let items = [
             (SidebarView::Servers, ph::HARD_DRIVES, "Servers (Ctrl+Shift+E)"),
-            (SidebarView::Local, ph::LIGHTNING, "Local tables (Ctrl+Shift+L)"),
+            (SidebarView::Local, ph::LIGHTNING, "Local tables: results, files, scratch tables, and lakehouse tables in the in-process engine (Ctrl+Shift+L)"),
             (SidebarView::Fabric, ph::CUBE, "Fabric (Ctrl+Shift+B)"),
-            (SidebarView::Lakehouse, ph::DROP, "Lakehouse"),
+            (SidebarView::Lakehouse, ph::DROP, "Lakehouse: tables and Files of the active notebook's lakehouse"),
             (SidebarView::Files, ph::FOLDER_OPEN, "Files"),
             (SidebarView::History, ph::CLOCK_COUNTER_CLOCKWISE, "History (Ctrl+Shift+Y)"),
         ];
@@ -771,6 +775,7 @@ impl CobaltView {
                     .text_size(px(22.))
                     .text_color(theme.muted_foreground)
                     .hover(|s| s.bg(theme.list_hover))
+                    .tooltip(|window, cx| crate::kit::tip("Settings (Ctrl+,)", window, cx))
                     .child(icon(ph::GEAR))
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.wb.state.settings_open = true;
@@ -1148,8 +1153,8 @@ impl CobaltView {
                             v.wb.state.tabs[i].preview = false;
                         }))))
                         .separator()
-                        .item(PopupMenuItem::new("Split right").on_click(act(Box::new(move |v, _, _, _| ops::move_tab(&mut v.wb.state, tid, Target::Split { group: gid, side: Side::Right })))))
-                        .item(PopupMenuItem::new("Split down").on_click(act(Box::new(move |v, _, _, _| ops::move_tab(&mut v.wb.state, tid, Target::Split { group: gid, side: Side::Down })))));
+                        .item(crate::kit::tip_item("Split right", "This tab in a new group to the right (Ctrl+\\)", false).on_click(act(Box::new(move |v, _, _, _| ops::move_tab(&mut v.wb.state, tid, Target::Split { group: gid, side: Side::Right })))))
+                        .item(crate::kit::tip_item("Split down", "This tab in a new group below (Ctrl+Shift+\\)", false).on_click(act(Box::new(move |v, _, _, _| ops::move_tab(&mut v.wb.state, tid, Target::Split { group: gid, side: Side::Down })))));
                     for (g, label) in &others2 {
                         let g = *g;
                         menu = menu.item(PopupMenuItem::new(format!("Move to group {g} · {label}")).on_click(act(Box::new(move |v, _, _, _| ops::move_tab(&mut v.wb.state, tid, Target::Strip { group: g, index: usize::MAX })))));
@@ -1196,7 +1201,12 @@ impl CobaltView {
                 for (k, label, cmd) in [("query", "New query", Command::NewQuery), ("spark", "New Spark SQL query", Command::NewSparkQuery), ("dax", "New DAX query", Command::NewDaxQuery), ("local", "New local query", Command::NewLocalQuery), ("notebook", "New notebook", Command::NewNotebook)] {
                     let w = w.clone();
                     let text = if k == kind { format!("{label}   (default)") } else { label.to_string() };
-                    menu = menu.item(PopupMenuItem::new(text).on_click(move |_, window, cx| {
+                    let entry = match k {
+                        "dax" => crate::kit::tip_item(text, "A query on a semantic model (Power BI, Fabric, or Analysis Services)", false),
+                        "local" => crate::kit::tip_item(text, "SQL over the results of open tabs and over files, in Cobalt itself: join, aggregate, and diff without a server round trip", false),
+                        _ => PopupMenuItem::new(text),
+                    };
+                    menu = menu.item(entry.on_click(move |_, window, cx| {
                         let _ = w.update(cx, |v, cx| new_in_group(v, cmd, window, cx));
                     }));
                 }
@@ -1223,9 +1233,10 @@ impl CobaltView {
                 .accessibility_label(format!("group menu {gid}"))
                 .child(icon(if maximized { ph::ARROWS_IN_SIMPLE } else { ph::DOTS_THREE }))
                 .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
-                    let item = |label: String, f: Box<dyn Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>)>| {
+                    let item = |label: String, tip: &'static str, f: Box<dyn Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>)>| {
                         let w = w.clone();
-                        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        let entry = if tip.is_empty() { PopupMenuItem::new(label) } else { crate::kit::tip_item(label, tip, false) };
+                        entry.on_click(move |_, window, cx| {
                             let _ = w.update(cx, |v, cx| {
                                 f(v, window, cx);
                                 v.sync_tabs(window, cx);
@@ -1235,7 +1246,7 @@ impl CobaltView {
                     };
                     for (id, title, on) in &tabs {
                         let id = *id;
-                        menu = menu.item(item(title.clone(), Box::new(move |v, window, cx| {
+                        menu = menu.item(item(title.clone(), "", Box::new(move |v, window, cx| {
                             v.wb.state.layout.set_active_group(gid);
                             v.wb.state.active_tab = v.wb.state.tab_index(id);
                             v.focus_editor(window, cx);
@@ -1246,14 +1257,14 @@ impl CobaltView {
                     }
                     if let Some(a) = active_tab {
                         menu = menu
-                            .item(item("Split right".into(), Box::new(move |v, _, _| ops::move_tab(&mut v.wb.state, a, Target::Split { group: gid, side: Side::Right }))))
-                            .item(item("Split down".into(), Box::new(move |v, _, _| ops::move_tab(&mut v.wb.state, a, Target::Split { group: gid, side: Side::Down }))));
+                            .item(item("Split right".into(), "This tab in a new group to the right (Ctrl+\\)", Box::new(move |v, _, _| ops::move_tab(&mut v.wb.state, a, Target::Split { group: gid, side: Side::Right }))))
+                            .item(item("Split down".into(), "This tab in a new group below (Ctrl+Shift+\\)", Box::new(move |v, _, _| ops::move_tab(&mut v.wb.state, a, Target::Split { group: gid, side: Side::Down }))));
                     }
                     if group_count > 1 {
                         menu = menu
-                            .item(item(if maximized { "Restore group".into() } else { "Maximize group".into() }, Box::new(move |v, _, _| v.wb.state.layout.toggle_maximize(gid))))
-                            .item(item("Equalize group sizes".into(), Box::new(|v, _, _| v.wb.state.layout.equalize())))
-                            .item(item("Close group".into(), Box::new(move |v, _, cx| {
+                            .item(item(if maximized { "Restore group".into() } else { "Maximize group".into() }, "", Box::new(move |v, _, _| v.wb.state.layout.toggle_maximize(gid))))
+                            .item(item("Equalize group sizes".into(), "", Box::new(|v, _, _| v.wb.state.layout.equalize())))
+                            .item(item("Close group".into(), "Close every tab of this group (pinned tabs stay)", Box::new(move |v, _, cx| {
                                 v.op(|s, c| ops::close_group(s, c, gid), cx);
                             })));
                     }
@@ -1601,6 +1612,11 @@ impl CobaltView {
                     dbs.insert(0, current.clone());
                 }
                 let loading = t.databases.is_loading();
+                let reconnects = dbs.len() > 1 && !t.conn.capabilities().map(|c| c.multiple_databases).unwrap_or(true);
+                let db_tip = match &t.databases {
+                    cobalt_workbench::state::Loadable::Failed(e) => format!("Could not list databases: {e}\nUse Refresh list to try again."),
+                    _ => format!("Database: {current}"),
+                };
                 let weak = cx.entity().downgrade();
                 // the last thing a narrow toolbar gives up: the name on the picker
                 let db_label = {
@@ -1613,7 +1629,7 @@ impl CobaltView {
                         .small()
                         .outline()
                         .accessibility_label(format!("database {current}"))
-                        .tooltip(format!("Database: {current}"))
+                        .tooltip(db_tip)
                         .child(h_flex().gap_1().child(crate::kit::icon(ph::DATABASE)).when(db_label, |e| e.child(current.clone())).child(crate::kit::icon(ph::CARET_DOWN)))
                         .on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
                             for d in &dbs {
@@ -1627,6 +1643,9 @@ impl CobaltView {
                                         }
                                     });
                                 }));
+                            }
+                            if reconnects {
+                                menu = menu.item(gpui_kit::component::menu::PopupMenuItem::label("Switching reconnects on this engine"));
                             }
                             let w = weak.clone();
                             menu = menu.separator();
@@ -1658,7 +1677,7 @@ impl CobaltView {
         let f2 = fit.clone();
         bar = bar.child(div().flex_1().h_full().child(canvas(move |b, _, _| f2.borrow_mut().spacer = b.size.width.as_f32(), |_, _, _, _| {}).size_full()));
         if guard && is_query {
-            bar = bar.child(div().text_xs().text_color(theme.warning).child("read-only guard"));
+            bar = bar.child(div().id("read-only-guard").text_xs().text_color(theme.warning).child("read-only guard").tooltip(|window, cx| crate::kit::tip("Statements that may modify data ask for confirmation on this connection", window, cx)));
         }
         bar = bar
             .child(self.tool("toggle-results", if results_visible { ph::ARROWS_IN_LINE_VERTICAL } else { ph::ARROWS_OUT_LINE_VERTICAL }, "", "Toggle results (Ctrl+Shift+R)", has_results, Command::ToggleResults, cx))
@@ -1933,6 +1952,59 @@ impl CobaltView {
         crate::plan::render(self, tab, shown, window, cx)
     }
 
+    /// While files hover over the window: a card naming each file and what the drop does with it.
+    fn render_drop_hint(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // the files left the window, or were dropped somewhere else
+        if !cx.has_active_drag() {
+            self.hovering = None;
+        }
+        let (paths, lines) = self.hovering.as_ref()?;
+        let theme = cx.theme().clone();
+        let more = paths.len() - lines.len();
+        let row = |(i, (name, what, ok)): (usize, &(String, String, bool))| {
+            let color = if *ok { theme.muted_foreground } else { theme.warning };
+            h_flex()
+                .id(("drop-line", i))
+                .role(Role::Status)
+                .aria_label(format!("drop {name}: {what}"))
+                .test_support()
+                .gap_2()
+                .text_sm()
+                .child(div().text_color(color).child(crate::kit::icon(if *ok { crate::kit::ph::FILE } else { crate::kit::ph::PROHIBIT })))
+                .child(div().font_weight(FontWeight::SEMIBOLD).max_w(px(260.)).truncate().child(name.clone()))
+                .child(div().flex_1().min_w_0().truncate().text_color(color).child(what.clone()))
+        };
+        let card = v_flex()
+            .w(px(560.))
+            .max_w_full()
+            .p_4()
+            .gap_1()
+            .rounded_lg()
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_lg()
+            .child(h_flex().gap_2().pb_1().text_color(theme.primary).child(crate::kit::icon(crate::kit::ph::DOWNLOAD_SIMPLE)).child("Drop to open"))
+            .children(lines.iter().enumerate().map(row))
+            .when(more > 0, |d| d.child(div().text_sm().text_color(theme.muted_foreground).child(format!("… and {more} more"))));
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .p_4()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.background.opacity(0.6))
+                .border_2()
+                .border_color(theme.primary)
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
     /// The status bar: what the tab is connected to, the run (time, rows), the selection's
     /// aggregates, a flash message; on the right the Spark session, the language, the cursor and
     /// the file.
@@ -1943,7 +2015,19 @@ impl CobaltView {
         let mut left = h_flex().gap_3().min_w_0().overflow_hidden();
         let mut right = h_flex().gap_3().flex_none();
         let sep = || div().w(px(1.)).h(px(12.)).bg(theme.border);
-        let cursor = self.wb.state.active().and_then(|t| self.tabs.get(&t.id)).map(|u| u.editor.read(cx).cursor_position());
+        let cursor = self.wb.state.active().and_then(|t| self.tabs.get(&t.id)).map(|u| {
+            let e = u.editor.read(cx);
+            let sels = e.selections();
+            let pos = e.cursor_position();
+            // only a selection needs the text, which is copied to read it
+            let selected = if sels.iter().any(|(r, _)| !r.is_empty()) {
+                let text = e.value();
+                sels.iter().map(|(r, _)| text.get(r.clone()).map_or(0, |s| s.chars().count())).sum()
+            } else {
+                0
+            };
+            cobalt_workbench::editor_core::status_text(pos.line as usize + 1, pos.character as usize + 1, sels.len(), selected)
+        });
         if let Some(t) = self.wb.state.active() {
             if let Some(tt) = &t.tabular {
                 left = left.child(div().child(format!("{} · {}", tt.target.model(), tt.target.host_label())));
@@ -1953,7 +2037,7 @@ impl CobaltView {
                     Some(cobalt_workbench::state::Loadable::Failed(e)) => format!("model not loaded: {}…", e.lines().next().unwrap_or("").chars().take(60).collect::<String>()),
                     _ => "semantic model".to_string(),
                 };
-                left = left.child(div().text_color(theme.muted_foreground).child(text)).child(div().text_color(theme.muted_foreground).child(tt.transport_label(settings)));
+                left = left.child(div().text_color(theme.muted_foreground).child(text)).child(div().id("status-transport").text_color(theme.muted_foreground).child(tt.transport_label(settings)).tooltip(|window, cx| crate::kit::tip("The transport of the last run. To choose Auto, the Arrow query API, or XMLA, go to Settings › Connections › Semantic models.", window, cx)));
             } else if t.local.is_some() {
                 left = left.child(div().child(format!("Local · {} tables", self.wb.local.tables().len())));
             } else if let Some(sp) = &t.spark {
@@ -2027,13 +2111,13 @@ impl CobaltView {
             } else {
                 "MSSQL"
             };
-            if let Some(pos) = cursor {
-                right = right.child(div().child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1)));
+            if let Some(text) = cursor {
+                right = right.child(div().id("status-cursor").role(Role::Status).aria_label(text.clone()).test_support().child(text));
             }
             right = right.child(div().text_color(theme.muted_foreground).child(lang));
         }
         if let Some(text) = self.wb.state.active_mut().and_then(cobalt_workbench::results::summary::selection_summary) {
-            left = left.child(sep()).child(div().id("status-selection").role(Role::Status).aria_label(text.clone()).test_support().child(text));
+            left = left.child(sep()).child(div().id("status-selection").role(Role::Status).aria_label(text.clone()).test_support().child(text).tooltip(|window, cx| crate::kit::tip("Aggregates over the selected cells (the first 200,000)", window, cx)));
         }
         if let Some((msg, at)) = &self.wb.state.status_flash {
             if at.elapsed().as_secs_f32() < 4.0 {
@@ -2060,7 +2144,7 @@ impl CobaltView {
             if !k.contexts.is_empty() {
                 label.push_str(&format!(" · {} tab{}", k.contexts.len(), if k.contexts.len() == 1 { "" } else { "s" }));
             }
-            right = right.child(div().text_color(color).child(label));
+            right = right.child(div().id("status-spark").text_color(color).child(label).tooltip(|window, cx| crate::kit::tip("The local Spark session, shared by Spark notebooks and Spark tabs (one context per tab).", window, cx)));
         }
         h_flex()
             .h(px(24.))
@@ -2406,6 +2490,7 @@ impl Render for CobaltView {
         crate::floats::end(self, window, cx);
         let toasts = self.render_toasts(cx);
         let menu_bar = self.render_menu_bar(cx);
+        let drop_hint = self.render_drop_hint(cx);
         let fallbacks = self.fonts_ui.fallbacks.clone();
         v_flex()
             .id("cobalt")
@@ -2443,7 +2528,18 @@ impl Render for CobaltView {
                 }
                 cx.notify();
             }))
+            // files over the window: say what a drop will do with them
+            .on_drag_move(cx.listener(|v, e: &DragMoveEvent<ExternalPaths>, _, cx| {
+                let paths = e.drag(cx).paths();
+                if v.hovering.as_ref().map(|h| h.0.as_slice()) != Some(paths) {
+                    let paths = paths.to_vec();
+                    let lines = cobalt_workbench::drop::hover_lines(&paths, &v.wb.settings.appearance.new_tab_kind);
+                    v.hovering = Some((paths, lines));
+                    cx.notify();
+                }
+            }))
             .on_drop(cx.listener(|v, paths: &ExternalPaths, _, cx| {
+                v.hovering = None;
                 v.dropped.extend(paths.paths().iter().cloned());
                 cx.notify();
             }))
@@ -2453,6 +2549,7 @@ impl Render for CobaltView {
             .children(dialog)
             .children(overlays)
             .child(toasts)
+            .children(drop_hint)
     }
 }
 

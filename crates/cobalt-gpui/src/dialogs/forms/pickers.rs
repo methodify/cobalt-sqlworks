@@ -13,15 +13,15 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::Input,
-    v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
+    v_flex, ActiveTheme as _, Sizable as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 type Cx<'a> = Context<'a, CobaltView>;
 
-fn cancel_button(cx: &mut Cx) -> Button {
-    Button::new("cancel-dialog").label("Cancel").on_click(cx.listener(|v, _, window, cx| super::cancel(v, window, cx)))
+fn cancel_button(v: &mut CobaltView, cx: &mut Cx) -> Button {
+    crate::dialogs::choice(v, "cancel-dialog", "&Cancel", true, |v, window, cx| super::cancel(v, window, cx), cx)
 }
 
 /// A column of a two-column picker: a heading and a scrolling list.
@@ -113,7 +113,7 @@ pub fn spark_lakehouse(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> 
         })
         .child(h_flex().gap_3().items_start().child(column("spark-lh-ws", "Workspace", 300., ws_rows)).child(column("spark-lh-lh", "Lakehouse", 300., lh_rows)))
         .child(div().h(px(1.)).bg(theme.border))
-        .child(buttons().child(cancel_button(cx)))
+        .child(buttons().child(cancel_button(v, cx)))
         .into_any_element()
 }
 
@@ -285,7 +285,7 @@ pub fn choose_model(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
                 .child(v_flex().flex_1().min_w_0().gap_1().child(div().text_sm().font_weight(FontWeight::BOLD).child("Semantic model")).child(Input::new(&filter_box).small().aria_label("model filter")).child(v_flex().id("choose-model-models").max_h(px(296.)).overflow_y_scroll().children(model_rows))),
         )
         .child(div().h(px(1.)).bg(theme.border))
-        .child(buttons().child(cancel_button(cx)))
+        .child(buttons().child(cancel_button(v, cx)))
         .into_any_element()
 }
 
@@ -368,7 +368,7 @@ pub fn diff_setup(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyEl
         .child(body)
         .child(
             buttons()
-                .child(Button::new("diff-go").primary().label("Diff").accessibility_label("diff go").disabled(!ok).on_click(cx.listener(|v, _, window, cx| {
+                .child(crate::dialogs::choice(v, "diff-go", "&Diff", ok, |v, window, cx| {
                     let Dialog::DiffSetup { a, b, keys, compare } = std::mem::take(&mut v.wb.state.dialog) else { return };
                     let spec = DiffSpec { a, b, keys, compare };
                     v.op(
@@ -380,8 +380,8 @@ pub fn diff_setup(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyEl
                         cx,
                     );
                     closed(v, window, cx);
-                })))
-                .child(cancel_button(cx)),
+                }, cx).primary().accessibility_label("diff go"))
+                .child(cancel_button(v, cx)),
         )
         .into_any_element()
 }

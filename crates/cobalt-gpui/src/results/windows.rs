@@ -63,13 +63,30 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &m
 
 /// A button that opens a menu of choices; picking one runs `pick` on the window.
 pub(crate) fn choice<T: Clone + 'static>(id: impl Into<ElementId>, label: impl Into<SharedString>, a11y: impl Into<SharedString>, options: Vec<(String, T, bool)>, pick: impl Fn(&mut CobaltView, T) + 'static, cx: &mut Context<CobaltView>) -> impl IntoElement {
+    choice_tips(id, label, a11y, options, |_| None, pick, cx)
+}
+
+/// [`choice`] with a tooltip on the choices `tip` has one for.
+pub(crate) fn choice_tips<T: Clone + 'static>(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    a11y: impl Into<SharedString>,
+    options: Vec<(String, T, bool)>,
+    tip: impl Fn(&T) -> Option<&'static str> + 'static,
+    pick: impl Fn(&mut CobaltView, T) + 'static,
+    cx: &mut Context<CobaltView>,
+) -> impl IntoElement {
     let host = cx.weak_entity();
     let pick = Rc::new(pick);
     let options = Rc::new(options);
     Button::new(id).xsmall().outline().label(label).accessibility_label(a11y).on_click(crate::kit::invoke_opens).dropdown_menu(move |mut menu, _, _| {
         for (text, value, checked) in options.iter() {
             let (host, pick, value) = (host.clone(), pick.clone(), value.clone());
-            menu = menu.item(PopupMenuItem::new(text.clone()).checked(*checked).on_click(move |_, _, cx| {
+            let entry = match tip(&value) {
+                Some(t) => crate::kit::tip_item(text.clone(), t, false),
+                None => PopupMenuItem::new(text.clone()),
+            };
+            menu = menu.item(entry.checked(*checked).on_click(move |_, _, cx| {
                 let _ = host.update(cx, |v, cx| {
                     pick(v, value.clone());
                     cx.notify();

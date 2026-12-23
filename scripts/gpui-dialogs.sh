@@ -125,5 +125,18 @@ e = [x for x in json.load(sys.stdin).get("elements", []) if x["enabled"]][-1]["r
 print("%d %d" % (e[0] + e[2] // 2, e[1] + e[3] // 2))')
 check "Cancel closes it without asking" "$(dlg)" "none"
 
+# Alt and a button's letter
+cmd file.new_query
+A set_query --args '{"text":"select 1"}' >/dev/null; sleep 0.4
+key '{"key":"W","ctrl":true}'
+key '{"key":"N"}'
+check "A letter alone doesn't answer Unsaved changes" "$(dlg)" "confirm_close"
+key '{"key":"C","alt":true}'
+check "Alt+C cancels" "$(dlg)" "none"
+n=$(st 'print(len(d["tabs"]))')
+key '{"key":"W","ctrl":true}'
+key '{"key":"N","alt":true}'
+check "Alt+N closes without saving" "$(dlg) $((n - $(st 'print(len(d["tabs"]))')))" "none 1"
+
 echo "$fails failed"
 exit $((fails > 0))

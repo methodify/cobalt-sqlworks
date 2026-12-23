@@ -181,9 +181,9 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let ok = complete(draft);
     footer = footer.child(
         buttons()
-            .child(button("tabular-save", if editing { "Save" } else { "Add" }, ok, |v, _, cx| save(v, cx), cx).primary())
-            .child(button("tabular-test", "Test", ok && !loading, |v, _, cx| test(v, cx), cx))
-            .child(button("cancel-dialog", "Cancel", true, |v, _, cx| v.cancel_dialog(cx), cx)),
+            .child(crate::dialogs::choice(v, "tabular-save", if editing { "&Save" } else { "&Add" }, ok, |v, _, cx| save(v, cx), cx).small().primary())
+            .child(crate::dialogs::choice(v, "tabular-test", "&Test", ok && !loading, |v, _, cx| test(v, cx), cx).small())
+            .child(crate::dialogs::choice(v, "cancel-dialog", "&Cancel", true, |v, _, cx| v.cancel_dialog(cx), cx).small()),
     );
     let title = if editing { "Edit Analysis Services endpoint" } else { "Add Analysis Services endpoint" };
     let keys = Keys::new(|v, _, cx| v.cancel_dialog(cx));

@@ -11,7 +11,7 @@ use gpui_kit::component::{
     h_flex,
     progress::Progress,
     spinner::Spinner,
-    v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
+    v_flex, ActiveTheme as _, Sizable as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::TestSupportExt as _;
@@ -70,7 +70,7 @@ pub fn auth(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement 
                     ),
             )
         })
-        .child(buttons().child(Button::new("cancel-dialog").label("Cancel").on_click(cx.listener(|v, _, window, cx| super::cancel(v, window, cx)))))
+        .child(buttons().child(crate::dialogs::choice(v, "cancel-dialog", "&Cancel", true, |v, window, cx| super::cancel(v, window, cx), cx)))
         .into_any_element()
 }
 
@@ -139,7 +139,7 @@ pub fn update(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElemen
             .child(h_flex().gap_1().text_sm().text_color(theme.success).child(icon(ph::CHECK_CIRCLE)).child(format!("Downloaded and verified: {}", path.display())))
             .child(
                 buttons()
-                    .when(when == InstallWhen::OnExit, |d| d.child(div().text_sm().child("The installer starts when you close Cobalt.")).child(Button::new("update-install-now").primary().label("Install now").on_click(act(Act::Start(InstallWhen::Now), cx))))
+                    .when(when == InstallWhen::OnExit, |d| d.child(div().text_sm().child("The installer starts when you close Cobalt.")).child(crate::dialogs::choice(v, "update-install-now", "&Install now", true, move |v, window, cx| update_act(v, Act::Start(InstallWhen::Now), window, cx), cx).primary()))
                     .child(Button::new("update-later").label("Later").on_click(act(Act::Hide, cx))),
             )
             .into_any_element(),
@@ -148,7 +148,7 @@ pub fn update(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElemen
             .child(div().id("update-error").role(Role::Alert).aria_label(format!("Download failed: {e}")).test_support().text_sm().text_color(theme.danger).child(format!("Download failed: {e}")))
             .child(
                 buttons()
-                    .child(Button::new("update-retry").primary().label("Try again").disabled(!has_asset).on_click(act(Act::Start(InstallWhen::Now), cx)))
+                    .child(crate::dialogs::choice(v, "update-retry", "&Try again", has_asset, move |v, window, cx| update_act(v, Act::Start(InstallWhen::Now), window, cx), cx).primary())
                     .child(Button::new("update-open-page").label("Open download page").on_click(act(Act::OpenPage, cx)))
                     .child(Button::new("update-later").label("Later").on_click(act(Act::CancelDownload, cx))),
             )
@@ -164,10 +164,10 @@ pub fn update(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElemen
                 .child(asset)
                 .child(
                     buttons()
-                        .child(Button::new("update-download").primary().label("Download and install").disabled(!has_asset).on_click(act(Act::Start(InstallWhen::Now), cx)))
-                        .child(Button::new("update-on-exit").label("Install when I close Cobalt").disabled(!has_asset).on_click(act(Act::Start(InstallWhen::OnExit), cx)))
+                        .child(crate::dialogs::choice(v, "update-download", "&Download and install", has_asset, move |v, window, cx| update_act(v, Act::Start(InstallWhen::Now), window, cx), cx).primary())
+                        .child(crate::dialogs::choice(v, "update-on-exit", "Install &when I close Cobalt", has_asset, move |v, window, cx| update_act(v, Act::Start(InstallWhen::OnExit), window, cx), cx))
                         .child(Button::new("update-open-page").label("Open download page").on_click(act(Act::OpenPage, cx)))
-                        .child(Button::new("update-skip").label("Skip this version").on_click(act(Act::Skip, cx)))
+                        .child(crate::dialogs::choice(v, "update-skip", "S&kip this version", true, move |v, window, cx| update_act(v, Act::Skip, window, cx), cx))
                         .child(Button::new("update-later").label("Later").on_click(act(Act::Hide, cx))),
                 )
                 .child(note(footnote, cx))

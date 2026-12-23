@@ -1261,6 +1261,17 @@ pub fn backspace_pair(text: &mut String, cursors: &mut Cursors) -> bool {
     true
 }
 
+/// The status bar's cursor text: the line and column, or with several cursors how many there are,
+/// and the characters selected.
+pub fn status_text(line: usize, col: usize, cursors: usize, selected: usize) -> String {
+    match (cursors, selected) {
+        (0 | 1, 0) => format!("Ln {line}, Col {col}"),
+        (0 | 1, n) => format!("Ln {line}, Col {col} ({n} selected)"),
+        (c, 0) => format!("{c} selections"),
+        (c, n) => format!("{c} selections ({n} characters selected)"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1610,6 +1621,14 @@ mod tests {
         let mut t = String::new();
         let mut c = Cursors::single(0);
         assert!(!type_pair_char(&mut t, &mut c, '(', PairPolicy { surround: true, auto_close: false }));
+    }
+
+    #[test]
+    fn the_status_bar_counts_cursors_and_characters() {
+        assert_eq!(status_text(3, 7, 1, 0), "Ln 3, Col 7");
+        assert_eq!(status_text(3, 7, 1, 5), "Ln 3, Col 7 (5 selected)");
+        assert_eq!(status_text(3, 7, 3, 0), "3 selections");
+        assert_eq!(status_text(3, 7, 3, 42), "3 selections (42 characters selected)");
     }
 
     #[test]

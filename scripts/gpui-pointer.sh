@@ -44,6 +44,8 @@ key '{"key":"N","ctrl":true}'
 new=$(st "print(d['tabs'][d['active_tab']]['title'])")
 ptr rclick "name^=tab $new"
 check "Right-click a tab opens its menu" "$(count 'role=menuitem;name=Split right')" "1"
+ptr move "role=menuitem;name=Split right"; sleep 0.8
+check "A menu entry says what it does" "$(count 'role=tooltip')" "1"
 ptr click "role=menuitem;name=Split right"
 check "Clicking Split right splits the group" "$(st 'print(len(d["layout"]["groups"]))')" "2"
 ptr rclick "name^=tab $new"
@@ -110,6 +112,13 @@ A type_text --args '{"text":"Renamed"}' >/dev/null
 sleep 0.5
 key '{"key":"Enter"}'
 check "Typing and Enter rename the tab" "$(st 'print(d["dialog"])') $(title)" "none Renamed"
+
+# files held over the window: a line for each says what dropping it does
+files() { A pointer --args "{\"action\":\"files\",\"phase\":\"$1\",\"x\":400,\"y\":300,\"paths\":[\"C:/none/data.parquet\",\"C:/none/thing.xyz\"]}" >/dev/null; sleep 0.8; }
+files enter
+check "Files over the window say what a drop does" "$(count 'name^=drop data.parquet: Open as a local table') $(count 'name=drop thing.xyz: Not a file Cobalt opens')" "1 1"
+files exit
+check "... until they leave" "$(count 'name^=drop ')" "0"
 
 echo "$fails failed"
 exit $((fails > 0))

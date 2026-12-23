@@ -8,7 +8,7 @@
 //! editor (command mode) Jupyter's keys work: J/K or arrows, Enter, A, B, M, Y, Z, D D.
 
 use crate::grid::results::chart::{self as results_chart, ChartHost, ChartKey};
-use super::{glyph_button, grid_for, icon_button, icon_tip, item, page_focus, push_grid_cmd, take_grid_cmds, GridKey, Weak};
+use super::{glyph_button, grid_for, icon_button, icon_tip, item, tip_item, page_focus, push_grid_cmd, take_grid_cmds, GridKey, Weak};
 use crate::app::CobaltView;
 use crate::editkeys::{EditorKey, Target};
 use crate::keymap::Cmd;
@@ -690,13 +690,21 @@ impl KernelMenu {
                 nbops::set_kernel(&mut v.wb.state, idx, NotebookKernel::Connection);
                 cx.notify();
             }).checked(self.kernel == NotebookKernel::Connection))
-            .item(item(w, format!("{} · PySpark + Spark SQL", self.engine_name), move |v, _, cx| {
+            .item(tip_item(w, format!("{} · PySpark + Spark SQL", self.engine_name), if self.sail_engine {
+                "LakeSail: Spark SQL and the DataFrame API without Java. The first cell starts the session in a few seconds."
+            } else {
+                "Runs on the runtime from Settings › Spark runtime. The first cell starts the session (20–60 s)."
+            }, move |v, _, cx| {
                 nbops::set_kernel(&mut v.wb.state, idx, NotebookKernel::Spark);
                 cx.notify();
             }).checked(self.kernel == NotebookKernel::Spark));
         let (other_key, other_label) = if self.sail_engine { ("pyspark", format!("Local Spark ({}) · JVM, sandbox clones", self.profile)) } else { ("sail", format!("LakeSail {} · experimental, no Java", self.sail_version)) };
         m = m.item(
-            item(w, other_label, move |v, _, cx| {
+            tip_item(w, other_label, if self.sail_engine {
+                "Switch the Spark engine back to local-spark-mcp. This restarts a running session."
+            } else {
+                "Switch the Spark engine to Sail, a Rust Spark Connect server: read-only or write-through on OneLake, no sandbox. This restarts a running session."
+            }, move |v, _, cx| {
                 nbops::set_kernel(&mut v.wb.state, idx, NotebookKernel::Spark);
                 v.op(|s, c| nbops::set_engine(s, c, other_key), cx);
             })
@@ -760,16 +768,20 @@ fn lakehouse_menu(mut m: PopupMenu, w: &Weak, idx: usize, nb_fabric: &Option<Not
         }
         m = m.separator().label("Write mode");
         for (mode, label) in [("sandbox", "Sandbox — writes go to local shallow clones"), ("readonly", "Read only — writes fail"), ("writethrough", "Write through — writes reach OneLake")].into_iter().filter(|(m, _)| !sail || *m != "sandbox") {
-            m = m.item(item(w, label, set(Some(NotebookFabric { write_mode: mode.into(), ..b.clone() }), None)).checked(b.write_mode == mode));
+            m = m.item(tip_item(w, label, crate::pages::write_mode_tip(mode), set(Some(NotebookFabric { write_mode: mode.into(), ..b.clone() }), None)).checked(b.write_mode == mode));
         }
         if let Some((lh_id, p)) = policy {
             m = m.separator().label("This lakehouse, whenever a session attaches it");
-            for (val, label) in [("", "Preload nothing"), ("last", "Preload the tables used before"), ("all", "Preload all tables")] {
+            for (val, label, tip) in [
+                ("", "Preload nothing", "Tables are cloned on first use (1.5–2 s each)"),
+                ("last", "Preload the tables used before", "After the session starts, Cobalt clones the tables from earlier sessions (and those kept on disk) again in the background"),
+                ("all", "Preload all tables", "Every table is cloned in the background right after the session starts, 32 at a time. See the progress in Lakehouse shadows."),
+            ] {
                 let sel = if val.is_empty() { p.preload.is_empty() || p.preload == "none" } else { p.preload == val };
                 let mut np = p.clone();
                 np.preload = val.into();
                 let id = lh_id.clone();
-                m = m.item(item(w, label, move |v, _, cx| {
+                m = m.item(tip_item(w, label, tip, move |v, _, cx| {
                     let (id, np) = (id.clone(), np.clone());
                     v.op(|_, c| nbops::set_lakehouse_policy(c, &id, &np), cx);
                 }).checked(sel));
@@ -777,12 +789,12 @@ fn lakehouse_menu(mut m: PopupMenu, w: &Weak, idx: usize, nb_fabric: &Option<Not
             let mut np = p.clone();
             np.keep_clones = !p.keep_clones;
             let id = lh_id.clone();
-            m = m.item(item(w, "Keep clones between sessions", move |v, _, cx| {
+            m = m.item(tip_item(w, "Keep clones between sessions", "The shallow clones stay on disk when the session ends, and the next session uses them, frozen at the version they were cloned at. To clone again, use Discard in Lakehouse shadows. Applies from the next session start.", move |v, _, cx| {
                 let (id, np) = (id.clone(), np.clone());
                 v.op(|_, c| nbops::set_lakehouse_policy(c, &id, &np), cx);
             }).checked(p.keep_clones));
         }
-        m = m.separator().item(item(w, "Lakehouse pane", |v, window, cx| command(v, Command::ShowLakehouse, window, cx)));
+        m = m.separator().item(tip_item(w, "Lakehouse pane", crate::pages::LAKEHOUSE_PANE_TIP, |v, window, cx| command(v, Command::ShowLakehouse, window, cx)));
         if !sail {
             m = m.item(item(w, "Lakehouse shadows…", |v, window, cx| command(v, Command::Shadows, window, cx)));
         }
@@ -864,7 +876,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
                 .item(item(w, "Run this cell and all below", move |v, _, cx| op(v, cx, |s, c| nbops::run_cells(s, c, idx, (i..n).collect()))));
             if nb_kernel == NotebookKernel::Spark && py_lang {
                 m = m.separator().item(
-                    item(w, "Parameters cell", move |v, _, cx| {
+                    tip_item(w, "Parameters cell", "Fabric's convention: the cell tagged `parameters` holds `name = value` defaults. Run with parameters… on the toolbar overrides them for one run, as notebookutils.notebook.run(path, args) does.", move |v, _, cx| {
                         nbops::set_parameters(&mut v.wb.state, idx, i, !is_params);
                         cx.notify();
                     })
@@ -873,7 +885,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
                 );
             }
             if nb_kernel == NotebookKernel::Spark && sql_lang {
-                m = m.separator().item(item(w, "Open in a Spark SQL tab", move |v, window, cx| {
+                m = m.separator().item(tip_item(w, "Open in a Spark SQL tab", "The cell's SQL in a query tab on the same lakehouse: streamed rows, plans, and exports", move |v, window, cx| {
                     op(v, cx, |s, c| cobalt_workbench::sparkq::open_from_cell(s, c, idx, i));
                     v.sync_tabs(window, cx);
                 }).accessibility_label(format!("cell {n1} open in spark tab")));
@@ -896,7 +908,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
     let w2 = w.clone();
     let kind_btn = Button::new("cell-kind").xsmall().outline().label(kind_label.clone()).accessibility_label(format!("cell {n1} type {kind_label}")).on_click(crate::kit::invoke_opens).dropdown_menu(move |m, _, _| {
         m.item(item(&w2, "SQL", move |v, _, cx| set_language(v, idx, i, false, cx)).checked(is_code && sql_lang))
-            .item(item(&w2, "PySpark", move |v, _, cx| set_language(v, idx, i, true, cx)).checked(is_code && py_lang))
+            .item(tip_item(&w2, "PySpark", "Runs on the local Spark session (the kernel button on the toolbar)", move |v, _, cx| set_language(v, idx, i, true, cx)).checked(is_code && py_lang))
             .item(item(&w2, "Markdown", move |v, _, cx| set_kind(v, idx, i, true, cx)).checked(is_md))
     });
     let mut tools = h_flex().gap_0p5().items_center();
@@ -996,7 +1008,7 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
                 .pl_2()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(h_flex().gap_1().child(icon(ph::PACKAGE)).child(format!("pip: {}", pip.join(", "))))
+                .child(h_flex().id("cell-pip-list").gap_1().child(icon(ph::PACKAGE)).child(format!("pip: {}", pip.join(", "))).tooltip(|w, cx| crate::kit::tip("%pip lines don't run in the session. The packages belong to the runtime environment (Settings › Notebooks & Spark › Libraries).", w, cx)))
                 .child(Button::new("cell-pip").xsmall().ghost().label("Add to runtime").accessibility_label(format!("cell {n1} add pip packages")).tooltip("Adds the packages to the runtime's Python packages and installs them into every installed engine environment.").on_click(cx.listener(move |v, _, _, cx| op(v, cx, |s, c| nbops::add_pip_packages(s, c, idx, i))))),
         );
     }

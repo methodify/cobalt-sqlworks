@@ -100,9 +100,9 @@ fn query(target: &TabularTarget, text: String, run: bool, wrap: &Wrap) -> Eff {
 fn root_menu(target: &TabularTarget, cat: &ModelCatalog, show_hidden: bool, wrap: &Wrap) -> Vec<Menu> {
     vec![
         Menu::item("New DAX query", query(target, String::new(), false, wrap)),
-        Menu::item("Explore", wrap(ModelAction::Explore { target: target.clone(), spec: None })),
-        Menu::item("Model metadata (INFO.VIEW)", query(target, tabularq::q_info(), true, wrap)),
-        Menu::item("Define all measures", query(target, tabularq::q_define_all(cat, None), false, wrap)),
+        Menu::item("Explore", wrap(ModelAction::Explore { target: target.clone(), spec: None })).tip("A pivot-table builder on this model"),
+        Menu::item("Model metadata (INFO.VIEW)", query(target, tabularq::q_info(), true, wrap)).tip("Tables, columns, measures, and relationships as result sets"),
+        Menu::item("Define all measures", query(target, tabularq::q_define_all(cat, None), false, wrap)).tip("A DEFINE block with every measure's expression, to edit and evaluate"),
         Menu::Sep,
         Menu::item(if show_hidden { "Hide hidden objects" } else { "Show hidden" }, wrap(ModelAction::ToggleHidden)),
         Menu::item("Refresh model", wrap(ModelAction::Refresh { target: target.clone() })),
@@ -231,7 +231,7 @@ fn measure_row(target: &TabularTarget, t: &Table, m: &Measure, depth: usize, wra
     if !by.is_empty() {
         menu.push(Menu::Sub("Evaluate by…".into(), std::rc::Rc::new(by)));
     }
-    menu.push(Menu::item("Define measure", query(target, tabularq::q_define_measure(&t.name, &m.name, m.expression.as_deref()), false, wrap)));
+    menu.push(Menu::item("Define measure", query(target, tabularq::q_define_measure(&t.name, &m.name, m.expression.as_deref()), false, wrap)).tip("DEFINE MEASURE with the expression, to edit it in the query"));
     menu.push(Menu::Sep);
     menu.push(Menu::item(format!("Insert {r}"), insert.clone()));
     if let Some(e) = m.expression.as_deref().filter(|e| !e.trim().is_empty()) {

@@ -237,7 +237,16 @@ Recorded here as they are made, with the reason.
     lists the tables (w-f8de). Back since 2026-12-23. In a narrow group the notes shrink to icons,
     the chips become one menu, and Import moves into **⋯**. The chip shown as selected comes from
     the grid's own filters, so it is right after a new run. `scripts/gpui-local.sh` checks it.
-  - The completion report (w-1c92), and small losses such as tooltips (w-dd1d).
+  - The completion report (w-1c92).
+  - Small losses (w-dd1d). Back since 2026-12-23: tooltips on menu entries and controls that explain
+    what an action does or costs, Alt+letter keys in dialogs, the card that says what dropping a
+    file does, and the count of cursors and selected characters in the status bar. The old and new
+    tooltip texts were compared by script, not one by one, so a minor one may still be missing.
+    Left out on purpose:
+    - A bare letter doesn't answer a dialog, as it did in egui: stray typing could run a guarded
+      write. Use Alt with the letter.
+    - macOS has no Alt letters, because Option types characters there.
+    - Entries in plain drop-down lists, such as the Import dialog's targets, have no tooltips.
   - Tab to accept a completion was a port loss too; it came back on 2026-12-22.
 
   Left out on purpose: the renderer choice and the software-rendering notices (GPUI uses Direct3D

@@ -205,3 +205,26 @@ mod tests {
 /// and GPUI offers assistive tech (UI Automation's Invoke) a click only on elements that handle
 /// one; with this, an Invoke sends the same press a mouse does.
 pub(crate) fn invoke_opens(_: &ClickEvent, _: &mut Window, _: &mut App) {}
+
+/// A tooltip for a sentence or two: wrapped, so a long one doesn't run across the window.
+pub(crate) fn tip(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> AnyView {
+    let text: SharedString = text.into();
+    gpui_kit::component::tooltip::Tooltip::new(text).max_w(px(420.)).build(window, cx)
+}
+
+/// A menu entry with a tooltip that says what it does (gpui-kit's plain entries have none). Its
+/// accessible name is its label. `danger` colours it as a destructive command.
+pub(crate) fn tip_item(label: impl Into<SharedString>, text: impl Into<SharedString>, danger: bool) -> gpui_kit::component::menu::PopupMenuItem {
+    let (label, text): (SharedString, SharedString) = (label.into(), text.into());
+    let name = label.clone();
+    gpui_kit::component::menu::PopupMenuItem::element(move |_, cx| {
+        let text = text.clone();
+        let color = danger.then(|| gpui_kit::component::ActiveTheme::theme(cx).danger);
+        let mut d = div().id("menu-tip").w_full().whitespace_nowrap().child(label.clone()).tooltip(move |window, cx| tip(text.clone(), window, cx));
+        if let Some(c) = color {
+            d = d.text_color(c);
+        }
+        d
+    })
+    .accessibility_label(name)
+}

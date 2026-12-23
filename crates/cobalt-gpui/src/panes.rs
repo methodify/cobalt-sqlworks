@@ -96,7 +96,7 @@ pub(crate) fn url_eff(url: String) -> Eff {
 /// One entry of a row's context menu.
 #[derive(Clone)]
 pub(crate) enum Menu {
-    Item { label: String, a11y: Option<String>, eff: Eff, enabled: bool, danger: bool },
+    Item { label: String, a11y: Option<String>, eff: Eff, enabled: bool, danger: bool, tip: Option<String> },
     Sep,
     Label(String),
     Sub(String, Rc<Vec<Menu>>),
@@ -104,17 +104,24 @@ pub(crate) enum Menu {
 
 impl Menu {
     pub(crate) fn item(label: impl Into<String>, eff: Eff) -> Menu {
-        Menu::Item { label: label.into(), a11y: None, eff, enabled: true, danger: false }
+        Menu::Item { label: label.into(), a11y: None, eff, enabled: true, danger: false, tip: None }
     }
     pub(crate) fn item_if(label: impl Into<String>, enabled: bool, eff: Eff) -> Menu {
-        Menu::Item { label: label.into(), a11y: None, eff, enabled, danger: false }
+        Menu::Item { label: label.into(), a11y: None, eff, enabled, danger: false, tip: None }
     }
     /// An item whose accessible name differs from its text (the egui `widget_info` label).
     pub(crate) fn named(label: impl Into<String>, a11y: impl Into<String>, enabled: bool, eff: Eff) -> Menu {
-        Menu::Item { label: label.into(), a11y: Some(a11y.into()), eff, enabled, danger: false }
+        Menu::Item { label: label.into(), a11y: Some(a11y.into()), eff, enabled, danger: false, tip: None }
     }
     pub(crate) fn danger(label: impl Into<String>, eff: Eff) -> Menu {
-        Menu::Item { label: label.into(), a11y: None, eff, enabled: true, danger: true }
+        Menu::Item { label: label.into(), a11y: None, eff, enabled: true, danger: true, tip: None }
+    }
+    /// What the entry does, shown when the pointer rests on it.
+    pub(crate) fn tip(mut self, text: impl Into<String>) -> Menu {
+        if let Menu::Item { tip, .. } = &mut self {
+            *tip = Some(text.into());
+        }
+        self
     }
 }
 
@@ -123,9 +130,13 @@ fn build_menu(mut menu: PopupMenu, items: &[Menu], weak: &WeakEntity<CobaltView>
     let mut last_sep = true;
     for it in items {
         match it {
-            Menu::Item { label, a11y, eff, enabled, danger } => {
+            Menu::Item { label, a11y, eff, enabled, danger, tip } => {
                 let (w, e) = (weak.clone(), eff.clone());
-                let mut item = PopupMenuItem::new(label.clone()).disabled(!*enabled).on_click(move |_, window, cx| {
+                let mut item = match tip {
+                    Some(t) => kit::tip_item(label.clone(), t.clone(), *danger),
+                    None => PopupMenuItem::new(label.clone()),
+                };
+                item = item.disabled(!*enabled).on_click(move |_, window, cx| {
                     let e = e.clone();
                     let _ = w.update(cx, |v, cx| e(v, window, cx));
                 });

@@ -11,7 +11,7 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::Input,
-    v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
+    v_flex, ActiveTheme as _, Sizable as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::TestSupportExt as _;
@@ -22,8 +22,8 @@ type TriOption = (&'static str, Option<bool>, fn(&mut ExecOptions, Option<bool>)
 
 type Cx<'a> = Context<'a, CobaltView>;
 
-fn cancel_button(label: &'static str, cx: &mut Cx) -> Button {
-    Button::new("cancel-dialog").label(label).on_click(cx.listener(|v, _, window, cx| super::cancel(v, window, cx)))
+fn cancel_button(v: &mut CobaltView, label: &'static str, cx: &mut Cx) -> Button {
+    crate::dialogs::choice(v, "cancel-dialog", label, true, super::cancel, cx)
 }
 
 fn label(text: &'static str) -> Div {
@@ -72,7 +72,7 @@ pub fn group(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement
         .child(v_flex().gap_1().child(label("Name")).child(Input::new(&name_box).aria_label("Name")))
         .child(v_flex().gap_1().child(label("Color")).child(swatches))
         .child(v_flex().gap_1().child(label("Description")).child(Input::new(&desc_box).aria_label("Description")))
-        .child(buttons().child(Button::new("group-save").primary().label("Save").disabled(!can_save).on_click(cx.listener(|v, _, window, cx| group_save(v, window, cx)))).child(cancel_button("Cancel", cx)))
+        .child(buttons().child(crate::dialogs::choice(v, "group-save", "&Save", can_save, |v, window, cx| group_save(v, window, cx), cx).primary()).child(cancel_button(v, "&Cancel", cx)))
         .into_any_element()
 }
 
@@ -95,7 +95,7 @@ pub fn rename(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElemen
     }
     card(v, "Rename tab", 360., window, cx)
         .child(Input::new(&b).aria_label("Rename tab"))
-        .child(buttons().child(Button::new("rename-ok").primary().label("OK").disabled(!ok).on_click(cx.listener(|v, _, window, cx| rename_ok(v, window, cx)))).child(cancel_button("Cancel", cx)))
+        .child(buttons().child(crate::dialogs::choice(v, "rename-ok", "&OK", ok, |v, window, cx| rename_ok(v, window, cx), cx).primary()).child(cancel_button(v, "&Cancel", cx)))
         .into_any_element()
 }
 
@@ -120,7 +120,7 @@ pub fn rename_local(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
     card(v, "Rename local table", 380., window, cx)
         .child(note(format!("{name} → a name of letters, digits and underscores (lower-cased)"), cx))
         .child(Input::new(&b).aria_label("local table new name"))
-        .child(buttons().child(Button::new("rename-local-ok").primary().label("Rename").on_click(cx.listener(|v, _, window, cx| rename_local_ok(v, window, cx)))).child(cancel_button("Cancel", cx)))
+        .child(buttons().child(crate::dialogs::choice(v, "rename-local-ok", "&Rename", true, |v, window, cx| rename_local_ok(v, window, cx), cx).primary()).child(cancel_button(v, "&Cancel", cx)))
         .into_any_element()
 }
 
@@ -154,8 +154,8 @@ pub fn save_scratch(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
         .child(h_flex().gap_1().child(div().text_sm().child("scratch.")).child(div().flex_1().child(Input::new(&b).aria_label("scratch name"))))
         .child(
             buttons()
-                .child(Button::new("scratch-save").primary().label("Save").accessibility_label("scratch save").disabled(!ok).on_click(cx.listener(|v, _, window, cx| save_scratch_ok(v, window, cx))))
-                .child(cancel_button("Cancel", cx)),
+                .child(crate::dialogs::choice(v, "scratch-save", "&Save", ok, |v, window, cx| save_scratch_ok(v, window, cx), cx).primary().accessibility_label("scratch save"))
+                .child(cancel_button(v, "&Cancel", cx)),
         )
         .into_any_element()
 }
@@ -196,7 +196,7 @@ pub fn run_with_parameters(v: &mut CobaltView, window: &mut Window, cx: &mut Cx)
             d.child(v_flex().id("run-params").gap_2().max_h(px(260.)).overflow_y_scroll().children(rows))
                 .child(note("Values are Python expressions, as in the cell: '2026-01-01', 100, True.", cx))
         })
-        .child(buttons().child(Button::new("params-run").primary().label("Run").disabled(empty).on_click(cx.listener(|v, _, window, cx| run_with_parameters_ok(v, window, cx)))).child(cancel_button("Cancel", cx)))
+        .child(buttons().child(crate::dialogs::choice(v, "params-run", "&Run", !(empty), |v, window, cx| run_with_parameters_ok(v, window, cx), cx).primary()).child(cancel_button(v, "&Cancel", cx)))
         .into_any_element()
 }
 
@@ -334,14 +334,14 @@ pub fn exec_options(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
         .child(lock)
         .child(
             buttons()
-                .child(Button::new("exec-apply").primary().label("Apply").on_click(cx.listener(|v, _, window, cx| {
+                .child(crate::dialogs::choice(v, "exec-apply", "&Apply", true, |v, window, cx| {
                     let Dialog::ExecOptions { tab_index, opts } = std::mem::take(&mut v.wb.state.dialog) else { return };
                     if let Some(t) = v.wb.state.tabs.get_mut(tab_index) {
                         t.exec = opts;
                     }
                     closed(v, window, cx);
-                })))
-                .child(cancel_button("Cancel", cx)),
+                }, cx).primary())
+                .child(cancel_button(v, "&Cancel", cx)),
         )
         .into_any_element()
 }
@@ -386,7 +386,7 @@ pub fn ads_import(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyEl
         .when_some(error, |d, e| d.child(div().id("ads-error").role(Role::Alert).aria_label(e.clone()).text_sm().text_color(theme.danger).child(e)))
         .child(
             buttons()
-                .child(Button::new("ads-import").primary().label("Import").disabled(!path_ok || done).on_click(cx.listener(|v, _, _, cx| {
+                .child(crate::dialogs::choice(v, "ads-import", "&Import", !(!path_ok || done), |v, _, cx| {
                     let Dialog::AdsImport { path, .. } = std::mem::take(&mut v.wb.state.dialog) else { return };
                     let r = v.op(|s, c| ops::import_ads(s, c, path.trim()), cx);
                     v.wb.state.dialog = match r {
@@ -394,8 +394,8 @@ pub fn ads_import(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyEl
                         Err(e) => Dialog::AdsImport { path, summary: None, error: Some(e) },
                     };
                     cx.notify();
-                })))
-                .child(cancel_button(if done { "Close" } else { "Cancel" }, cx)),
+                }, cx).primary())
+                .child(cancel_button(v, if done { "&Close" } else { "&Cancel" }, cx)),
         )
         .into_any_element()
 }

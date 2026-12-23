@@ -17,8 +17,8 @@ use gpui_kit::*;
 
 type Cx<'a> = Context<'a, CobaltView>;
 
-fn cancel_button(cx: &mut Cx) -> Button {
-    Button::new("cancel-dialog").label("Cancel").on_click(cx.listener(|v, _, window, cx| super::cancel(v, window, cx)))
+fn cancel_button(v: &mut CobaltView, cx: &mut Cx) -> Button {
+    crate::dialogs::choice(v, "cancel-dialog", "&Cancel", true, |v, window, cx| super::cancel(v, window, cx), cx)
 }
 
 /// A line a screen reader and the check scripts can find.
@@ -80,7 +80,7 @@ pub fn browse(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElemen
         .child(body)
         .child(
             buttons()
-                .child(cancel_button(cx))
+                .child(cancel_button(v, cx))
                 .when(loaded, |d| d.child(Button::new("azure-refresh").label("Refresh").on_click(cx.listener(|v, _, _, cx| v.op(azure::load_subscriptions, cx)))))
                 .when(loaded, |d| d.child(Button::new("azure-other-account").label("Use another account…").on_click(cx.listener(|v, _, _, cx| v.op(azure::sign_in, cx))))),
         )
@@ -174,32 +174,32 @@ pub fn firewall(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElem
     let Dialog::Firewall(f) = &v.wb.state.dialog else { unreachable!() };
     let (server, ip, phase) = (f.server.clone(), f.ip, f.phase.clone());
     let danger = cx.theme().danger;
-    let add = |label: &'static str, cx: &mut Cx| Button::new("firewall-add").primary().label(label).on_click(cx.listener(|v, _, _, cx| v.op(azure::add_rule, cx)));
+    let add = |v: &mut CobaltView, label: &'static str, cx: &mut Cx| crate::dialogs::choice(v, "firewall-add", label, true, |v, _, cx| v.op(azure::add_rule, cx), cx).primary();
     let c = card(v, "Add a firewall rule?", 500., window, cx).child(status("firewall-message", format!("The firewall of {server} doesn't allow this computer's address, {ip}.")));
     match phase {
         FirewallPhase::Ask => c
             .child(note(format!("Cobalt can add a rule to {server} that allows {ip} and no other address. Everyone behind that address can then reach the server's sign-in. The rule stays until someone removes it."), cx))
-            .child(buttons().child(add("Add firewall rule", cx)).child(cancel_button(cx))),
-        FirewallPhase::SignIn => c.child(note("The rule is added after you sign in.", cx)).child(sign_in(v, cx)).child(buttons().child(cancel_button(cx))),
-        FirewallPhase::Adding => c.child(busy("azure-status", "Adding the rule…")).child(buttons().child(cancel_button(cx))),
+            .child(buttons().child(add(v, "&Add firewall rule", cx)).child(cancel_button(v, cx))),
+        FirewallPhase::SignIn => c.child(note("The rule is added after you sign in.", cx)).child(sign_in(v, cx)).child(buttons().child(cancel_button(v, cx))),
+        FirewallPhase::Adding => c.child(busy("azure-status", "Adding the rule…")).child(buttons().child(cancel_button(v, cx))),
         FirewallPhase::Failed(e) => c.child(status("azure-error", e).text_color(danger)).child(
             buttons()
-                .child(add("Try again", cx))
+                .child(add(v, "&Try again", cx))
                 .child(Button::new("firewall-account").label("Use another account…").on_click(cx.listener(|v, _, _, cx| {
                     if let Dialog::Firewall(f) = &mut v.wb.state.dialog {
                         f.phase = FirewallPhase::SignIn;
                     }
                     v.op(azure::sign_in, cx);
                 })))
-                .child(cancel_button(cx)),
+                .child(cancel_button(v, cx)),
         ),
         FirewallPhase::Added => c.child(status("azure-status", "The rule is added. Azure can take up to five minutes to apply it.")).child(
             buttons()
-                .child(Button::new("firewall-connect").primary().label("Connect").on_click(cx.listener(|v, _, window, cx| {
+                .child(crate::dialogs::choice(v, "firewall-connect", "C&onnect", true, |v, window, cx| {
                     v.op(azure::connect_again, cx);
                     closed(v, window, cx);
-                })))
-                .child(cancel_button(cx)),
+                }, cx).primary())
+                .child(cancel_button(v, cx)),
         ),
     }
     .into_any_element()

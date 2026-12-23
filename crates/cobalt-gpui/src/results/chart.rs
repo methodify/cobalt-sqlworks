@@ -302,7 +302,13 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
     }));
     if spec.kind != ChartKind::Scatter {
         let opts: Vec<(String, Agg, bool)> = Agg::ALL.iter().map(|a| (a.label().to_string(), *a, *a == spec.agg)).collect();
-        row = row.child(choice(("chart-agg", set), spec.agg.label(), "chart agg", opts, move |v, a| edit_spec(v, host, |s| s.agg = a), cx));
+        let tip = |a: &Agg| {
+            Some(match a {
+                Agg::None => "Every row is a point; repeated X values stay separate",
+                _ => "Rows with the same X fold into one point",
+            })
+        };
+        row = row.child(super::windows::choice_tips(("chart-agg", set), spec.agg.label(), "chart agg", opts, tip, move |v, a| edit_spec(v, host, |s| s.agg = a), cx));
     }
     if spec.kind == ChartKind::Histogram {
         let auto = spec.bins.is_none();
@@ -333,7 +339,7 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
         })));
         if let Some(n) = spec.top_n {
             let opts: Vec<(String, usize, bool)> = [5, 10, 12, 20, 25, 50, 100, 250, 500, 1000].iter().map(|k| (k.to_string(), *k, *k == n)).collect();
-            row = row.child(choice(("chart-top-n", set), n.to_string(), "chart top n", opts, move |v, k| edit_spec(v, host, |s| s.top_n = Some(k)), cx)).child(div().text_color(theme.muted_foreground).child("+ other"));
+            row = row.child(choice(("chart-top-n", set), n.to_string(), "chart top n", opts, move |v, k| edit_spec(v, host, |s| s.top_n = Some(k)), cx)).child(div().id(("chart-other", set)).text_color(theme.muted_foreground).child("+ other").tooltip(|w, cx| crate::kit::tip("The N largest X values by the first series. The rest fold into one \"other\" point (sum and count only).", w, cx)));
         }
     }
     if matches!(spec.kind, ChartKind::Bar | ChartKind::Area) && spec.y.len() > 1 {

@@ -109,6 +109,16 @@
   select it in the graph. To go back to the whole graph, choose **Show all**. For the table, close
   the graph. Items with the same name in different workspaces are now separate, and **To workspace**
   is empty for an item in the report's own workspace.
+- **Menus explain themselves again.** Rest the pointer on a menu entry whose label doesn't say it all
+  (lakehouse clones and write modes, Fabric, **Files**, **Servers**, the results grid, the chart
+  options) to see what it does or costs. The GPUI version had lost these tooltips.
+- **Alt keys in dialogs (Windows and Linux).** The underlined letter on a dialog's button works with
+  **Alt** again: **Alt+S** saves, **Alt+N** doesn't. The letter alone no longer works, so typing
+  meant for the editor can't answer a dialog that opens over it.
+- **See what a drop will do.** While you hold files over the window, a card names each one and says
+  how Cobalt will open it.
+- **The status bar counts selections.** With several cursors it shows, for example, "3 selections
+  (42 characters selected)", and with one selection how many characters it has.
 - **LocalDB and named pipes (Windows).** To connect to SQL Server Express LocalDB, enter
   `(localdb)\MSSQLLocalDB`, or another instance's name, as the server and choose **Windows
   Authentication**. Cobalt starts the instance if it isn't running. For any other SQL Server that

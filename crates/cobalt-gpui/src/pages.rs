@@ -141,6 +141,25 @@ pub(crate) fn item(w: &Weak, label: impl Into<SharedString>, f: impl Fn(&mut Cob
     })
 }
 
+/// [`item`] with a tooltip that says what it does.
+pub(crate) fn tip_item(w: &Weak, label: impl Into<SharedString>, tip: impl Into<SharedString>, f: impl Fn(&mut CobaltView, &mut Window, &mut Context<CobaltView>) + 'static) -> PopupMenuItem {
+    let w = w.clone();
+    crate::kit::tip_item(label, tip, false).on_click(move |_, window, cx| {
+        let _ = w.update(cx, |v, cx| f(v, window, cx));
+    })
+}
+
+/// What a lakehouse write mode does, for the menus that offer them.
+pub(crate) fn write_mode_tip(mode: &str) -> &'static str {
+    match mode {
+        "sandbox" => "The default. Cobalt never writes to OneLake.",
+        "readonly" => "Reads come from OneLake; any write fails",
+        _ => "Tables are external OneLake tables: INSERT and CREATE change the lakehouse. Needs a session started in this mode.",
+    }
+}
+
+pub(crate) const LAKEHOUSE_PANE_TIP: &str = "Tables and Files of this lakehouse in the sidebar";
+
 /// A small icon-only button with a tooltip; its accessible name is `name`.
 pub(crate) fn icon_button(id: impl Into<ElementId>, glyph: &'static str, tip: impl Into<SharedString>, name: impl Into<SharedString>, enabled: bool) -> Button {
     Button::new(id).xsmall().ghost().accessibility_label(name).tooltip(tip).disabled(!enabled).child(crate::kit::icon(glyph))

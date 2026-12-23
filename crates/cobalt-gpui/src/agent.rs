@@ -337,6 +337,15 @@ fn pointer(args: Option<&serde_json::Value>, window: &Window) -> Result<Vec<Plat
             out.push(up(q, left, 1));
             out
         }
+        // files from outside the window: {action: files, paths, phase?: enter (default) | drop | exit}
+        "files" => match get("phase").and_then(|v| v.as_str()).unwrap_or("enter") {
+            "enter" => {
+                let paths: Vec<std::path::PathBuf> = get("paths").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|p| p.as_str()).map(Into::into).collect()).unwrap_or_default();
+                vec![PlatformInput::FileDrop(FileDropEvent::Entered { position: p, paths: ExternalPaths(paths.into()) })]
+            }
+            "drop" => vec![PlatformInput::FileDrop(FileDropEvent::Submit { position: p })],
+            _ => vec![PlatformInput::FileDrop(FileDropEvent::Exited)],
+        },
         "wheel" => {
             let delta = ScrollDelta::Lines(point(num("dx").unwrap_or(0.0), num("dy").unwrap_or(0.0)));
             vec![mv(p, None), PlatformInput::Scroll(ScrollEvent { position: p, delta, modifiers, ..Default::default() })]

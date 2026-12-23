@@ -103,7 +103,7 @@ fn dir_children(fs: &mut FilesState, theme: &Theme, dir: &Path, depth: usize, fi
                 None
             };
             let menu = vec![
-                Menu::item("Open as the root", act({ let p = p.clone(); move || FilesAction::SetRoot(p.clone()) })),
+                Menu::item("Open as the root", act({ let p = p.clone(); move || FilesAction::SetRoot(p.clone()) })).tip("Browse this folder at the top of the sidebar (Up goes back)"),
                 Menu::item("New .sql file here…", act({ let p = p.clone(); move || FilesAction::NewFile(p.clone()) })),
                 Menu::item("New notebook here…", act({ let p = p.clone(); move || FilesAction::NewNotebook(p.clone()) })),
                 Menu::Sep,
@@ -125,20 +125,20 @@ fn dir_children(fs: &mut FilesState, theme: &Theme, dir: &Path, depth: usize, fi
         let mut menu = vec![Menu::Label(if detail.is_empty() { "File".to_string() } else { detail.to_string() }), Menu::Sep];
         match &kind {
             FileKind::Drop(DropAction::LocalTable | DropAction::DeltaFolder) => {
-                menu.push(Menu::item("Query as a local table", act({ let p = p.clone(); move || FilesAction::Query(p.clone()) })));
+                menu.push(Menu::item("Query as a local table", act({ let p = p.clone(); move || FilesAction::Query(p.clone()) })).tip("A Local tab over the file: SQL on it, joins with other tables, Explore, and Diff; nothing is copied"));
                 if !is_dir {
-                    menu.push(Menu::item("Import into a table…", act({ let p = p.clone(); move || FilesAction::Import(p.clone()) })));
+                    menu.push(Menu::item("Import into a table…", act({ let p = p.clone(); move || FilesAction::Import(p.clone()) })).tip("The import dialog on the active connection: a new table or an existing one"));
                 }
             }
-            FileKind::Drop(DropAction::Import) => menu.push(Menu::item("Import into a table…", act({ let p = p.clone(); move || FilesAction::Import(p.clone()) }))),
-            FileKind::Drop(DropAction::SqliteDb | DropAction::DuckDb) => menu.push(Menu::item("Open as a connection", open(false))),
+            FileKind::Drop(DropAction::Import) => menu.push(Menu::item("Import into a table…", act({ let p = p.clone(); move || FilesAction::Import(p.clone()) })).tip("The import dialog on the active connection: a new table or an existing one")),
+            FileKind::Drop(DropAction::SqliteDb | DropAction::DuckDb) => menu.push(Menu::item("Open as a connection", open(false)).tip("A connection in the Servers tree and a query tab on it")),
             FileKind::Drop(DropAction::Notebook) => menu.push(Menu::item("Open the notebook", open(false))),
-            FileKind::Drop(DropAction::PythonNotebook) => menu.push(Menu::item("Open as a PySpark notebook", open(false))),
+            FileKind::Drop(DropAction::PythonNotebook) => menu.push(Menu::item("Open as a PySpark notebook", open(false)).tip("One cell holding the file")),
             FileKind::Drop(DropAction::Plan) => menu.push(Menu::item("Open the plan", open(false))),
             FileKind::Drop(DropAction::Dashboard | DropAction::Explore | DropAction::Connections | DropAction::AdsSettings) => menu.push(Menu::item("Open", open(false))),
             _ => {
                 menu.push(Menu::item("Open", open(true)));
-                menu.push(Menu::item("Open in a new tab", open(false)));
+                menu.push(Menu::item("Open in a new tab", open(false)).tip("Not a preview: the tab stays"));
             }
         }
         if !kind.is_text() && !is_dir {

@@ -567,12 +567,12 @@ pub fn spark_chips(v: &mut CobaltView, i: usize, _window: &mut Window, cx: &mut 
                             continue;
                         }
                         let nb = NotebookFabric { write_mode: mode.into(), ..b.clone() };
-                        m = m.item(PopupMenuItem::new(label).checked(b.write_mode == mode).on_click(bind(&w, tab_id, Some(nb))));
+                        m = m.item(crate::kit::tip_item(label, crate::pages::write_mode_tip(mode), false).checked(b.write_mode == mode).on_click(bind(&w, tab_id, Some(nb))));
                     }
-                    m = m.separator().item(PopupMenuItem::new("Lakehouse pane").on_click(menu_command(&w, Command::ShowLakehouse)));
+                    m = m.separator().item(crate::kit::tip_item("Lakehouse pane", crate::pages::LAKEHOUSE_PANE_TIP, false).on_click(menu_command(&w, Command::ShowLakehouse)));
                 }
                 let (w3, ws) = (w.clone(), cur_ws.clone());
-                m.separator().item(PopupMenuItem::new("Choose a lakehouse…").on_click(move |_, _, cx| {
+                m.separator().item(crate::kit::tip_item("Choose a lakehouse…", "Workspace and lakehouse side by side", false).on_click(move |_, _, cx| {
                     let ws = ws.clone();
                     let _ = w3.update(cx, |v, cx| {
                         if let Some(idx) = index_of(v, tab_id) {

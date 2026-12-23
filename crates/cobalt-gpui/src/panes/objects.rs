@@ -111,11 +111,11 @@ fn object(state: &AppState, theme: &Theme, p: &ConnectionProfile, db: &str, obj:
         menu.push(Menu::item("Select Top 1000 Rows", wrap(TreeAction::SelectTop { profile: pid, obj: obj.clone() })));
     }
     if matches!(obj.kind, ObjectKind::Table | ObjectKind::View) {
-        menu.push(Menu::item("Explore (pivot builder, no SQL)", wrap(TreeAction::Explore { profile: pid, obj: obj.clone() })));
+        menu.push(Menu::item("Explore (pivot builder, no SQL)", wrap(TreeAction::Explore { profile: pid, obj: obj.clone() })).tip("Group, aggregate, filter, and pivot this table in the Explore builder; the SQL it writes runs on this connection"));
     }
     menu.push(Menu::item("New Query", wrap(TreeAction::NewQuery { profile: pid, database: Some(obj.database.clone()) })));
     if obj.kind == ObjectKind::Table {
-        menu.push(Menu::item("Edit Data", wrap(TreeAction::EditData { profile: pid, obj: obj.clone() })));
+        menu.push(Menu::item("Edit Data", wrap(TreeAction::EditData { profile: pid, obj: obj.clone() })).tip("The table in an editable grid: change cells, and add and delete rows. Nothing is written until you save."));
     }
     menu.push(Menu::Sep);
     let kinds: &[(ScriptKind, &str)] = match obj.kind {

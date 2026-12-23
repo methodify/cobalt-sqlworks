@@ -9,15 +9,15 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, Textarea},
-    v_flex, ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
+    v_flex, ActiveTheme as _, Selectable as _, Sizable as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 type Cx<'a> = Context<'a, CobaltView>;
 
-fn cancel_button(cx: &mut Cx) -> Button {
-    Button::new("cancel-dialog").label("Cancel").on_click(cx.listener(|v, _, window, cx| super::cancel(v, window, cx)))
+fn cancel_button(v: &mut CobaltView, cx: &mut Cx) -> Button {
+    crate::dialogs::choice(v, "cancel-dialog", "&Cancel", true, |v, window, cx| super::cancel(v, window, cx), cx)
 }
 
 /// A label and its control, as a row of the egui grid.
@@ -116,8 +116,8 @@ pub fn tile_editor(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyE
         )
         .child(
             buttons()
-                .child(Button::new("tile-save").primary().label(if is_edit { "Save" } else { "Add" }).disabled(!ok).on_click(cx.listener(|v, _, window, cx| tile_save(v, window, cx))))
-                .child(cancel_button(cx))
+                .child(crate::dialogs::choice(v, "tile-save", if is_edit { "&Save" } else { "&Add" }, ok, |v, window, cx| tile_save(v, window, cx), cx).primary())
+                .child(cancel_button(v, cx))
                 .when(!ok, |el| el.child(note("pick a connection and write a query", cx))),
         )
         .into_any_element()
@@ -187,7 +187,7 @@ pub fn pin_tile(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElem
                 .child(grid_row("Show as", kinds))
                 .child(grid_row("Refresh", interval)),
         )
-        .child(buttons().child(Button::new("pin-ok").primary().label("Pin").on_click(cx.listener(|v, _, window, cx| pin_ok(v, window, cx)))).child(cancel_button(cx)))
+        .child(buttons().child(crate::dialogs::choice(v, "pin-ok", "&Pin", true, |v, window, cx| pin_ok(v, window, cx), cx).primary()).child(cancel_button(v, cx)))
         .into_any_element()
 }
 

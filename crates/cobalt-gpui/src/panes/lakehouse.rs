@@ -211,10 +211,10 @@ fn table_row(c: &TableCtx<'_>, schema: Option<&str>, name: &str, depth: usize, l
         Menu::item(if c.sql_tab { "Insert a SELECT that reads it" } else { "Insert a cell that reads it" }, insert.clone()),
         Menu::item("Copy name", copy_eff(spelling.clone())),
         Menu::Sep,
-        Menu::item("Query locally (no Spark)", act({ let (l, e) = (l.clone(), e.clone()); move || LakehouseAction::QueryLocally(l.clone(), e.clone()) })),
-        Menu::item_if("Clone now", c.session_ready && state_label.is_empty(), act({ let (l, e) = (l.clone(), e.clone()); move || LakehouseAction::Mount(l.clone(), e.clone()) })),
-        Menu::item_if("Discard clone", c.session_ready && !state_label.is_empty(), act({ let k = k.clone(); move || LakehouseAction::Discard(k.clone()) })),
-        Menu::item_if("Rewind to the clone", c.session_ready && state_label == "written", act(move || LakehouseAction::Restore(k.clone()))),
+        Menu::item("Query locally (no Spark)", act({ let (l, e) = (l.clone(), e.clone()); move || LakehouseAction::QueryLocally(l.clone(), e.clone()) })).tip("Read the Delta table straight from OneLake with your sign-in, in the local engine: a Local tab with the first 1,000 rows. Read-only."),
+        Menu::item_if("Clone now", c.session_ready && state_label.is_empty(), act({ let (l, e) = (l.clone(), e.clone()); move || LakehouseAction::Mount(l.clone(), e.clone()) })).tip("Make the table in the session now (a shallow clone in sandbox mode), so the first query doesn't wait"),
+        Menu::item_if("Discard clone", c.session_ready && !state_label.is_empty(), act({ let k = k.clone(); move || LakehouseAction::Discard(k.clone()) })).tip("Drop the local clone. The next query clones it from OneLake again; local writes are lost."),
+        Menu::item_if("Rewind to the clone", c.session_ready && state_label == "written", act(move || LakehouseAction::Restore(k.clone()))).tip("Keep the clone, but drop the local writes made since it was cloned"),
     ];
     lines.push(Line::Row(Row {
         icon: Some(ph::TABLE),
@@ -265,9 +265,9 @@ fn files_children(c: &FilesCtx<'_>, dir: &str, depth: usize, lines: &mut Vec<Lin
                 if e.is_dir {
                     let expanded = pane.expanded.contains(&rel);
                     let mut menu = vec![
-                        Menu::item_if("Pull to local", c.session_ready && !is_pulled, pull.clone()),
-                        Menu::item_if("Refresh local copy", c.session_ready && is_pulled, pull),
-                        Menu::item_if("Remove local copy", c.session_ready && is_pulled, remove),
+                        Menu::item_if("Pull to local", c.session_ready && !is_pulled, pull.clone()).tip("Copies this folder into the local mirror so native readers (DuckDB, Arrow files, ML loaders) can open it. Python's open() doesn't need this."),
+                        Menu::item_if("Refresh local copy", c.session_ready && is_pulled, pull).tip("Copies this folder from OneLake again"),
+                        Menu::item_if("Remove local copy", c.session_ready && is_pulled, remove).tip("Deletes the mirrored folder. Local writes you haven't pushed go with it."),
                         Menu::Sep,
                     ];
                     menu.extend(path_menu(&rel));
@@ -304,8 +304,8 @@ fn files_children(c: &FilesCtx<'_>, dir: &str, depth: usize, lines: &mut Vec<Lin
                     let insert = act(move || LakehouseAction::InsertCell(code.clone()));
                     let mut menu = vec![
                         Menu::item("Insert a cell that reads it", insert.clone()),
-                        Menu::item_if("Pull to local", c.session_ready && !is_local, pull),
-                        Menu::item_if("Remove local copy", c.session_ready && is_local, remove),
+                        Menu::item_if("Pull to local", c.session_ready && !is_local, pull).tip("Copies this file into the local mirror for native readers. Python's open() fetches it by itself."),
+                        Menu::item_if("Remove local copy", c.session_ready && is_local, remove).tip("Deletes the mirrored file. Local writes you haven't pushed go with it."),
                         Menu::Sep,
                     ];
                     menu.extend(path_menu(&rel));

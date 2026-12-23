@@ -13,8 +13,8 @@ use gpui_kit::*;
 
 type Cx<'a> = Context<'a, CobaltView>;
 
-fn cancel_button(cx: &mut Cx) -> Button {
-    Button::new("cancel-dialog").label("Cancel").on_click(cx.listener(|v, _, window, cx| super::cancel(v, window, cx)))
+fn cancel_button(v: &mut CobaltView, cx: &mut Cx) -> Button {
+    crate::dialogs::choice(v, "cancel-dialog", "&Cancel", true, |v, window, cx| super::cancel(v, window, cx), cx)
 }
 
 // ---- An SSH server's host key ----
@@ -30,8 +30,8 @@ pub fn host_key(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElem
         .child(note("If you can, compare it with the one the server's administrator gives you. Cobalt remembers the key and refuses to connect if it changes.", cx))
         .child(
             buttons()
-                .child(Button::new("host-key-trust").primary().label("Trust and connect").on_click(cx.listener(|v, _, window, cx| host_key_answer(v, true, window, cx))))
-                .child(cancel_button(cx)),
+                .child(crate::dialogs::choice(v, "host-key-trust", "&Trust and connect", true, |v, window, cx| host_key_answer(v, true, window, cx), cx).primary())
+                .child(cancel_button(v, cx)),
         )
         .into_any_element()
 }
@@ -52,9 +52,9 @@ pub fn fabric_save(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyE
         .child(note("Save As… writes a local .ipynb instead and detaches the tab from Fabric.", cx))
         .child(
             buttons()
-                .child(Button::new("fabric-save").primary().label("Save to Fabric").on_click(cx.listener(|v, _, window, cx| fabric_save_choice(v, 1, window, cx))))
-                .child(Button::new("fabric-save-as").label("Save As…").on_click(cx.listener(|v, _, window, cx| fabric_save_choice(v, 2, window, cx))))
-                .child(cancel_button(cx)),
+                .child(crate::dialogs::choice(v, "fabric-save", "&Save to Fabric", true, |v, window, cx| fabric_save_choice(v, 1, window, cx), cx).primary())
+                .child(crate::dialogs::choice(v, "fabric-save-as", "Save &As…", true, |v, window, cx| fabric_save_choice(v, 2, window, cx), cx))
+                .child(cancel_button(v, cx)),
         )
         .into_any_element()
 }
@@ -79,9 +79,9 @@ pub fn close(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement
         .child(note("Closed tabs can be restored with Ctrl+Shift+T for a while.", cx))
         .child(
             buttons()
-                .child(Button::new("close-save").primary().label("Save").on_click(cx.listener(|v, _, window, cx| close_choice(v, 1, window, cx))))
-                .child(Button::new("close-dont-save").label("Don't save").on_click(cx.listener(|v, _, window, cx| close_choice(v, 2, window, cx))))
-                .child(cancel_button(cx)),
+                .child(crate::dialogs::choice(v, "close-save", "&Save", true, |v, window, cx| close_choice(v, 1, window, cx), cx).primary())
+                .child(crate::dialogs::choice(v, "close-dont-save", "Do&n't save", true, |v, window, cx| close_choice(v, 2, window, cx), cx))
+                .child(cancel_button(v, cx)),
         )
         .into_any_element()
 }
@@ -117,7 +117,7 @@ pub fn close_many(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyEl
         .child(div().text_sm().child(text))
         .child(v_flex().id("dirty-tabs").max_h(px(160.)).overflow_y_scroll().pl_2().children(dirty.into_iter().map(|t| div().text_sm().child(t))))
         .child(note("Closed tabs can be restored with Ctrl+Shift+T for a while; their text is kept.", cx))
-        .child(buttons().child(Button::new("close-many-dont-save").primary().label("Don't save").on_click(cx.listener(|v, _, window, cx| close_many_go(v, window, cx)))).child(cancel_button(cx)))
+        .child(buttons().child(crate::dialogs::choice(v, "close-many-dont-save", "Do&n't save", true, |v, window, cx| close_many_go(v, window, cx), cx).primary()).child(cancel_button(v, cx)))
         .into_any_element()
 }
 
@@ -139,12 +139,12 @@ pub fn delete_profile(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> A
         .child(div().text_sm().child(format!("Delete \"{name}\"? Its saved password is removed from the keychain too.")))
         .child(
             buttons()
-                .child(Button::new("delete-go").danger().label("Delete").on_click(cx.listener(move |v, _, window, cx| {
+                .child(crate::dialogs::choice(v, "delete-go", "&Delete", true, move |v, window, cx| {
                     v.wb.state.dialog = Dialog::None;
                     v.op(|s, c| ops::delete_profile(s, c, profile), cx);
                     closed(v, window, cx);
-                })))
-                .child(cancel_button(cx)),
+                }, cx).danger())
+                .child(cancel_button(v, cx)),
         )
         .into_any_element()
 }
@@ -154,12 +154,12 @@ pub fn empty_scratch(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> An
         .child(div().text_sm().child("Delete every table in the scratch database? Tabs connected to it are disconnected; the file is made again on the next connection."))
         .child(
             buttons()
-                .child(Button::new("empty-go").danger().label("Empty").on_click(cx.listener(|v, _, window, cx| {
+                .child(crate::dialogs::choice(v, "empty-go", "&Empty", true, |v, window, cx| {
                     v.wb.state.dialog = Dialog::None;
                     v.op(ops::empty_scratch, cx);
                     closed(v, window, cx);
-                })))
-                .child(cancel_button(cx)),
+                }, cx).danger())
+                .child(cancel_button(v, cx)),
         )
         .into_any_element()
 }
@@ -171,12 +171,12 @@ pub fn delete_group(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
         .child(div().text_sm().child(format!("Delete group \"{name}\"? Its connections are kept (ungrouped).")))
         .child(
             buttons()
-                .child(Button::new("delete-go").danger().label("Delete").on_click(cx.listener(move |v, _, window, cx| {
+                .child(crate::dialogs::choice(v, "delete-go", "&Delete", true, move |v, window, cx| {
                     v.wb.state.dialog = Dialog::None;
                     v.op(|s, c| ops::delete_group(s, c, group), cx);
                     closed(v, window, cx);
-                })))
-                .child(cancel_button(cx)),
+                }, cx).danger())
+                .child(cancel_button(v, cx)),
         )
         .into_any_element()
 }
@@ -198,12 +198,12 @@ pub fn write(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement
         .child(div().text_sm().font_family(theme.mono_font_family.clone()).text_color(theme.warning).child(preview.clone()).id("guard-preview").role(Role::Status).aria_label(format!("statement: {preview}")).test_support())
         .child(
             buttons()
-                .child(Button::new("run-anyway").warning().label("Run anyway").on_click(cx.listener(|v, _, window, cx| {
+                .child(crate::dialogs::choice(v, "run-anyway", "&Run anyway", true, |v, window, cx| {
                     let Dialog::ConfirmWrite { tab_index, script, opts, start_line, .. } = std::mem::take(&mut v.wb.state.dialog) else { return };
                     v.op(|s, c| ops::execute(s, c, tab_index, script, opts, start_line), cx);
                     closed(v, window, cx);
-                })))
-                .child(cancel_button(cx)),
+                }, cx).warning())
+                .child(cancel_button(v, cx)),
         )
         .into_any_element()
 }
@@ -219,12 +219,12 @@ pub fn forget_local(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> Any
         .child(v_flex().children(body.lines().map(|l| note(l.to_string(), cx))))
         .child(
             buttons()
-                .child(Button::new("forget-go").primary().label("Forget").accessibility_label("forget local go").on_click(cx.listener(|v, _, window, cx| {
+                .child(crate::dialogs::choice(v, "forget-go", "&Forget", true, |v, window, cx| {
                     let Dialog::ConfirmForgetLocal { name } = std::mem::take(&mut v.wb.state.dialog) else { return };
                     v.op(|s, c| ops::forget_local_table(s, c, &name), cx);
                     closed(v, window, cx);
-                })))
-                .child(cancel_button(cx)),
+                }, cx).primary().accessibility_label("forget local go"))
+                .child(cancel_button(v, cx)),
         )
         .into_any_element()
 }
