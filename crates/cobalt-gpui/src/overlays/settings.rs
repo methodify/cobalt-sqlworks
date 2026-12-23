@@ -722,7 +722,7 @@ impl P<'_, '_> {
             .child(self.check("highlight-statement", "Highlight the current statement", |s| &mut s.editor.highlight_current_statement))
             .child(self.check("intellisense", "IntelliSense", |s| &mut s.editor.completion_enabled))
             .child(self.check("suggest-typing", "Suggest while typing", |s| &mut s.editor.completion_on_type))
-            .child(self.check("uppercase-complete", "Uppercase keywords on completion", |s| &mut s.editor.uppercase_keywords_on_complete))
+            .child(self.check("uppercase-complete", "Uppercase keywords on completion", |s| &mut s.editor.uppercase_keywords_on_complete).tooltip("Off: SQL keywords, functions, and types are suggested and inserted in lower case. Snippets and DAX keep their own case."))
             .child(self.check("joins", "Suggest joins from foreign keys", |s| &mut s.editor.completion_joins).tooltip("After JOIN, offer whole joins (Customers c ON c.Id = o.CustomerId) to tables a foreign key links to the ones already in the query; after ON, offer the condition."))
             .child(self.check("values", "Suggest a column's values", |s| &mut s.editor.completion_values).tooltip("After col =, col IN ( or inside a quote, offer the column's values. Reads up to 100 distinct values from the first 10,000 rows of the table over the metadata connection, once per column."))
             .child(div().pl_4().child(self.check("fk-names", "Show names beside foreign-key values", |s| &mut s.editor.completion_fk_names).disabled(!values).tooltip("For a column with a foreign key, such as customer_id, show the name of the row each value refers to. Type a name to find its id. Looks up at most 100 rows of the other table by key, once per column.")))
@@ -859,7 +859,7 @@ impl P<'_, '_> {
             .child(section("Export defaults", self.cx))
             .child(self.row("CSV delimiter").child(delim).child(self.check("csv-headers", "Headers", |s| &mut s.export.csv_include_headers)).child(self.check("csv-bom", "UTF-8 BOM", |s| &mut s.export.csv_bom)).child(self.check("csv-quote", "Quote all", |s| &mut s.export.csv_quote_all)))
             .child(h_flex().gap_3().child(self.check("json-pretty", "Pretty JSON", |s| &mut s.export.json_pretty)).child(self.check("excel-freeze", "Excel: freeze header", |s| &mut s.export.excel_freeze_header)).child(self.check("excel-filter", "Excel: autofilter", |s| &mut s.export.excel_autofilter)))
-            .child(self.row("Parquet compression").child(pq).child(self.check("open-after", "Open file after save", |s| &mut s.export.open_after_save)))
+            .child(self.row("Parquet compression").child(pq).child(self.check("open-after", "Open file after save", |s| &mut s.export.open_after_save).tooltip("Opens an exported file with the program for its type, and a Delta table's folder. When a run writes several files, the first one opens. Files saved to a lakehouse don't open.")))
             .into_any_element()
     }
 
@@ -876,7 +876,7 @@ impl P<'_, '_> {
             .child(self.muted("Microsoft Entra ID sign-in uses a public-client app registration. Cobalt's default is used when this is empty; set your own if your tenant requires it."))
             .child(self.row("Entra client ID").child(client))
             .child(self.row("Default tenant").child(tenant))
-            .child(self.check("reconnect", "Reconnect automatically when a run finds the session closed", |s| &mut s.connections.reconnect_on_run))
+            .child(self.check("reconnect", "Reconnect automatically when a run finds the session closed", |s| &mut s.connections.reconnect_on_run).tooltip("Off: the run stops and tells you, because temporary tables, SET options, and open transactions went with the session. Run again to open a new one. Dashboards always reconnect."))
             .child(section("Semantic models", self.cx))
             .child(self.muted("How DAX query tabs, Explore, the model explorer and dashboard tiles reach a Power BI / Fabric semantic model. Azure Analysis Services and HTTP endpoints always use XMLA."))
             .child(self.row("Transport").child(transport))
@@ -1333,12 +1333,14 @@ impl P<'_, '_> {
         if let Some(mb) = typed.and_then(|t| t.trim().parse::<u64>().ok()) {
             self.d.advanced.memory_budget_bytes = mb * 1024 * 1024;
         }
-        let log_level = self.dropdown("log-level", "Log level", ["error", "warn", "info", "debug", "trace"].into_iter().map(|c| (c.to_string(), c.to_string())).collect(), |s| &mut s.advanced.log_level);
+        let log_level = self.dropdown("log-level", "Log level", crate::logs::LEVELS.into_iter().map(|c| (c.to_string(), c.to_string())).collect(), |s| &mut s.advanced.log_level);
         let paths = &self.wb.paths;
         let info = format!(
-            "Settings: {}\nData: {}\nSpill: {}\nSpark runtime: {}",
+            "Settings: {}\nData: {}\nLog: {}{}\nSpill: {}\nSpark runtime: {}",
             paths.settings_file().display(),
             paths.db_file().display(),
+            crate::logs::file(&paths.log_dir).display(),
+            if crate::logs::from_env() { " (COBALT_LOG is set, so it decides the level)" } else { "" },
             paths.spill_dir().display(),
             runtime::dirs(&self.wb.settings, paths).root.display()
         );

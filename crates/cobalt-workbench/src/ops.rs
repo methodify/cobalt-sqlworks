@@ -55,7 +55,8 @@ pub struct ExportDone {
     pub result: Result<String, String>,
     /// Set for run-to-export: the tab whose run fed the export (the message lands in its Messages).
     pub tab: Option<TabId>,
-    /// Local output (first result set) so the message can offer "Open folder".
+    /// Local output (first result set), so the message can offer "Open folder" and Settings can
+    /// have it opened.
     pub path: Option<PathBuf>,
 }
 
@@ -2510,7 +2511,7 @@ pub fn execute(state: &mut AppState, cx: &Ctx, idx: usize, script: String, mut o
     t.pending_run = None;
     let tab_id = t.id;
     let sink = job.map(|j| spawn_run_export(state, cx, Some(tab_id), *j));
-    cx.session.send(Command::Run { tab: tab_id, run: run_id, script, opts, start_line, sink });
+    cx.session.send(Command::Run { tab: tab_id, run: run_id, script, opts, start_line, sink, reconnect: cx.settings.connections.reconnect_on_run });
     state.history.loaded = false;
 }
 
@@ -4075,7 +4076,7 @@ pub fn start_export(state: &mut AppState, cx: &Ctx) {
                 let shown = if ext == "sqlite" || ext == "duckdb" { let t = if ext == "duckdb" { opts.duckdb.table.clone() } else { opts.sqlite.table.clone() }; format!("table {} in {}", if t.is_empty() { path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { t }, path.display()) } else { path.display().to_string() };
                 cobalt_export::export_to_file(&rs, format, &path, &opts, &fmt, &mut progress).map(|s| format!("Wrote {} rows ({}) to {shown} in {:.1}s", fmt_count(s.rows as u64), humansize::format_size(s.bytes, humansize::DECIMAL), started.elapsed().as_secs_f32())).map_err(|e| e.to_string())
             };
-            let _ = tx.send(ExportDone { result, tab: None, path: None });
+            let _ = tx.send(ExportDone { result, tab: None, path: Some(path) });
             host.request_repaint();
         })
         .ok();
@@ -4093,8 +4094,22 @@ fn subset(rs: &Arc<cobalt_results::ResultSet>, sel: &Selection) -> Result<Arc<co
     Ok(cobalt_results::ResultSet::from_batches(0, columns, vec![b]))
 }
 
+/// Settings > Results > Open file after save. COBALT_NO_OPEN=1 only logs it (the check scripts).
+fn open_saved(cx: &Ctx, path: &std::path::Path) {
+    tracing::info!(path = %path.display(), "opening the exported file");
+    if std::env::var_os("COBALT_NO_OPEN").is_some() {
+        return;
+    }
+    if let Err(e) = open::that(path) {
+        cx.toast(ToastKind::Error, format!("Could not open {}: {e}", path.display()));
+    }
+}
+
 pub fn on_export_done(state: &mut AppState, cx: &Ctx, done: ExportDone) {
     state.export_progress = None;
+    if let (true, Ok(_), Some(p)) = (cx.settings.export.open_after_save, &done.result, &done.path) {
+        open_saved(cx, p);
+    }
     if let Some(tab) = done.tab {
         // run-to-export: the outcome belongs to the run, not to a dialog
         if let Some(r) = state.tab_mut(tab).and_then(|t| t.run.as_mut()) {

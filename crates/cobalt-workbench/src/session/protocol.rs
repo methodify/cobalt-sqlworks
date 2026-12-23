@@ -52,7 +52,9 @@ pub enum Command {
     Disconnect { tab: TabId },
     /// Execute a whole script (split into GO batches by the actor).
     /// `start_line` maps batch line numbers back to the editor (1-based line of the selection start).
-    Run { tab: TabId, run: RunId, script: String, opts: ExecOptions, start_line: u32, sink: Option<RunSink> },
+    /// `reconnect`: when the session turns out to have been closed while idle, open a new one and
+    /// run there; otherwise stop with [`Event::SessionClosed`].
+    Run { tab: TabId, run: RunId, script: String, opts: ExecOptions, start_line: u32, sink: Option<RunSink>, reconnect: bool },
     Cancel { tab: TabId },
     /// Import Data: bulk-load Arrow batches (arriving on `rx` from a reader thread) into `table` on
     /// the tab's connection, creating it first when `create_sql` is given. One transaction.
@@ -109,6 +111,8 @@ pub enum Event {
     /// The connection had died and could not be replaced (sign-in expired, server unreachable).
     /// `rerun`: the command that found it dead was a Run, worth repeating once reconnected.
     ConnectionLost { tab: TabId, error: String, hint: Option<String>, idle: Duration, rerun: bool },
+    /// A run found its session closed while idle, and Settings says not to open another.
+    SessionClosed { tab: TabId, idle: Duration },
     NotConnected { tab: TabId },
     RunStarted { tab: TabId, run: RunId, batches: usize },
     BatchStarted { tab: TabId, run: RunId, batch: usize, start_line: u32 },

@@ -130,8 +130,8 @@ pub struct EditorSettings {
     /// Write view changes made in the results (chart, pivot, formats, layout) back into the
     /// script as `-- cobalt` lines.
     pub view_directives_write: bool,
+    /// SQL keywords, functions and types from the suggestions go in as upper case; off = lower.
     pub uppercase_keywords_on_complete: bool,
-    pub auto_save: bool,
     /// Format document: keyword case, indent width, blank lines between statements.
     pub format_uppercase_keywords: bool,
     pub format_indent: u8,
@@ -160,7 +160,6 @@ impl Default for EditorSettings {
             format_uppercase_keywords: true,
             format_indent: 4,
             format_blank_lines: 1,
-            auto_save: false,
         }
     }
 }
@@ -171,8 +170,6 @@ pub struct ExecutionSettings {
     pub row_cap: u64,
     pub command_timeout_secs: u32,
     pub select_top_n: u32,
-    pub stop_on_error: bool,
-    pub arithabort: bool,
     /// Session SET defaults for every new tab (each tab can override in Execution options).
     pub session: crate::ExecOptions,
     /// Keyboard shortcuts that run a procedure on the selected text (SSMS's Alt+F1 = sp_help).
@@ -180,7 +177,7 @@ pub struct ExecutionSettings {
 }
 impl Default for ExecutionSettings {
     fn default() -> Self {
-        Self { row_cap: 10_000, command_timeout_secs: 0, select_top_n: 1000, stop_on_error: true, arithabort: true, session: crate::ExecOptions::default(), query_shortcuts: QueryShortcut::defaults() }
+        Self { row_cap: 10_000, command_timeout_secs: 0, select_top_n: 1000, session: crate::ExecOptions::default(), query_shortcuts: QueryShortcut::defaults() }
     }
 }
 
@@ -222,7 +219,6 @@ pub struct ResultsSettings {
     pub auto_size_sample_rows: usize,
     pub datetime_format: String,
     pub show_row_numbers: bool,
-    pub copy_include_headers: bool,
     pub copy_null_as: String,
 }
 impl Default for ResultsSettings {
@@ -235,7 +231,6 @@ impl Default for ResultsSettings {
             auto_size_sample_rows: 200,
             datetime_format: "%Y-%m-%d %H:%M:%S%.f".into(),
             show_row_numbers: true,
-            copy_include_headers: false,
             copy_null_as: "NULL".into(),
         }
     }
@@ -260,6 +255,7 @@ pub struct ExportSettings {
     pub excel_autofilter: bool,
     pub excel_bold_header: bool,
     pub delta_mode: String,
+    /// Open an exported file with the program for its type (a Delta table: its folder).
     pub open_after_save: bool,
     pub last_dir: Option<String>,
     /// Extension of the format chosen last time (`csv`, `parquet`, `delta`…).
@@ -302,8 +298,8 @@ pub struct ConnectionSettings {
     pub entra_client_id: String,
     pub entra_default_tenant: Option<String>,
     pub entra_redirect_port: Option<u16>,
-    pub default_auth: String,
-    pub metadata_connection: bool,
+    /// When a run finds that its idle session was closed, open a new one and run. Off: the run
+    /// stops and says so (temporary tables and SET options went with the session).
     pub reconnect_on_run: bool,
 }
 impl ConnectionSettings {
@@ -321,8 +317,6 @@ impl Default for ConnectionSettings {
             entra_client_id: DEFAULT_ENTRA_CLIENT_ID.into(),
             entra_default_tenant: None,
             entra_redirect_port: None,
-            default_auth: "sql_login".into(),
-            metadata_connection: true,
             reconnect_on_run: true,
         }
     }
@@ -482,15 +476,12 @@ impl Default for SparkSettings {
 pub struct AdvancedSettings {
     /// Bytes of result data held in RAM before spilling to disk.
     pub memory_budget_bytes: u64,
-    pub temp_dir: Option<String>,
+    /// `off`, `error`, `warn`, `info`, `debug` or `trace`; the `COBALT_LOG` variable wins.
     pub log_level: String,
-    /// `auto` (GPU via wgpu; Mesa OpenGL when there is no GPU), `wgpu-only`, or `opengl`.
-    /// Legacy value `wgpu` behaves like `auto`. Takes effect at the next start.
-    pub renderer: String,
 }
 impl Default for AdvancedSettings {
     fn default() -> Self {
-        Self { memory_budget_bytes: 1024 * 1024 * 1024, temp_dir: None, log_level: "info".into(), renderer: "auto".into() }
+        Self { memory_budget_bytes: 1024 * 1024 * 1024, log_level: "info".into() }
     }
 }
 

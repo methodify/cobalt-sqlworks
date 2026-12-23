@@ -2331,6 +2331,25 @@ impl AppState {
                     out.push(Followup::Reconnect(tab));
                 }
             }
+            Event::SessionClosed { tab, idle } => {
+                let text = format!(
+                    "The connection had been closed while idle ({}). Its temporary tables, SET options, and open transactions are gone. Run again to open a new session. (Settings > Connections > Reconnect automatically is off.)",
+                    fmt_idle(idle)
+                );
+                if let Some(t) = self.tab_mut(tab) {
+                    if let Some(db) = t.conn.database() {
+                        t.last_database = Some(db.to_string());
+                    }
+                    t.conn = ConnState::Disconnected;
+                    if let Some(r) = t.run.as_mut().filter(|r| r.is_live()) {
+                        r.state = RunViewState::Failed;
+                        r.elapsed = r.started.elapsed();
+                        r.messages.push(MessageLine { text: text.clone(), is_error: true, is_batch_header: false, line: None, path: None });
+                        out.push(Followup::FinishHistory { history_id: r.history_id, elapsed: r.elapsed, rows: 0, cancelled: false, failed: true, error: Some(text.clone()) });
+                    }
+                    out.push(Followup::Toast(ToastKind::Error, text));
+                }
+            }
             Event::NotConnected { tab } => {
                 if let Some(t) = self.tab_mut(tab) {
                     if let Some(r) = &mut t.run {

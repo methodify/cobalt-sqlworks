@@ -366,6 +366,7 @@ impl CobaltView {
         }
         let (_, toasts) = self.wb.apply_settings_patches();
         self.add_toasts(toasts);
+        crate::logs::set_level(&self.wb.settings.advanced.log_level);
         let at_end = self.wb.settings.appearance.new_tab_at_end;
         cobalt_workbench::layout::sync_layout(&mut self.wb.state, at_end);
         // commands queued by widgets that could not run them in place
@@ -2372,7 +2373,13 @@ impl CobaltView {
     }
 
     pub(crate) fn cancel_dialog(&mut self, cx: &mut Context<Self>) {
-        self.wb.state.dialog = Dialog::None;
+        // no password, no connection: the tab isn't connecting any more, and its run doesn't wait
+        if let Dialog::Password { purpose: cobalt_workbench::state::ConnectPurpose::Tab { tab, .. }, .. } = std::mem::take(&mut self.wb.state.dialog) {
+            if let Some(t) = self.wb.state.tab_mut(tab) {
+                t.conn = cobalt_workbench::state::ConnState::Disconnected;
+                t.pending_run = None;
+            }
+        }
         self.password_for = None;
         self.choose_for = None;
         cx.notify();

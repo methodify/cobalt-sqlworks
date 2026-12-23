@@ -200,6 +200,8 @@ with "The connection had been closed while idle (…); reconnected to *db* as SP
 was in flight when the session died fails with the transport error in Messages and the tab shows
 disconnected; the next run reconnects to the same database. The object explorer's own connection
 heals the same way, so "Refresh list" in the database picker works after an idle stretch.
+To have the run stop instead, clear **Reconnect automatically when a run finds the session closed**
+in **Settings > Connections**.
 
 Dev knobs: `COBALT_IDLE_PING_SECS=2` shortens the idle threshold; `COBALT_TEST_EXPIRED_TOKENS=1`
 treats every Entra token as expired (forces the silent refresh); the agent verb `break_connection`

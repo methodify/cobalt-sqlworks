@@ -304,7 +304,7 @@ fn run_tile(state: &mut AppState, cx: &Ctx, idx: usize, ti: usize) {
         opts.timeout_secs = cx.settings.execution.command_timeout_secs;
     }
     opts.plan = cobalt_core::PlanMode::None;
-    cx.session.send(crate::session::Command::Run { tab: tile.tab.id, run: run_id, script: tile.spec.sql.clone(), opts, start_line: 1, sink: None });
+    cx.session.send(crate::session::Command::Run { tab: tile.tab.id, run: run_id, script: tile.spec.sql.clone(), opts, start_line: 1, sink: None, reconnect: true });
 }
 
 /// Each frame: start the runs that waited for a connection, refresh tiles whose interval has

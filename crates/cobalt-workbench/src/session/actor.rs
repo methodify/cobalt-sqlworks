@@ -22,7 +22,7 @@ fn idle_ping_after() -> Duration {
 }
 
 pub enum TabMsg {
-    Run { run: RunId, script: String, opts: ExecOptions, start_line: u32, sink: Option<RunSink> },
+    Run { run: RunId, script: String, opts: ExecOptions, start_line: u32, sink: Option<RunSink>, reconnect: bool },
     Cancel,
     #[cfg(feature = "agent")]
     SimulateLost,
@@ -48,6 +48,8 @@ async fn open(shared: &Shared, profile: &ConnectionProfile, creds: &ResolvedCred
 enum Live {
     Same,
     Reconnected { idle: Duration },
+    /// Dead, and the caller asked not to replace it.
+    Closed { idle: Duration },
 }
 
 /// Make sure `conn` is alive before a command. A connection idle past [`IDLE_PING_AFTER`] is
@@ -62,6 +64,7 @@ async fn ensure_live(
     role: ConnectionRole,
     last_used: Instant,
     force_dead: bool,
+    reconnect: bool,
 ) -> Result<Live, (String, Option<String>)> {
     let idle = last_used.elapsed();
     let mut dead = force_dead || !conn.is_usable();
@@ -69,17 +72,20 @@ async fn ensure_live(
         match tokio::time::timeout(PING_TIMEOUT, conn.ping()).await {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                tracing::info!(spid = ?conn.spid(), idle_secs = idle.as_secs(), "idle connection is dead ({e}); reconnecting");
+                tracing::info!(spid = ?conn.spid(), idle_secs = idle.as_secs(), "idle connection is dead ({e})");
                 dead = true;
             }
             Err(_) => {
-                tracing::info!(spid = ?conn.spid(), idle_secs = idle.as_secs(), "idle connection did not answer a ping; reconnecting");
+                tracing::info!(spid = ?conn.spid(), idle_secs = idle.as_secs(), "idle connection did not answer a ping");
                 dead = true;
             }
         }
     }
     if !dead {
         return Ok(Live::Same);
+    }
+    if !reconnect {
+        return Ok(Live::Closed { idle });
     }
     let database = conn.current_database().to_string();
     // No `close()`: the socket is dead or mid-read; dropping it is the only thing that works.
@@ -114,10 +120,15 @@ pub async fn tab_actor(
     while let Some(msg) = rx.recv().await {
         let needs_conn = matches!(msg, TabMsg::Run { .. } | TabMsg::Import { .. } | TabMsg::ChangeDatabase { .. });
         if needs_conn {
-            match ensure_live(&shared, &profile, &mut creds, &mut conn, ConnectionRole::Query, last_used, std::mem::take(&mut force_dead)).await {
+            let reconnect = !matches!(msg, TabMsg::Run { reconnect: false, .. });
+            match ensure_live(&shared, &profile, &mut creds, &mut conn, ConnectionRole::Query, last_used, std::mem::take(&mut force_dead), reconnect).await {
                 Ok(Live::Same) => {}
                 Ok(Live::Reconnected { idle }) => {
                     shared.emit(Event::Reconnected { tab, engine: conn.engine().clone(), spid: conn.spid(), database: conn.current_database().to_string(), idle });
+                }
+                Ok(Live::Closed { idle }) => {
+                    shared.emit(Event::SessionClosed { tab, idle });
+                    return;
                 }
                 Err((error, hint)) => {
                     let rerun = matches!(msg, TabMsg::Run { .. });
@@ -141,7 +152,7 @@ pub async fn tab_actor(
                     break;
                 }
             }
-            TabMsg::Run { run, script, opts, start_line, sink } => {
+            TabMsg::Run { run, script, opts, start_line, sink, .. } => {
                 let before = conn.current_database().to_string();
                 let lost = run_script(tab, run, &script, &opts, start_line, sink, &mut *conn, &mut rx, &shared).await;
                 if lost {
@@ -479,9 +490,7 @@ async fn run_script(
         }
         if had_error {
             failed = true;
-            if opts_stop_on_error(opts) {
-                break 'batches;
-            }
+            break 'batches;
         }
     }
     if let Some(s) = &sink {
@@ -490,10 +499,6 @@ async fn run_script(
     }
     shared.emit(Event::RunDone { tab, run, cancelled, failed, elapsed: started.elapsed(), total_rows });
     false
-}
-
-fn opts_stop_on_error(_opts: &ExecOptions) -> bool {
-    true
 }
 
 /// The per-profile metadata session. Opens lazily, pings after an idle stretch, and when the

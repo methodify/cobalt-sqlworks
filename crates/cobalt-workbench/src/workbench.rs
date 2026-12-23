@@ -362,7 +362,6 @@ impl Workbench {
         }
         out.close = std::mem::take(&mut self.state.close_for_update);
         self.font_manager_tick(&mut out);
-        self.note_toasts(&out.toasts);
         out
     }
 
@@ -465,7 +464,8 @@ impl Workbench {
         }
     }
 
-    /// Keep the last toasts for diagnostics (the agent's `state`) and the log.
+    /// Keep the last toasts for diagnostics (the agent's `state`) and the log. The front end calls
+    /// this with every toast it shows, a tick's included.
     pub fn note_toasts(&mut self, list: &[(ToastKind, String)]) {
         for (k, m) in list {
             tracing::info!(target: "cobalt::toast", "{k:?}: {m}");

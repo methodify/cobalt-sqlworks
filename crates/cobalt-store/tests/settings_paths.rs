@@ -18,7 +18,6 @@ fn settings_roundtrip() {
     s.export.csv_line_ending = "\n".into();
     s.connections.entra_default_tenant = Some("tenant".into());
     s.history.retention_days = 7;
-    s.advanced.temp_dir = Some("D:\\tmp".into());
     save_settings(&path, &s).unwrap();
 
     let text = fs::read_to_string(&path).unwrap();
@@ -66,6 +65,36 @@ fn settings_partial_file_fills_defaults() {
     )
     .unwrap();
     assert_eq!(load_settings(&path).editor.tab_size, 3);
+}
+
+/// Settings that no code read were removed on 2026-12-23. A file that still has them loads, keeps
+/// everything else, and loses them at the next save.
+#[test]
+fn settings_removed_keys_are_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(
+        &path,
+        "[editor]\nauto_save = true\ntab_size = 2\n\
+         [execution]\nstop_on_error = false\narithabort = false\nrow_cap = 7\n\
+         [results]\ncopy_include_headers = true\nnull_text = \"-\"\n\
+         [connections]\ndefault_auth = \"entra\"\nmetadata_connection = false\nreconnect_on_run = false\n\
+         [advanced]\ntemp_dir = \"D:/tmp\"\nrenderer = \"opengl\"\nlog_level = \"debug\"\n",
+    )
+    .unwrap();
+    let s = load_settings(&path);
+    assert_eq!(s.editor.tab_size, 2);
+    assert_eq!(s.execution.row_cap, 7);
+    assert_eq!(s.results.null_text, "-");
+    assert!(!s.connections.reconnect_on_run);
+    assert_eq!(s.advanced.log_level, "debug");
+    assert!(!cobalt_store::settings::bad_path(&path).exists());
+    save_settings(&path, &s).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    for gone in ["auto_save", "stop_on_error", "copy_include_headers", "default_auth", "metadata_connection", "temp_dir", "renderer"] {
+        assert!(!text.contains(gone), "{gone}");
+    }
+    assert_eq!(load_settings(&path), s);
 }
 
 #[test]
@@ -130,16 +159,6 @@ fn app_paths_for_test_and_spill_cleanup() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     assert_eq!(left, ["keep-me.txt"]);
-
-    let moved = paths
-        .clone()
-        .with_temp_dir(dir.path().join("other-temp"))
-        .unwrap();
-    assert!(moved.temp_dir.is_dir());
-    assert_eq!(
-        moved.spill_dir(),
-        dir.path().join("other-temp").join("spill")
-    );
 
     // Store opens fine at the resolved db path.
     let store = Store::open(&paths.db_file()).unwrap();

@@ -670,7 +670,7 @@ impl BatchBuilder {
                         self.conversion_failures += 1;
                         if !self.warned {
                             self.warned = true;
-                            tracing::warn!(column = %self.schema.field(i).name(), value = ?v, "value not representable in Arrow type; stored as NULL");
+                            tracing::warn!(column = %self.schema.field(i).name(), "value not representable in Arrow type; stored as NULL");
                         }
                     }
                 }

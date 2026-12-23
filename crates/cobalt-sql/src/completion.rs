@@ -181,11 +181,13 @@ pub struct CompletionOptions {
     pub alias_style: AliasStyle,
     /// A table picked after FROM / JOIN gets an alias too.
     pub alias_on_table: bool,
+    /// Keywords, functions and types as the lists have them (upper case); off = lower case.
+    pub uppercase_keywords: bool,
 }
 
 impl Default for CompletionOptions {
     fn default() -> Self {
-        Self { joins: true, values: true, fk_names: true, alias_style: AliasStyle::Initials, alias_on_table: false }
+        Self { joins: true, values: true, fk_names: true, alias_style: AliasStyle::Initials, alias_on_table: false, uppercase_keywords: true }
     }
 }
 
@@ -398,6 +400,12 @@ pub fn complete(req: &CompletionRequest) -> Completions {
     }
 
     let mut items = ctx.gather(&prefix);
+    if !req.options.uppercase_keywords {
+        for it in items.iter_mut().filter(|i| matches!(i.kind, CompletionKind::Keyword | CompletionKind::Function | CompletionKind::Type)) {
+            it.label = it.label.to_lowercase();
+            it.insert = it.insert.to_lowercase();
+        }
+    }
     // --- filter, score, rank ------------------------------------------------------
     items.retain(|it| matches_prefix(&it.label, &prefix));
     for mut it in values {
@@ -963,15 +971,16 @@ impl<'a> Ctx<'a> {
                     let alias = make_alias(&t.name, self.options.alias_style, &taken);
                     let new_q = alias.as_deref().map(|a| self.q(a)).unwrap_or_else(|| self.q(&t.name));
                     let cond = self.condition(&new_q, t_cols, &old_q, here_cols);
+                    let on = if self.options.uppercase_keywords { "ON" } else { "on" };
                     let head = match &alias {
                         Some(a) => format!("{} {}", qualified_insert(t, self.dialect), self.q(a)),
                         None => qualified_insert(t, self.dialect),
                     };
                     let label = match &alias {
-                        Some(a) => format!("{} {} ON {cond}", t.name, self.q(a)),
-                        None => format!("{} ON {cond}", t.name),
+                        Some(a) => format!("{} {} {on} {cond}", t.name, self.q(a)),
+                        None => format!("{} {on} {cond}", t.name),
                     };
-                    v.push(item(label, format!("{head} ON {cond}"), CompletionKind::Join, Some(format!("Join · {}", fk.name))));
+                    v.push(item(label, format!("{head} {on} {cond}"), CompletionKind::Join, Some(format!("Join · {}", fk.name))));
                 }
             }
         }
@@ -1024,7 +1033,7 @@ impl<'a> Ctx<'a> {
 
     /// `a.x = b.y AND a.z = b.w`.
     fn condition(&self, a: &str, a_cols: &[String], b: &str, b_cols: &[String]) -> String {
-        a_cols.iter().zip(b_cols).map(|(x, y)| format!("{a}.{} = {b}.{}", self.q(x), self.q(y))).collect::<Vec<_>>().join(" AND ")
+        a_cols.iter().zip(b_cols).map(|(x, y)| format!("{a}.{} = {b}.{}", self.q(x), self.q(y))).collect::<Vec<_>>().join(if self.options.uppercase_keywords { " AND " } else { " and " })
     }
 
     fn statement_start(&self) -> Vec<CompletionItem> {
@@ -1661,6 +1670,20 @@ mod tests {
         let text = text_with_marker.replacen('|', "", 1);
         let cat = catalog();
         complete(&CompletionRequest { text: &text, cursor, catalog: Some(&cat), databases: &[], max_items: 0, user_snippets: &[], dialect: Dialect::TSql, extra_functions: &[], options, column_values: None })
+    }
+
+    #[test]
+    fn lower_case_keywords_when_asked() {
+        let lower = CompletionOptions { uppercase_keywords: false, ..Default::default() };
+        let c = with_options("sel|", lower);
+        assert!(c.items.iter().any(|i| i.kind == CompletionKind::Keyword && i.insert == "select" && i.label == "select"), "{:?}", labels(&c));
+        let c = with_options("SELECT cou|", lower);
+        assert!(c.items.iter().any(|i| i.kind == CompletionKind::Function && i.insert.starts_with("count")), "{:?}", labels(&c));
+        // names keep their case
+        let c = with_options("SELECT * FROM sales.Orders o JOIN cu|", lower);
+        assert_eq!(c.items[0].insert, "Customers c on c.CustomerId = o.CustomerId");
+        let c = at("sel|");
+        assert!(c.items.iter().any(|i| i.kind == CompletionKind::Keyword && i.insert == "SELECT"));
     }
 
     #[test]

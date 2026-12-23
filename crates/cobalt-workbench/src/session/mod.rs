@@ -180,7 +180,7 @@ async fn dispatcher(mut rx: mpsc::UnboundedReceiver<Command>, shared: Shared) {
                     shared.emit(Event::Disconnected { tab });
                 }
             }
-            Command::Run { tab, run, script, opts, start_line, sink } => route_tab(&tabs, &shared, tab, actor::TabMsg::Run { run, script, opts, start_line, sink }),
+            Command::Run { tab, run, script, opts, start_line, sink, reconnect } => route_tab(&tabs, &shared, tab, actor::TabMsg::Run { run, script, opts, start_line, sink, reconnect }),
             Command::Cancel { tab } => match tabular.get(&tab) {
                 Some(flag) if !flag.is_closed() => {
                     let _ = flag.send(true);

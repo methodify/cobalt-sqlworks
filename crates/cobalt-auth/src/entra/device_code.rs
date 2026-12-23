@@ -66,7 +66,7 @@ pub async fn device_code_login(
         }),
         expires_in,
     };
-    tracing::info!(code = %prompt.user_code, "device-code sign-in started");
+    tracing::info!("device-code sign-in started");
     on_prompt(&prompt);
 
     let deadline = Instant::now() + expires_in;

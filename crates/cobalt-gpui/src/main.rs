@@ -19,6 +19,7 @@ mod grid;
 mod host;
 mod keymap;
 mod kit;
+mod logs;
 mod marks;
 mod menubar;
 mod messages;
@@ -37,7 +38,7 @@ use gpui_kit::*;
 const SINGLE_INSTANCE: bool = true;
 
 fn main() {
-    init_tracing();
+    logs::init();
     use cobalt_workbench::instance;
     // the dev build takes part only when COBALT_INSTANCE is set
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -46,6 +47,10 @@ fn main() {
         instance::Claim::Forwarded => return,
         instance::Claim::Primary(r) => r,
     };
+    if let Ok(paths) = cobalt_store::AppPaths::new() {
+        logs::open(&paths.log_dir);
+        logs::set_level(&cobalt_store::load_settings(&paths.settings_file()).advanced.log_level);
+    }
     let (host, wakes) = host::channel();
     let (mut wb, toasts) = cobalt_workbench::Workbench::start(host);
     instance.bind(wb.host.clone());
@@ -127,10 +132,4 @@ pub(crate) fn save_window(store: &cobalt_store::Store, window: &Window) {
     if let Err(e) = store.set_kv("window", &s) {
         tracing::warn!("window size not saved: {e}");
     }
-}
-
-fn init_tracing() {
-    use tracing_subscriber::{fmt, EnvFilter};
-    let filter = EnvFilter::try_from_env("COBALT_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
-    let _ = fmt().with_env_filter(filter).with_writer(std::io::stderr).try_init();
 }

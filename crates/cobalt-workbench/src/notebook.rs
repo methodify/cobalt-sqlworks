@@ -1070,7 +1070,7 @@ pub fn pump(state: &mut AppState, cx: &Ctx, tab: TabId, failed: bool) {
     cs.outputs_collapsed = false;
     nb.dirty = true;
     t.pending_run = None;
-    cx.session.send(Command::Run { tab, run: run_id, script, opts, start_line: 1, sink: None });
+    cx.session.send(Command::Run { tab, run: run_id, script, opts, start_line: 1, sink: None, reconnect: cx.settings.connections.reconnect_on_run });
     state.history.loaded = false;
 }
 

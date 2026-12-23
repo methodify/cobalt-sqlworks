@@ -73,13 +73,6 @@ impl AppPaths {
         paths
     }
 
-    /// Redirect `temp_dir` (e.g. from `Settings.advanced.temp_dir`). Creates it.
-    pub fn with_temp_dir(mut self, temp_dir: impl Into<PathBuf>) -> Result<Self> {
-        self.temp_dir = temp_dir.into();
-        fs::create_dir_all(&self.temp_dir)?;
-        Ok(self)
-    }
-
     pub fn ensure_dirs(&self) -> Result<()> {
         for d in [
             &self.config_dir,

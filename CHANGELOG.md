@@ -157,6 +157,25 @@
 - **Add a firewall rule when Azure SQL refuses your address.** Cobalt offers to add a rule for your
   address only. It adds nothing until you choose **Add firewall rule**. To turn off both, clear
   **Azure SQL browsing and firewall rules** in **Settings > Advanced > Features**.
+- **Four settings now do what they say.** They were in Settings from the start, but nothing read
+  them:
+  - **Uppercase keywords on completion** (Editor): when it's off, SQL keywords, functions, and types
+    are suggested and inserted in lower case. Snippets and DAX keep their own case.
+  - **Reconnect automatically when a run finds the session closed** (Connections): when it's off,
+    the run stops and tells you, because your temporary tables and `SET` options went with the
+    session. Run again to open a new one. Dashboards always reconnect.
+  - **Open file after save** (Results): opens an exported file with the program for its type, or a
+    Delta table's folder.
+  - **Log level** (Advanced): takes effect at once, and has a new **off** choice. If you set the
+    `COBALT_LOG` variable, it decides instead.
+- **Cobalt keeps a log file.** The log used to go to a console that the Windows app doesn't have. It
+  now goes to `cobalt.log`; **Settings > Advanced** shows where. The file starts over at 5 MB and
+  keeps the previous one. Nothing is sent anywhere.
+- **Cancelling the password prompt** no longer leaves the tab on "connecting", where its next run
+  waited forever.
+- Settings that nothing used are gone from `settings.toml`: `auto_save`, `copy_include_headers`,
+  `default_auth`, `metadata_connection`, `stop_on_error`, `arithabort` (under `[execution]`),
+  `temp_dir`, and `renderer`. A file that still has them loads as before.
 
 ## 0.19.3 — 2026-12-21
 
