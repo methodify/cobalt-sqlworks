@@ -20,6 +20,7 @@ mod keymap;
 mod kit;
 mod marks;
 mod menubar;
+mod messages;
 mod overlays;
 mod pages;
 mod panes;

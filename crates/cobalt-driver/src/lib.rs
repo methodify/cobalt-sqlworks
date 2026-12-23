@@ -195,6 +195,7 @@ pub fn split_batches(script: &str) -> Vec<Batch> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut start_line = 1u32;
+    let mut text_line = 1u32;
     for (line_no, line) in (1u32..).zip(script.split_inclusive('\n')) {
         let trimmed = line.trim();
         let upper = trimmed.to_ascii_uppercase();
@@ -203,11 +204,12 @@ pub fn split_batches(script: &str) -> Vec<Batch> {
             let repeat = upper.strip_prefix("GO").map(|r| r.trim().trim_end_matches(';').parse::<u32>().unwrap_or(1)).unwrap_or(1).max(1);
             if !current.trim().is_empty() {
                 for _ in 0..repeat {
-                    out.push(Batch { sql: current.clone(), start_line });
+                    out.push(Batch { sql: current.clone(), start_line, text_line });
                 }
             }
             current.clear();
             start_line = line_no + 1;
+            text_line = line_no + 1;
         } else {
             if current.trim().is_empty() && !trimmed.is_empty() {
                 start_line = line_no;
@@ -216,7 +218,7 @@ pub fn split_batches(script: &str) -> Vec<Batch> {
         }
     }
     if !current.trim().is_empty() {
-        out.push(Batch { sql: current, start_line });
+        out.push(Batch { sql: current, start_line, text_line });
     }
     out
 }
@@ -224,8 +226,11 @@ pub fn split_batches(script: &str) -> Vec<Batch> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Batch {
     pub sql: String,
-    /// 1-based line in the original script where this batch starts (for error line mapping).
+    /// 1-based line in the original script of the batch's first line that is not blank.
     pub start_line: u32,
+    /// 1-based line in the original script where `sql` begins, blank lines included: the line the
+    /// server counts a message's line from.
+    pub text_line: u32,
 }
 
 /// Column name SQL Server uses for showplan result sets.
@@ -246,7 +251,7 @@ mod tests {
         assert_eq!(b[1].sql.trim(), "select 2");
         assert_eq!(b[2].sql.trim(), "select 2");
         assert_eq!(b[3].sql.trim(), "select 3");
-        assert_eq!(b[3].start_line, 6);
+        assert_eq!((b[3].start_line, b[3].text_line), (6, 5));
     }
     #[test]
     fn no_go() {

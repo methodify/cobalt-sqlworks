@@ -220,6 +220,7 @@ pub struct CobaltView {
     pub(crate) completion_ui: crate::completion::State,
     pub(crate) fonts_ui: crate::fonts::State,
     pub(crate) plan_ui: crate::plan::State,
+    pub(crate) messages_ui: crate::messages::State,
     /// Files dropped on the window since the last pump.
     dropped: Vec<std::path::PathBuf>,
 }
@@ -231,6 +232,7 @@ impl CobaltView {
         let mut view = Self {
             wb,
             plan_ui: Default::default(),
+            messages_ui: Default::default(),
             tabs: HashMap::new(),
             toasts: Vec::new(),
             focus: cx.focus_handle(),
@@ -1727,23 +1729,7 @@ impl CobaltView {
                 }
                 col.into_any_element()
             }
-            ResultsTab::Messages => {
-                let msgs: Vec<(SharedString, bool, bool)> = run.messages.iter().map(|m| (SharedString::from(m.text.clone()), m.is_error, m.is_batch_header)).collect();
-                v_flex()
-                    .id("messages")
-                    .role(Role::List)
-                    .aria_label("messages")
-                    .test_support()
-                    .flex_1()
-                    .min_h_0()
-                    .p_2()
-                    .gap_1()
-                    .overflow_y_scroll()
-                    .text_sm()
-                    .font_family(crate::fonts::mono())
-                    .children(msgs.into_iter().map(|(m, err, header)| div().when(err, |d| d.text_color(theme.danger)).when(header, |d| d.text_color(theme.muted_foreground)).child(m)))
-                    .into_any_element()
-            }
+            ResultsTab::Messages => crate::messages::render(self, i, true, cx),
             ResultsTab::Plan => self.render_plans(i, window, cx),
         };
         // never wider than the group: a wide child (a chart's strip, a long message) scrolls or

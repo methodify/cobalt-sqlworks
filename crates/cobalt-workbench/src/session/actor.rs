@@ -286,19 +286,20 @@ async fn run_script(
 
     'batches: for (bi, batch) in batches.iter().enumerate() {
         let batch_line = start_line + batch.start_line - 1;
+        let text_line = start_line + batch.text_line - 1;
         shared.emit(Event::BatchStarted { tab, run, batch: bi, start_line: batch_line });
         let batch_started = Instant::now();
         let mut stream = match conn.execute(&batch.sql, opts).await {
             Ok(s) => s,
             Err(DriverError::Server(m)) => {
-                shared.emit(Event::Message { tab, run, message: m.clone(), batch_start_line: batch_line });
+                shared.emit(Event::Message { tab, run, message: m.clone(), batch_start_line: text_line });
                 shared.emit(Event::BatchDone { tab, run, batch: bi, error: Some(m), elapsed: batch_started.elapsed() });
                 failed = true;
                 break;
             }
             Err(e) => {
                 let m = ServerMessage::error(0, e.to_string(), 0);
-                shared.emit(Event::Message { tab, run, message: m.clone(), batch_start_line: batch_line });
+                shared.emit(Event::Message { tab, run, message: m.clone(), batch_start_line: text_line });
                 shared.emit(Event::BatchDone { tab, run, batch: bi, error: Some(m), elapsed: batch_started.elapsed() });
                 shared.emit(Event::RunDone { tab, run, cancelled: false, failed: true, elapsed: started.elapsed(), total_rows });
                 return matches!(e, DriverError::Disconnected(_));
@@ -449,7 +450,7 @@ async fn run_script(
                     }
                 }
                 StreamItem::RowsAffected(n) => shared.emit(Event::RowsAffected { tab, run, rows: n }),
-                StreamItem::Message(m) => shared.emit(Event::Message { tab, run, message: m, batch_start_line: batch_line }),
+                StreamItem::Message(m) => shared.emit(Event::Message { tab, run, message: m, batch_start_line: text_line }),
                 StreamItem::Done { error, cancelled: c } => {
                     if let Some(rs) = current.take() {
                         if let Some(s) = &sink {

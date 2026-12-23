@@ -953,23 +953,7 @@ fn results(v: &mut CobaltView, idx: usize, tab: TabId, window: &mut Window, cx: 
     }
     strip = strip.child(div().text_xs().text_color(color).child(status)).child(div().id("ex-rows").role(Role::Status).aria_label(format!("{rows} rows")).test_support().text_xs().text_color(theme.muted_foreground).child(format!("{} rows", cobalt_workbench::state::fmt_count(rows as u64))));
     let body: AnyElement = match (pane, set) {
-        (ResultsTab::Messages, _) => {
-            let msgs: Vec<(SharedString, bool)> = run.messages.iter().filter(|m| !m.is_batch_header).map(|m| (SharedString::from(m.text.clone()), m.is_error)).collect();
-            v_flex()
-                .id("ex-messages")
-                .role(Role::List)
-                .aria_label("messages")
-                .test_support()
-                .flex_1()
-                .min_h_0()
-                .p_2()
-                .gap_1()
-                .overflow_y_scroll()
-                .text_sm()
-                .font_family(crate::fonts::mono())
-                .children(msgs.into_iter().map(|(m, err)| div().when(err, |d| d.text_color(theme.danger)).child(m)))
-                .into_any_element()
-        }
+        (ResultsTab::Messages, _) => crate::messages::render(v, idx, false, cx),
         (_, None) => {
             let text = if run.is_live() { "Waiting for results…" } else { "The query returned no result sets." };
             div().flex_1().p_4().text_sm().text_color(theme.muted_foreground).child(text).into_any_element()

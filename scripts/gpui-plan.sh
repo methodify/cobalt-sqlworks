@@ -17,7 +17,6 @@ A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 names() { uia find "$1" | python -c 'import json,sys; [print(e["name"]) for e in json.load(sys.stdin).get("elements", [])]' | tr -d '\r'; }
 count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
-click() { uia click "$1" >/dev/null || echo "  (nothing matches $1)"; sleep 0.4; }
 # a value of the active tab (an expression over `t`), or of the plan in view (over `p`)
 tab() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; t=d["tabs"][d["active_tab"]]; print(eval(sys.argv[1]))' "$1"; }
 plan() { A plan_view | python -c 'import json,sys; p=json.load(sys.stdin)["invoked"]["result"]; print(eval(sys.argv[1]))' "$1"; }
@@ -26,6 +25,12 @@ centre() { uia find "$1" | python -c 'import json,sys
 r = json.load(sys.stdin)["elements"][0]["rect"]
 print(r[0] + r[2] // 2, r[1] + r[3] // 2)' | tr -d '\r'; }
 pointer() { A pointer --args "$1" >/dev/null; sleep 0.4; }
+# through the agent channel, not the desktop's mouse, so a locked screen does not matter
+click() {
+  local cx cy
+  read -r cx cy < <(centre "$1" 2>/dev/null)
+  if [ -n "${cy:-}" ]; then pointer "{\"action\":\"click\",\"x\":$cx,\"y\":$cy,\"screen\":true}"; else echo "  (nothing matches $1)"; fi
+}
 check() { # name, got, want
   if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi
 }

@@ -37,6 +37,14 @@
 - **Importing connections keeps their engine.** Importing a connection library turned SQLite,
   DuckDB, and PostgreSQL connections into SQL Server ones, which then failed to connect. If you
   imported some before, import the file again to correct them.
+- **The Messages tab does its job again.** Click a message to go to its line in the editor. With
+  `SET STATISTICS IO` or `TIME` on, a table shows the reads and times for each statement and each
+  table; choose **Text** to see the messages themselves. You can select text and copy it, or choose
+  **Copy all**. An export's message has an **Open folder** button. While a query runs, the tab
+  follows new messages unless you scroll up to read. After a run with more than 1,000 messages,
+  the tab shows the last 1,000 and up to 200 earlier errors.
+- **Messages go to the right line after blank lines.** When a batch started with blank lines, its
+  messages pointed that many lines too far down.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21
