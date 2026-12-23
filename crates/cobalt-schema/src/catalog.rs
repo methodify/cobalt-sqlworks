@@ -252,6 +252,10 @@ fn unread() -> String {
         count("spatial index", "sys.indexes i JOIN sys.tables o ON o.object_id = i.object_id WHERE i.type = 4"),
         count("plan guide", "sys.plan_guides"),
         count("numbered procedure", "sys.numbered_procedures"),
+        // SQL Server 2016 has no such column: the name then means the one outside
+        "SELECT N'retention period of a history table' AS what, x.n FROM (SELECT -1 AS history_retention_period) old \
+         CROSS APPLY (SELECT (SELECT COUNT(*) FROM sys.tables WHERE temporal_type = 2 AND history_retention_period > 0) AS n) x WHERE x.n > 0"
+            .into(),
     ]
     .join(" UNION ALL ")
 }

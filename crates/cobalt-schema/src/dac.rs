@@ -123,6 +123,14 @@ impl Element {
         self.relationships.remove(name).unwrap_or_default().into_iter().filter_map(|e| if let Entry::Reference(r) = e { Some(r) } else { None }).collect()
     }
 
+    /// Forget a property that says what is the case without it.
+    fn unless(&mut self, name: &str, usual: &str) -> &mut Element {
+        if self.properties.get(name).is_some_and(|v| v.text.eq_ignore_ascii_case(usual)) {
+            self.properties.remove(name);
+        }
+        self
+    }
+
     fn reference(&mut self, name: &str) -> Option<String> {
         self.references(name).into_iter().next()
     }
@@ -427,7 +435,7 @@ impl Builder {
                     default_schema: e.last("DefaultSchema").filter(|s| s != "dbo"),
                 };
                 self.out.schema.users.push(u);
-                self.rest(e, &["LoginIdentifierScript"]);
+                self.rest(e, &["LoginIdentifierScript", "IsWithoutLogin"]);
             }
             "SqlRoleMembership" => {
                 let m = Member { role: e.last("Role").unwrap_or_default(), member: e.last("Member").unwrap_or_default() };
@@ -472,6 +480,8 @@ impl Builder {
         let (precision, scale) = (e.number("Precision"), e.number("Scale"));
         let name = e.reference("Type").unwrap_or_default();
         let parts = name_parts(&name);
+        // a file leaves out a scale of 0 and writes the usual 7, the other way round from T-SQL
+        let scale = scale.or(parts.last().is_some_and(|t| ["time", "datetime2", "datetimeoffset"].contains(&t.to_ascii_lowercase().as_str())).then_some(0));
         let xml_schemas = e.reference("XmlSchemaCollection").map(|n| two(&n));
         let xml_document = e.number("XmlStyle") == Some(2u8);
         match parts.as_slice() {
@@ -583,7 +593,8 @@ impl Builder {
             place: e.place(),
             text_filegroup: e.last("FilegroupForTextImage").filter(|f| f != "PRIMARY"),
             compression: self.compression(&mut e),
-            history: e.reference("TemporalSystemVersioningHistoryTable").map(|t| two(&t)),
+            // -1 is for ever; a period of its own is not read yet
+            history: e.unless("RetentionUnit", "-1").reference("TemporalSystemVersioningHistoryTable").map(|t| two(&t)),
             memory,
             ..Default::default()
         };
@@ -648,7 +659,7 @@ impl Builder {
             data_type,
         };
         self.out.schema.sequences.push(s);
-        self.rest(e, &[]);
+        self.rest(e, &["HasNoMinValue", "HasNoMaxValue"]);
     }
 
     fn module(&mut self, mut e: Element, kind: ModuleKind) {
@@ -693,6 +704,7 @@ impl Builder {
             return;
         };
         let state = match *state {
+            "Grant" if e.flag("IsWithGrantOption") == Some(true) => PermissionState::GrantWithGrantOption,
             "Grant" => PermissionState::Grant,
             "Deny" => PermissionState::Deny,
             _ => PermissionState::GrantWithGrantOption,
@@ -700,7 +712,7 @@ impl Builder {
         let path = e.reference("SecuredObject").filter(|r| !r.is_empty()).map(|r| name_parts(&r)).unwrap_or_default();
         let p = Permission { state, permission: spaced(permission), on: Host { kind: class.to_string(), path }, to: e.last("Grantee").unwrap_or_default() };
         self.out.schema.permissions.push(p);
-        self.rest(e, &["Permission", "Grantor"]);
+        self.rest(e, &["Permission", "PermissionAction", "Grantor"]);
     }
 
     fn property(&mut self, mut e: Element) {

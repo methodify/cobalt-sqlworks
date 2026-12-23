@@ -169,12 +169,6 @@ pub(crate) fn parts(m: &Module) -> Option<Parts> {
     if let Some(i) = (after_name..end).find(|i| (c.is(*i, "EXECUTE") || c.is(*i, "EXEC")) && c.is(i + 1, "AS")) {
         p.runs_as = Some(c.at(i + 2).trim_start_matches('N').trim_matches('\'').to_string());
     }
-    if p.native {
-        // DacFx ends the header of a natively compiled procedure here
-        if let Some(i) = (end..c.tokens.len()).find(|i| c.is(*i, "ISOLATION") && c.is(i + 1, "LEVEL") && c.at(i + 2) == "=") {
-            p.header = c.end(i + 2);
-        }
-    }
     if matches!(m.kind, ModuleKind::View | ModuleKind::InlineFunction) {
         // the last token that is not a comment
         if let Some(t) = c.tokens.last().filter(|t| t.text(&m.definition) == ";" && t.start >= p.header) {

@@ -75,12 +75,14 @@ go on by themselves.
 | For the two WideWorldImporters databases, the package has the same elements as Microsoft's own file. | Compared by hand, 2026-12-23 |
 | Four sample databases, each extracted and published to an empty database, give equal schemas. A second publish has nothing to do. | `crates/cobalt-driver/tests/publish.rs` |
 | A database with rows changes and keeps its rows, with drops on and off. | The same file |
+| SqlPackage 170.6 opens the packages of the four samples. Compared with the databases they came from, it finds only what the extraction says it leaves out. | The same file, the `sqlpackage_…` tests |
+| Cobalt reads SqlPackage's packages of the same databases, and reports the one setting it has no place for, lock escalation. | The same tests |
 | A publish that fails leaves the database as it was. | The same file, and `scripts/gpui-dacpac.sh` |
 
 Not checked yet:
 
-- Whether Microsoft's SqlPackage opens a package that Cobalt wrote. SqlPackage has licence terms to
-  accept, which is the founder's decision.
+- A package from a database whose default filegroup is not `PRIMARY`. SqlPackage leaves the default
+  filegroup out of each table and index, and Cobalt reads those as being on `PRIMARY`.
 - Azure SQL and SQL database in Fabric. The code for them has run only in unit tests.
 
 To run the checks on the Docker server:
@@ -88,4 +90,5 @@ To run the checks on the Docker server:
 - `COBALT_TEST_MSSQL=1 COBALT_TEST_SCHEMA=1 cargo test -p cobalt-driver --test publish`. Without
   `COBALT_TEST_SCHEMA`, it leaves out the four samples. To keep the scripts, set
   `COBALT_PUBLISH_SCRIPTS` to a folder.
+- To include the SqlPackage checks, set `COBALT_SQLPACKAGE` to the path of `sqlpackage.exe`.
 - `COBALT_PASSWORD=… bash scripts/gpui-dacpac.sh`, on a fresh test copy.

@@ -64,8 +64,9 @@ same names, so Microsoft's tools could refuse or ignore them:
 Public packages that other people's builds made confirmed `FillFactor`, `BucketCount`,
 `IsFileStream`, `IsDisabled` on a foreign key, and the names for secondary XML indexes.
 
-To settle these, extract `cobalt_features` with SqlPackage and compare. SqlPackage has licence terms
-to accept, which is the founder's decision.
+SqlPackage 170.6 settled most of these on 2026-12-23: the `sqlpackage_…` tests in
+`crates/cobalt-driver/tests/publish.rs` extract `cobalt_features` with it and compare. The names for a
+Fabric package still wait for a live test.
 
 ## Run the live comparison
 

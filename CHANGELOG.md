@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.19.4 — 2026-12-23
+
+This release lets you query a bacpac without importing it, publish a dacpac, and reach databases
+through SSH tunnels, named pipes, and LocalDB. Results draw as maps and graphs, and **Tab** accepts a
+completion. It also brings back what the move to a new user interface in 0.19.0 had left out, mainly
+in the plan viewer, the **Messages** tab, and notebooks.
+
+### Bacpac and dacpac files
 
 - **Query a bacpac without importing it.** Open or drop a `.bacpac`, and it becomes a read-only
   connection in the **Servers** tree. Queries read the rows from the file, and tables join as they
@@ -10,8 +17,6 @@
   file**: Cobalt reads every row and writes a report with sizes, speeds, and problems, and no names
   or data, so you can share it. To use a table beside your other local tables, choose **Query
   locally**. To turn this off, clear **Bacpac files** in **Settings > Advanced > Features**.
-- **More T-SQL in local queries.** `N'text'` and lock hints such as `WITH (NOLOCK)` now work in a
-  Local tab, and so does a column name with capital letters, with or without quotes.
 - **Extract and publish dacpacs.** In the **Servers** tree, right-click a database on SQL Server 2016
   or later, Azure SQL, or SQL database in Fabric. **Extract dacpac** writes the database's schema to a
   file, and tells you what the file leaves out. **Publish dacpac** compares a file with the database
@@ -20,13 +25,99 @@
   **Publish**. **Open script** gives you the script to read or run yourself. If a step fails, Cobalt
   undoes the whole publish, except where the preview says it can't. To hide the commands, clear
   **Dacpacs** in **Settings > Advanced > Features**.
+
+### Connections and sign-in
+
+- **SSH tunnels for SQL Server and PostgreSQL.** To reach a database behind an SSH server, select
+  **Connect through an SSH server** in the connection dialog. You can sign in with the SSH agent, a
+  key file, or a password. The password or passphrase is kept in the OS keychain.
+  - The first time, Cobalt shows the server's key and asks whether you trust it, unless your
+    `known_hosts` file already lists it. If the key changes later, Cobalt refuses to connect.
+  - If the tunnel drops, the error says so and gives the reason.
+  - For a named instance, enter its port.
+  - To hide the option, clear **SSH tunnels** in **Settings > Advanced > Features**.
+- **LocalDB and named pipes (Windows).** To connect to SQL Server Express LocalDB, enter
+  `(localdb)\MSSQLLocalDB`, or another instance's name, as the server and choose **Windows
+  Authentication**. Cobalt starts the instance if it isn't running. For any other SQL Server that
+  listens on a named pipe, enter `np:` and the server, such as `np:.\SQLEXPRESS`, or the pipe's full
+  path.
+- **Browse Azure for a SQL database.** In the connection dialog, choose **Browse Azure…** to see
+  your subscriptions, their Azure SQL servers, and the databases on each. Pick a database to fill in
+  the connection. The command is also in the **Query** menu and the command palette.
+- **Add a firewall rule when Azure SQL refuses your address.** Cobalt offers to add a rule for your
+  address only. It adds nothing until you choose **Add firewall rule**. To turn off both, clear
+  **Azure SQL browsing and firewall rules** in **Settings > Advanced > Features**.
+- **Entra sign-ins belong to accounts.** Connections with different accounts or tenants stay signed in
+  side by side, and connections that name the same account and tenant share one sign-in. You don't need to sign in
+  again after you update.
+  - Signing in or out of the Fabric panel no longer changes the sign-in of one of your connections.
+  - When you change a connection's account, Cobalt signs in to the new one. It used to go on with the
+    old one.
+- **The read-only guard catches more writes.** On a connection with the read-only guard, Cobalt now
+  asks before `SELECT … INTO`, a keyword followed by a line break or tab, a procedure called without
+  `EXEC`, and commands such as `BACKUP`, `RESTORE`, `DBCC`, and `COPY`. For PostgreSQL, SQLite, and
+  DuckDB, it asks before any statement it doesn't recognize as a read. It no longer asks about words
+  in strings and comments, or about your session's own temporary tables. A dashboard tile that would
+  write shows an error instead of running. The guard can't see what a function does on the server,
+  so keep using permissions to protect data.
+- **Test connection tests the engine you picked.** For a new PostgreSQL, SQLite, or DuckDB connection,
+  it used to test for SQL Server, and failed.
+- **Importing connections keeps their engine.** Importing a connection library turned SQLite,
+  DuckDB, and PostgreSQL connections into SQL Server ones, which then failed to connect. If you
+  imported some before, import the file again to correct them.
+- **Cancelling the password prompt** no longer leaves the tab on "connecting", where its next run
+  waited forever.
+- **Long connection forms fit the window.** The form scrolls, and its buttons stay in view.
+
+### Query editor
+
+- **Tab accepts a completion.** When the completion list is open, **Tab** inserts the highlighted
+  suggestion, as **Enter** does. With no list open, **Tab** indents as before. To indent while the
+  list is open, press **Escape** first.
+- **Ids come with names.** After `customer_id =`, IntelliSense shows the name of the customer beside
+  each id. Type a name to find its id. This works for a column with a foreign key to a table that has
+  a name-like column, on SQL Server, PostgreSQL, SQLite, and DuckDB. To turn it off, clear **Show
+  names beside foreign-key values** in the editor settings.
 - **Continue after an error.** To run the batches after one that failed, as SSMS does, turn on
   **Continue after an error** in a tab's execution options.
-- **More themes, including high contrast.** In **Settings > Appearance**, choose High Contrast Light
-  or Dark, Solarized Light or Dark, Catppuccin Latte, Dracula, Gruvbox Dark, or Nord. The editor,
-  the grid, query plans, and charts all follow the theme. **Follow system** still switches between
-  Cobalt Light and Cobalt Dark. **Toggle Light / Dark Theme** switches between the two sides of High
-  Contrast and of Solarized, and goes from any other theme to Cobalt Light or Cobalt Dark.
+- **Select a column with the keyboard.** In query editors and notebook cells, press
+  **Ctrl+Shift+Alt** and an arrow key to select a box of text, one selection per line. What you type
+  goes to every line. Lines too short to reach the box are skipped.
+- **Tab walks a snippet's placeholders again.** After you insert a snippet such as `upd`, **Tab**
+  selects the next placeholder and **Shift+Tab** the previous one. When the completion list is
+  open, **Tab** accepts the suggestion first. The snippet ends at its last stop, when you press
+  **Escape**, or when you move the cursor out of the placeholders. **Tab** then indents as usual.
+- **The current statement is highlighted again.** The statement at the cursor, which **Ctrl+Enter**
+  runs, has a light band behind it. To turn the band off, clear **Highlight the current statement**
+  in the editor settings.
+- **Batch times are back in the gutter.** After a run, each batch's first line shows how long the
+  batch took, in red if it failed. The times go away when you edit the query.
+- **Typing a bracket or quote wraps the selection again.** Select text and type `(`, `[`, `{`, `'`,
+  `"`, or a backtick to put it in a pair, in query editors and notebook cells. The text stays
+  selected, so you can wrap it again. To turn this off, clear **Wrap the selection when typing a
+  bracket or quote** in the editor settings.
+- **Drop a name where you point.** A name you drag from a sidebar into a query or a notebook cell
+  goes in at the pointer. It used to go in at the cursor.
+- **Alt+click removes a cursor again.** With several cursors, **Alt**+click one, or a selection, to
+  take it away.
+- **The status bar counts selections.** With several cursors it shows, for example, "3 selections
+  (42 characters selected)", and with one selection how many characters it has.
+- **The editor font size setting works again.** It applies at once to open query editors and
+  notebook cells. The GPUI version had drawn both at 13 whatever you chose, so at the default of 14
+  the text is now slightly larger.
+- **Report wrong suggestions again.** When the completion list offers the wrong things, choose
+  **Edit > Wrong Suggestions? Save a Test Case** (also in the command palette). Cobalt saves the
+  last list, with your query text and the cursor position, as a JSON file in its data folder.
+  Nothing is sent anywhere. The GPUI version had lost this.
+- **Ctrl+Enter stops at `GO`.** The statement at the cursor used to take in the `GO` line after it,
+  so **Ctrl+Enter** above a `GO 5` ran the statement five times. It now runs once.
+- **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
+- **The Up arrow from a selection** goes to the line above the start of the selection, in the same
+  column. It landed two columns to the left, or skipped a line when the selection began near the
+  start of its line.
+
+### Results, charts, and messages
+
 - **See a result on a map.** When a result has a latitude and a longitude column (`lat` and `lon`,
   `pickup_latitude` and `pickup_longitude`), shapes as WKT text, or a SQL Server `geography` or
   `geometry` column, choose **Map** above it. Cobalt draws points, lines, and areas over country
@@ -35,30 +126,35 @@
   Shapes that aren't on the earth, such as a floor plan, draw without outlines. Curves aren't drawn;
   the map says how many rows it couldn't read. To hide the button, clear **Map view for results** in
   **Settings > Advanced > Features**.
-- **Send feedback with a picture.** Choose **Help > Send Feedback** for a picture of the Cobalt
-  window. Draw on it, put a box around something, or cover private data with **Redact**, and add a
-  note. Then copy or save the picture, and copy the note with your Cobalt version under it. Cobalt
-  sends nothing. What you redact is removed from the picture you copy or save. On Linux and macOS,
-  take the picture with your system's tool and choose **Open picture**. To remove the command, clear
-  **Send feedback** in **Settings > Advanced > Features**.
-- **Tab accepts a completion.** When the completion list is open, **Tab** inserts the highlighted
-  suggestion, as **Enter** does. With no list open, **Tab** indents as before. To indent while the
-  list is open, press **Escape** first.
-- **Report wrong suggestions again.** When the completion list offers the wrong things, choose
-  **Edit > Wrong Suggestions? Save a Test Case** (also in the command palette). Cobalt saves the
-  last list, with your query text and the cursor position, as a JSON file in its data folder.
-  Nothing is sent anywhere. The GPUI version had lost this.
-- **The current statement is highlighted again.** The statement at the cursor, which **Ctrl+Enter**
-  runs, has a light band behind it. To turn the band off, clear **Highlight the current statement**
-  in the editor settings.
-- **Batch times are back in the gutter.** After a run, each batch's first line shows how long the
-  batch took, in red if it failed. The times go away when you edit the query.
-- **Tab walks a snippet's placeholders again.** After you insert a snippet such as `upd`, **Tab**
-  selects the next placeholder and **Shift+Tab** the previous one. When the completion list is
-  open, **Tab** accepts the suggestion first. The snippet ends at its last stop, when you press
-  **Escape**, or when you move the cursor out of the placeholders. **Tab** then indents as usual.
-- **Ctrl+Enter stops at `GO`.** The statement at the cursor used to take in the `GO` line after it,
-  so **Ctrl+Enter** above a `GO 5` ran the statement five times. It now runs once.
+- **See a result as a graph.** When a result has a from and a to column, choose **Graph** above it
+  to draw the rows as nodes and edges. Cobalt picks the columns by name (such as `from` and `to`, or
+  `parent_id` and `id`), or takes the first two; select two columns first, or use the lists above
+  the graph, to choose others. Drag to pan, use **Ctrl** and the mouse wheel to zoom, and click a
+  node to see what it touches. A graph shows up to 300 nodes and 2,000 edges, and says how many rows it left out. To hide the button, clear **Graph view for
+  results** in **Settings > Advanced > Features**.
+- **Donut charts.** A chart can be a **Donut**, with the total in the middle. **Pie** used to have a
+  hole and is now solid, so a pie you saved before looks different. For the old look, choose
+  **Donut**. In a script, write `-- cobalt chart donut`.
+- **Save a chart as SVG.** Choose **Save SVG…** above a chart for a picture that stays sharp at any
+  size and that you can edit in a drawing program.
+- **The Messages tab does its job again.** Click a message to go to its line in the editor. With
+  `SET STATISTICS IO` or `TIME` on, a table shows the reads and times for each statement and each
+  table; choose **Text** to see the messages themselves. You can select text and copy it, or choose
+  **Copy all**. An export's message has an **Open folder** button. While a query runs, the tab
+  follows new messages unless you scroll up to read. After a run with more than 1,000 messages,
+  the tab shows the last 1,000 and up to 200 earlier errors.
+- **Find stays in the results.** With the results grid focused, **Ctrl+F** opens find in results. It
+  now also does so when the result has no rows, and when you give **Find** another key. Pressing it
+  again selects the search text; it used to jump to the editor's find.
+- **Messages go to the right line after blank lines.** When a batch started with blank lines, its
+  messages pointed that many lines too far down.
+
+### Query plans
+
+- **See where a plan's time went.** Choose **Flame chart** above an actual plan for a bar per
+  operator, as wide as the time it and everything below it took. Click a bar to select the operator.
+  It works on SQL Server, PostgreSQL, and DuckDB plans. To hide it, clear **Plan flame chart** in
+  **Settings > Advanced > Features**.
 - **The plan viewer is whole again.** The GPUI version had kept only the boxes and six finding
   titles. For SQL Server, PostgreSQL, and DuckDB plans, you can again:
   - Read each finding with its share, evidence, and fix, and copy or insert the statement that
@@ -71,34 +167,15 @@
   - Filter an operator's properties, and copy one by clicking it.
   - Compare the plan with an earlier run or a saved plan file.
   - Save the plan, or copy its XML or `EXPLAIN` JSON.
-- **See where a plan's time went.** Choose **Flame chart** above an actual plan for a bar per
-  operator, as wide as the time it and everything below it took. Click a bar to select the operator.
-  It works on SQL Server, PostgreSQL, and DuckDB plans. To hide it, clear **Plan flame chart** in
-  **Settings > Advanced > Features**.
-- **Plan panels fit a short pane.** With the findings and **Top operations** open in a small results
-  pane, the table ran off the bottom of the window. The panels now shrink and scroll.
 - **Findings count an operator's own time correctly.** An operator that read from two or more inputs,
   such as a join, was given some of its inputs' time.
 - **Estimated rows are the estimate.** On an actual plan, the viewer showed the actual rows as the
   estimate too. Each operator now shows both.
-- **Importing connections keeps their engine.** Importing a connection library turned SQLite,
-  DuckDB, and PostgreSQL connections into SQL Server ones, which then failed to connect. If you
-  imported some before, import the file again to correct them.
-- **The Messages tab does its job again.** Click a message to go to its line in the editor. With
-  `SET STATISTICS IO` or `TIME` on, a table shows the reads and times for each statement and each
-  table; choose **Text** to see the messages themselves. You can select text and copy it, or choose
-  **Copy all**. An export's message has an **Open folder** button. While a query runs, the tab
-  follows new messages unless you scroll up to read. After a run with more than 1,000 messages,
-  the tab shows the last 1,000 and up to 200 earlier errors.
-- **Messages go to the right line after blank lines.** When a batch started with blank lines, its
-  messages pointed that many lines too far down.
-- **The editor font size setting works again.** It applies at once to open query editors and
-  notebook cells. The GPUI version had drawn both at 13 whatever you chose, so at the default of 14
-  the text is now slightly larger.
-- **Typing a bracket or quote wraps the selection again.** Select text and type `(`, `[`, `{`, `'`,
-  `"`, or a backtick to put it in a pair, in query editors and notebook cells. The text stays
-  selected, so you can wrap it again. To turn this off, clear **Wrap the selection when typing a
-  bracket or quote** in the editor settings.
+- **Plan panels fit a short pane.** With the findings and **Top operations** open in a small results
+  pane, the table ran off the bottom of the window. The panels now shrink and scroll.
+
+### Notebooks and dashboards
+
 - **Notebook cells have completion and the editor's keys again.** SQL cells suggest your tables,
   columns, joins, and values once the notebook is connected, which happens when you first run a
   cell. In every code cell, you can move, duplicate, and delete lines, select the next match with
@@ -110,6 +187,15 @@
   cell you're in, or the selected one. A name you insert from a sidebar goes there too.
 - **Typing `%%pyspark` keeps your place.** When a cell's first line changed its language, the cell
   lost the cursor and its undo history.
+- **Dashboards no longer freeze the app.** Since the GPUI version, a dashboard with a tile that
+  refreshes on an interval stopped the window from responding. Tiles now refresh on their interval.
+
+### Local queries and files
+
+- **More T-SQL in local queries.** `N'text'` and lock hints such as `WITH (NOLOCK)` now work in a
+  Local tab, and so does a column name with capital letters, with or without quotes.
+- **See what a drop will do.** While you hold files over the window, a card names each one and says
+  how Cobalt will open it.
 - **Filter a diff by kind again.** A diff's toolbar shows which tables it compares and the key, with
   a button and a count for added, removed, changed, and unchanged rows. A filter keeps the grid's
   sort and other column filters. In a narrow group, the buttons become one menu.
@@ -119,83 +205,27 @@
   read.
 - **See your local tables from the toolbar.** Point to **Local** on a local tab to list the tables
   with their rows and columns, and what the last run rewrote in your SQL.
-- **Select a column with the keyboard.** In query editors and notebook cells, press
-  **Ctrl+Shift+Alt** and an arrow key to select a box of text, one selection per line. What you type
-  goes to every line. Lines too short to reach the box are skipped.
-- **Alt+click removes a cursor again.** With several cursors, **Alt**+click one, or a selection, to
-  take it away.
-- **Find stays in the results.** With the results grid focused, **Ctrl+F** opens find in results. It
-  now also does so when the result has no rows, and when you give **Find** another key. Pressing it
-  again selects the search text; it used to jump to the editor's find.
-- **Drop a name where you point.** A name you drag from a sidebar into a query or a notebook cell
-  goes in at the pointer. It used to go in at the cursor.
-- **Ids come with names.** After `customer_id =`, IntelliSense shows the name of the customer beside
-  each id. Type a name to find its id. This works for a column with a foreign key to a table that has
-  a name-like column, on SQL Server, PostgreSQL, SQLite, and DuckDB. To turn it off, clear **Show
-  names beside foreign-key values** in the editor settings.
-- **Donut charts.** A chart can be a **Donut**, with the total in the middle. **Pie** used to have a
-  hole and is now solid, so a pie you saved before looks different. For the old look, choose
-  **Donut**. In a script, write `-- cobalt chart donut`.
-- **Save a chart as SVG.** Choose **Save SVG…** above a chart for a picture that stays sharp at any
-  size and that you can edit in a drawing program.
-- **See a result as a graph.** When a result has a from and a to column, choose **Graph** above it
-  to draw the rows as nodes and edges. Cobalt picks the columns by name (such as `from` and `to`, or
-  `parent_id` and `id`), or takes the first two; select two columns first, or use the lists above
-  the graph, to choose others. Drag to pan, use **Ctrl** and the mouse wheel to zoom, and click a
-  node to see what it touches. A graph shows up to 300 nodes and 2,000 edges, and says how many rows it left out. To hide the button, clear **Graph view for
-  results** in **Settings > Advanced > Features**.
+
+### Fabric
+
 - **Fabric lineage opens as a graph.** To see what uses an item, directly or through other items,
   select it in the graph. To go back to the whole graph, choose **Show all**. For the table, close
   the graph. Items with the same name in different workspaces are now separate, and **To workspace**
   is empty for an item in the report's own workspace.
-- **Menus explain themselves again.** Rest the pointer on a menu entry whose label doesn't say it all
-  (lakehouse clones and write modes, Fabric, **Files**, **Servers**, the results grid, the chart
-  options) to see what it does or costs. The GPUI version had lost these tooltips.
-- **Alt keys in dialogs (Windows and Linux).** The underlined letter on a dialog's button works with
-  **Alt** again: **Alt+S** saves, **Alt+N** doesn't. The letter alone no longer works, so typing
-  meant for the editor can't answer a dialog that opens over it.
-- **See what a drop will do.** While you hold files over the window, a card names each one and says
-  how Cobalt will open it.
-- **The status bar counts selections.** With several cursors it shows, for example, "3 selections
-  (42 characters selected)", and with one selection how many characters it has.
-- **LocalDB and named pipes (Windows).** To connect to SQL Server Express LocalDB, enter
-  `(localdb)\MSSQLLocalDB`, or another instance's name, as the server and choose **Windows
-  Authentication**. Cobalt starts the instance if it isn't running. For any other SQL Server that
-  listens on a named pipe, enter `np:` and the server, such as `np:.\SQLEXPRESS`, or the pipe's full
-  path.
-- **SSH tunnels for SQL Server and PostgreSQL.** To reach a database behind an SSH server, select
-  **Connect through an SSH server** in the connection dialog. You can sign in with the SSH agent, a
-  key file, or a password. The password or passphrase is kept in the OS keychain.
-  - The first time, Cobalt shows the server's key and asks whether you trust it, unless your
-    `known_hosts` file already lists it. If the key changes later, Cobalt refuses to connect.
-  - If the tunnel drops, the error says so and gives the reason.
-  - For a named instance, enter its port.
-  - To hide the option, clear **SSH tunnels** in **Settings > Advanced > Features**.
-- **Test connection tests the engine you picked.** For a new PostgreSQL, SQLite, or DuckDB connection,
-  it used to test for SQL Server, and failed.
-- **Long connection forms fit the window.** The form scrolls, and its buttons stay in view.
-- **Entra sign-ins belong to accounts.** Connections with different accounts or tenants stay signed in
-  side by side, and connections that name the same account and tenant share one sign-in. You don't need to sign in
-  again after you update.
-  - Signing in or out of the Fabric panel no longer changes the sign-in of one of your connections.
-  - When you change a connection's account, Cobalt signs in to the new one. It used to go on with the
-    old one.
-- **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
-- **The read-only guard catches more writes.** On a connection with the read-only guard, Cobalt now
-  asks before `SELECT … INTO`, a keyword followed by a line break or tab, a procedure called without
-  `EXEC`, and commands such as `BACKUP`, `RESTORE`, `DBCC`, and `COPY`. For PostgreSQL, SQLite, and
-  DuckDB, it asks before any statement it doesn't recognize as a read. It no longer asks about words
-  in strings and comments, or about your session's own temporary tables. A dashboard tile that would
-  write shows an error instead of running. The guard can't see what a function does on the server,
-  so keep using permissions to protect data.
-- **Dashboards no longer freeze the app.** Since the GPUI version, a dashboard with a tile that
-  refreshes on an interval stopped the window from responding. Tiles now refresh on their interval.
-- **Browse Azure for a SQL database.** In the connection dialog, choose **Browse Azure…** to see
-  your subscriptions, their Azure SQL servers, and the databases on each. Pick a database to fill in
-  the connection. The command is also in the **Query** menu and the command palette.
-- **Add a firewall rule when Azure SQL refuses your address.** Cobalt offers to add a rule for your
-  address only. It adds nothing until you choose **Add firewall rule**. To turn off both, clear
-  **Azure SQL browsing and firewall rules** in **Settings > Advanced > Features**.
+
+### Appearance, settings, and help
+
+- **More themes, including high contrast.** In **Settings > Appearance**, choose High Contrast Light
+  or Dark, Solarized Light or Dark, Catppuccin Latte, Dracula, Gruvbox Dark, or Nord. The editor,
+  the grid, query plans, and charts all follow the theme. **Follow system** still switches between
+  Cobalt Light and Cobalt Dark. **Toggle Light / Dark Theme** switches between the two sides of High
+  Contrast and of Solarized, and goes from any other theme to Cobalt Light or Cobalt Dark.
+- **Send feedback with a picture.** Choose **Help > Send Feedback** for a picture of the Cobalt
+  window. Draw on it, put a box around something, or cover private data with **Redact**, and add a
+  note. Then copy or save the picture, and copy the note with your Cobalt version under it. Cobalt
+  sends nothing. What you redact is removed from the picture you copy or save. On Linux and macOS,
+  take the picture with your system's tool and choose **Open picture**. To remove the command, clear
+  **Send feedback** in **Settings > Advanced > Features**.
 - **Four settings now do what they say.** They were in Settings from the start, but nothing read
   them:
   - **Uppercase keywords on completion** (Editor): when it's off, SQL keywords, functions, and types
@@ -210,14 +240,15 @@
 - **Cobalt keeps a log file.** The log used to go to a console that the Windows app doesn't have. It
   now goes to `cobalt.log`; **Settings > Advanced** shows where. The file starts over at 5 MB and
   keeps the previous one. Nothing is sent anywhere.
-- **Cancelling the password prompt** no longer leaves the tab on "connecting", where its next run
-  waited forever.
+- **Menus explain themselves again.** Rest the pointer on a menu entry whose label doesn't say it all
+  (lakehouse clones and write modes, Fabric, **Files**, **Servers**, the results grid, the chart
+  options) to see what it does or costs. The GPUI version had lost these tooltips.
+- **Alt keys in dialogs (Windows and Linux).** The underlined letter on a dialog's button works with
+  **Alt** again: **Alt+S** saves, **Alt+N** doesn't. The letter alone no longer works, so typing
+  meant for the editor can't answer a dialog that opens over it.
 - Settings that nothing used are gone from `settings.toml`: `auto_save`, `copy_include_headers`,
   `default_auth`, `metadata_connection`, `stop_on_error`, `arithabort` (under `[execution]`),
   `temp_dir`, and `renderer`. A file that still has them loads as before.
-- **The Up arrow from a selection** goes to the line above the start of the selection, in the same
-  column. It landed two columns to the left, or skipped a line when the selection began near the
-  start of its line.
 
 ## 0.19.3 — 2026-12-21
 

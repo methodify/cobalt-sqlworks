@@ -46,6 +46,7 @@ libloading = "0.8"
 winreg = "0.56"
 
 [dev-dependencies]
+tempfile.workspace = true
 cobalt-bacpac.workspace = true
 native-tls = "0.2"
 tracing-subscriber.workspace = true

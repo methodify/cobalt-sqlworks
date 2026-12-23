@@ -453,6 +453,9 @@ impl<'a> Writer<'a> {
         e.value("StartValue", &q.start);
         e.some("MinValue", q.min.as_ref());
         e.some("MaxValue", q.max.as_ref());
+        // SqlPackage takes a sequence without these for one that has no limits
+        e.some("HasNoMinValue", q.min.as_ref().map(|_| "False"));
+        e.some("HasNoMaxValue", q.max.as_ref().map(|_| "False"));
         e.flag("IsCycling", q.cycle);
         match q.cache {
             Cache::Default => {}
@@ -631,6 +634,8 @@ impl<'a> Writer<'a> {
             e.to("FilegroupForTextImage", brackets(&[g]));
         }
         if let Some(h) = &t.history {
+            // kept for ever; without it SqlPackage turns versioning off and on again
+            e.value("RetentionUnit", -1);
             e.to("TemporalSystemVersioningHistoryTable", h.to_string());
         }
         self.out.push(e);
@@ -710,7 +715,8 @@ impl<'a> Writer<'a> {
         for (i, is_primary) in t.primary_key.iter().map(|k| (k, true)).chain(t.uniques.iter().map(|k| (k, false))) {
             let mut k = new(if is_primary { "SqlTableTypePrimaryKeyConstraint" } else { "SqlTableTypeUniqueConstraint" }, None);
             let clustered = i.kind == IndexKind::Clustered;
-            if clustered != (is_primary && !t.memory_optimized) {
+            // always written when clustered, or SqlPackage makes the type again
+            if clustered || (is_primary && !t.memory_optimized) {
                 k.value("IsClustered", truth(clustered));
             }
             self.index_parts(&mut k, &t.name, i, "SqlTableTypeIndexedColumnSpecification");
@@ -828,7 +834,11 @@ impl<'a> Writer<'a> {
             for (k, event) in [("IsInsertTrigger", "INSERT"), ("IsUpdateTrigger", "UPDATE"), ("IsDeleteTrigger", "DELETE")] {
                 e.flag(k, p.events.iter().any(|x| x == event));
             }
-            e.value("SqlTriggerType", if p.instead_of { 3 } else { 2 });
+            e.value("SqlTriggerType", match m.kind {
+                ModuleKind::DatabaseTrigger => 1,
+                _ if p.instead_of => 3,
+                _ => 2,
+            });
             e.flag("IsDisabled", m.disabled);
         }
         if let Some(on) = &m.parent {
@@ -872,6 +882,8 @@ impl<'a> Writer<'a> {
             }
             if u.sign_in != SignIn::None {
                 e.value("AuthenticationType", u.sign_in.code());
+            } else if u.login.is_none() {
+                e.value("IsWithoutLogin", "True");
             }
             if let Some(d) = &u.default_schema {
                 e.principal("DefaultSchema", d);
@@ -900,10 +912,8 @@ impl<'a> Writer<'a> {
             return self.leave("permission without a known number");
         };
         let state = match p.state {
-            PermissionState::Grant => "Grant",
+            PermissionState::Grant | PermissionState::GrantWithGrantOption => "Grant",
             PermissionState::Deny => "Deny",
-            // no file has shown how it is written
-            PermissionState::GrantWithGrantOption => return self.leave("permission with the grant option"),
         };
         let path: Vec<&str> = p.on.path.iter().map(|s| s.as_str()).collect();
         if !path.is_empty() && !self.exists(&p.on) {
@@ -912,6 +922,11 @@ impl<'a> Writer<'a> {
         let mut name = vec![format!("{state}.{word}.{}", p.on.kind), p.to.clone(), "dbo".into()];
         name.extend(p.on.path.iter().cloned());
         let mut e = new("SqlPermissionStatement", Some(brackets(&name.iter().map(|s| s.as_str()).collect::<Vec<_>>())));
+        if p.state == PermissionState::Deny {
+            // without it SqlPackage grants, whatever the name says
+            e.value("PermissionAction", 1);
+        }
+        e.flag("IsWithGrantOption", p.state == PermissionState::GrantWithGrantOption);
         e.value("Permission", code);
         e.principal("Grantee", &p.to);
         match path.as_slice() {
@@ -929,7 +944,7 @@ impl<'a> Writer<'a> {
             "Database" => "SqlDatabaseOptions",
             "Parameter" => "SqlSubroutineParameter",
             "Trigger" => "SqlDmlTrigger",
-            "Type" => "SqlUserDefinedDataType",
+            "Type" => "SqlType",
             "Column" => "SqlColumn",
             "View" => "SqlView",
             "Procedure" => "SqlProcedure",
@@ -946,6 +961,12 @@ impl<'a> Writer<'a> {
         };
         if !self.exists(&p.on) {
             return self.leave("extended property on something the file does not have");
+        }
+        if let ("Index", [schema, table, name]) = (p.on.kind.as_str(), p.on.path.as_slice()) {
+            // the model has the key and not its index, and one reference to what is not there makes the file unreadable
+            if self.schema.table(schema, table).is_some_and(|t| t.primary_key.iter().chain(&t.uniques).any(|k| k.name.as_ref() == Some(name))) {
+                return self.leave("extended property on the index of a key");
+            }
         }
         let path: Vec<&str> = p.on.path.iter().map(|s| s.as_str()).collect();
         let name = brackets(&[&[kind][..], &path, &[&p.name]].concat());
@@ -1001,7 +1022,7 @@ fn facets(e: &mut Element, t: &DataType) {
         None => {}
     }
     e.some("Precision", t.precision);
-    e.some("Scale", t.scale.filter(|s| *s != 0 || t.precision.is_none()));
+    e.some("Scale", t.scale.filter(|s| *s != 0));
 }
 
 fn built_in_type(name: &str) -> String {

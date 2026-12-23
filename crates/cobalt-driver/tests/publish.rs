@@ -2,7 +2,8 @@
 //! and drops itself (`cobalt_publish_…`).
 //!
 //! `COBALT_TEST_MSSQL=1`. `round_trips_of_the_samples` also needs `COBALT_TEST_SCHEMA=1`, for the
-//! sample databases of `docs/design/schema_model.md`.
+//! sample databases of `docs/design/schema_model.md`. With `COBALT_SQLPACKAGE` set to the path of
+//! Microsoft's `sqlpackage.exe`, the `sqlpackage_…` tests compare the two tools' packages.
 
 use cobalt_core::*;
 use cobalt_driver::mssql::MssqlDriver;
@@ -71,7 +72,7 @@ async fn read(name: &str) -> Reading {
 
 /// Through a file, as a dacpac goes.
 fn through_a_package(s: &Schema) -> Schema {
-    let about = About { name: "test".into(), platform: Platform::SqlServer(16), at: "2026-12-23T10:15:00Z".into(), product_version: "0".into() };
+    let about = About { name: "test".into(), platform: Platform::SqlServer(16), at: "2026-12-23T10:15:00Z".into(), product_version: "0.0.0.0".into() };
     let mut file = std::io::Cursor::new(Vec::new());
     println!("left out: {:?}", write_package(s, &about, &mut file).unwrap());
     dac::read_package(file).unwrap().schema
@@ -138,6 +139,77 @@ samples! {
     round_trip_of_wide_world_importers: "cobalt_wwi";
     round_trip_of_the_warehouse: "cobalt_wwidw";
     round_trip_of_adventure_works: "cobalt_awlt";
+}
+
+async fn sqlpackage(arguments: Vec<String>) -> String {
+    let tool = std::env::var("COBALT_SQLPACKAGE").unwrap();
+    let mut c = std::process::Command::new(tool);
+    c.args(arguments).env("DACFX_TELEMETRY_OPTOUT", "1");
+    let out = tokio::task::spawn_blocking(move || c.output()).await.unwrap().unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{said}");
+    said
+}
+
+/// Microsoft's tool opens our package and finds what is expected to differ from the database it came
+/// from; and we read its package as the same schema.
+async fn agrees(database: &str, expected: &[&str]) {
+    if !on("COBALT_TEST_MSSQL") || !on("COBALT_TEST_SCHEMA") {
+        return;
+    }
+    if std::env::var("COBALT_SQLPACKAGE").is_err() {
+        eprintln!("skipped (set COBALT_SQLPACKAGE)");
+        return;
+    }
+    let password = std::env::var("COBALT_TEST_MSSQL_PASSWORD").unwrap_or_else(|_| "Cobalt!Dev2026pw".into());
+    let folder = tempfile::tempdir().unwrap();
+    let path = |n: &str| folder.path().join(n).display().to_string();
+    let server = |side: &str| {
+        vec![
+            format!("/{side}ServerName:localhost,1433"),
+            format!("/{side}DatabaseName:{database}"),
+            format!("/{side}User:sa"),
+            format!("/{side}Password:{password}"),
+            format!("/{side}TrustServerCertificate:True"),
+        ]
+    };
+    let live = read(database).await.schema;
+    let about = About { name: database.into(), platform: Platform::SqlServer(16), at: "2026-12-23T10:15:00Z".into(), product_version: "0.0.0.0".into() };
+    write_package(&live, &about, std::fs::File::create(path("ours.dacpac")).unwrap()).unwrap();
+    let mut report = vec!["/Action:DeployReport".into(), format!("/SourceFile:{}", path("ours.dacpac")), format!("/OutputPath:{}", path("report.xml"))];
+    report.extend(server("Target"));
+    let mut extract = vec!["/Action:Extract".into(), format!("/TargetFile:{}", path("theirs.dacpac")), "/p:VerifyExtraction=False".into(), "/p:IgnorePermissions=False".into()];
+    extract.extend(server("Source"));
+    tokio::join!(sqlpackage(report), sqlpackage(extract));
+    let report = std::fs::read_to_string(path("report.xml")).unwrap();
+    let found: Vec<&str> = report.split("<Item Value=\"").skip(1).filter_map(|s| s.split('"').next()).collect();
+    let theirs = dac::read_package(std::fs::File::open(path("theirs.dacpac")).unwrap()).unwrap();
+    // the model has no place for it, and says so when it reads the catalog too
+    assert!(theirs.unread.keys().all(|k| k == "SqlTable.LockEscalation"), "{database}: {:?}", theirs.unread);
+    let differences = theirs.schema.differences(&live);
+    assert!(found == expected, "{database}: {report}\n{differences:#?}");
+    println!("{database}: theirs and the catalog {differences:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlpackage_features() {
+    // what the extraction says it leaves out: statistics, lock escalation, and the type of a property's value
+    agrees("cobalt_features", &["[s].[Parent].[Stat_ratio]", "[s].[Heap]", "[s].[Old].[@a].[About]"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlpackage_wide_world_importers() {
+    agrees("cobalt_wwi", &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlpackage_the_warehouse() {
+    agrees("cobalt_wwidw", &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlpackage_adventure_works() {
+    agrees("cobalt_awlt", &["[PRIMARY].[MS_Description]"]).await;
 }
 
 const OLD: &str = include_str!("publish/old.sql");

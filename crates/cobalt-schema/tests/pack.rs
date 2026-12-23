@@ -40,18 +40,33 @@ fn a_package_reads_back_the_same() {
     }
 }
 
-/// The less common parts too, but for what it says it left out.
 #[test]
-fn what_is_left_out_is_said() {
-    let mut schema = live("features.json");
+fn the_less_common_parts_too() {
+    let schema = live("features.json");
     let mut file = Cursor::new(Vec::new());
     let left_out = write_package(&schema, &about(), &mut file).unwrap();
     let left_out: Vec<_> = left_out.iter().map(|(k, n)| (k.as_str(), *n)).collect();
-    assert_eq!(left_out, [("permission with the grant option", 1)]);
-    schema.permissions.retain(|p| p.state != PermissionState::GrantWithGrantOption);
+    assert_eq!(left_out, []);
+    // SqlPackage goes by the property and not the name: a DENY without it became a GRANT
+    let xml = model_xml(&schema, Platform::SqlServer(16)).0;
+    let deny = xml.split("Name=\"[Deny.").nth(1).unwrap().split("</Element>").next().unwrap();
+    assert!(deny.contains("<Property Name=\"PermissionAction\" Value=\"1\""), "{deny}");
     let back = dac::read_package(file).unwrap();
     assert_eq!(back.schema.differences(&schema), Vec::<String>::new());
     assert!(back.unread.is_empty(), "{:?}", back.unread);
+}
+
+/// The model has no index of a key, and SqlPackage opens no file that refers to what it does not have.
+#[test]
+fn a_description_of_a_keys_index_is_left_out() {
+    let mut schema = live("WideWorldImporters-Full.zip");
+    let t = schema.tables.iter().find(|t| t.name.name == "Cities").unwrap();
+    let key = t.primary_key.as_ref().and_then(|k| k.name.clone()).unwrap();
+    let on = Host { kind: "Index".into(), path: vec!["Application".into(), "Cities".into(), key.clone()] };
+    schema.properties.push(Property { on, name: "Description".into(), value: "x".into() });
+    let (xml, left_out) = model_xml(&schema, Platform::SqlServer(16));
+    assert_eq!(left_out.into_iter().collect::<Vec<_>>(), [("extended property on the index of a key".to_string(), 1)]);
+    assert!(!xml.contains(&format!("[Application].[Cities].[{key}]")));
 }
 
 #[test]
