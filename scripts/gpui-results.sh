@@ -129,5 +129,32 @@ check "Past 300 nodes, rows are left out" "$(graph 'g["nodes"], g["left_out"]') 
 query "select 1 a"
 check "One column has no Graph button" "$(count 'name=graph toggle')" "0"
 
+# ---- a lineage report: opens as a graph, and selecting an item leaves what uses it
+A lineage_sample --args '{"rows": [
+  ["Daily","DataPipeline","Load","Notebook","","pipeline.json","by id"],
+  ["Load","Notebook","bronze","Lakehouse","","notebook.py","by id"],
+  ["Copy","Notebook","bronze","Lakehouse","Test","notebook.py","by id"],
+  ["Sales","SemanticModel","bronze","Lakehouse","","model.tmdl","by id"],
+  ["Sales report","Report","Sales","SemanticModel","","definition.pbir","by path"],
+  ["Idle","Notebook","","","","","uses no item Cobalt knows"]]}' >/dev/null; sleep 1
+check "Lineage opens as a graph" "$(graph 'g["from"], g["to"], g["nodes"], g["edges"], g["focus"]')" "('From', 'To', 8, 5, None)"
+click "name=graph node bronze (Lakehouse)"
+check "Selecting an item leaves what uses it" "$(graph 'g["focus"], g["nodes"], g["edges"]') $(count 'name^=graph node ')" "('bronze', 5, 4) 5"
+check "... and says how many do" "$(count 'name=graph selected bronze (Lakehouse): used by 4 items, 2 directly')" "1"
+click "name=graph node Sales (SemanticModel)"
+check "Another item there can be selected next" "$(graph 'g["focus"], g["nodes"]') $(count 'name=graph selected Sales (SemanticModel): used by 1 item, 1 directly')" "('Sales', 2) 1"
+click "name=graph show all"
+check "Show all brings the rest back" "$(graph 'g["focus"], g["nodes"]') $(count 'name=graph show all')" "(None, 8) 0"
+click "name=graph node bronze (Lakehouse · Test)"
+check "The same name in another workspace is its own item" "$(graph 'g["nodes"]') $(count 'name=graph node Copy (Notebook)')" "2 1"
+click "name=graph node bronze (Lakehouse · Test)"
+check "A second click shows all" "$(graph 'g["nodes"]')" "8"
+click "name=graph node Idle (Notebook)"
+check "An item nothing refers to says so" "$(count 'name=graph selected Idle (Notebook): no references to it found')" "1"
+click "name=graph close"
+check "Closing shows the table" "$(graph g)" "None"
+click "name=graph toggle"
+check "Graph opens it again, unfiltered" "$(graph 'g["focus"], g["nodes"]')" "(None, 8)"
+
 echo "$fails failed"
 exit $((fails > 0))

@@ -103,9 +103,12 @@
   to draw the rows as nodes and edges. Cobalt picks the columns by name (such as `from` and `to`, or
   `parent_id` and `id`), or takes the first two; select two columns first, or use the lists above
   the graph, to choose others. Drag to pan, use **Ctrl** and the mouse wheel to zoom, and click a
-  node to see what it touches. Fabric lineage reports work too. A graph shows up to 300 nodes and
-  2,000 edges, and says how many rows it left out. To hide the button, clear **Graph view for
+  node to see what it touches. A graph shows up to 300 nodes and 2,000 edges, and says how many rows it left out. To hide the button, clear **Graph view for
   results** in **Settings > Advanced > Features**.
+- **Fabric lineage opens as a graph.** To see what uses an item, directly or through other items,
+  select it in the graph. To go back to the whole graph, choose **Show all**. For the table, close
+  the graph. Items with the same name in different workspaces are now separate, and **To workspace**
+  is empty for an item in the report's own workspace.
 - **LocalDB and named pipes (Windows).** To connect to SQL Server Express LocalDB, enter
   `(localdb)\MSSQLLocalDB`, or another instance's name, as the server and choose **Windows
   Authentication**. Cobalt starts the instance if it isn't running. For any other SQL Server that

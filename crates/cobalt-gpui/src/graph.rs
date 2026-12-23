@@ -34,7 +34,9 @@ pub(crate) struct State {
     pan: (f32, f32),
     /// The user zoomed or panned, so a new size or more rows no longer fit the graph again.
     moved: bool,
-    selected: Option<(String, Option<String>)>,
+    pub(crate) selected: Option<cobalt_results::graph::Key>,
+    /// The caller filters the graph by the selection, so nothing in it is dimmed.
+    pub(crate) filters: bool,
     bounds: Option<Bounds<Pixels>>,
     /// The canvas's and the graph's size the fit was for.
     fitted: Option<(Size<Pixels>, (f32, f32))>,
@@ -114,10 +116,11 @@ pub(crate) fn canvas_of(id: &'static str, g: &Arc<Graph>, state: &Shared, cx: &m
         (s.zoom, s.pan, s.selected(g), s.bounds.map(|b| (f32::from(b.size.width), f32::from(b.size.height))))
     };
 
+    let dim = selected.filter(|_| !state.borrow().filters);
     // the edges, and where the canvas is (the first frame has to draw again once it knows)
     let edges = {
         let (g, state, host) = (g.clone(), state.clone(), cx.weak_entity());
-        let colors = [theme.muted_foreground.opacity(if selected.is_some() { 0.2 } else { 0.6 }), theme.primary];
+        let colors = [theme.muted_foreground.opacity(if dim.is_some() { 0.2 } else { 0.6 }), theme.primary];
         canvas(
             |_, _, _| (),
             move |b, _, window, cx| {
@@ -138,8 +141,8 @@ pub(crate) fn canvas_of(id: &'static str, g: &Arc<Graph>, state: &Shared, cx: &m
         .size_full()
     };
 
-    let mut near = vec![selected.is_none(); g.nodes.len()];
-    if let Some(s) = selected {
+    let mut near = vec![dim.is_none(); g.nodes.len()];
+    if let Some(s) = dim {
         near[s] = true;
         for e in g.edges.iter().filter(|e| e.from == s || e.to == s) {
             near[e.from] = true;
@@ -175,7 +178,7 @@ pub(crate) fn canvas_of(id: &'static str, g: &Arc<Graph>, state: &Shared, cx: &m
                     .overflow_hidden()
                     .rounded(px(6. * z))
                     .bg(theme.secondary)
-                    .border_color(if on || (selected.is_some() && near[n]) { theme.primary } else { theme.border })
+                    .border_color(if on || (dim.is_some() && near[n]) { theme.primary } else { theme.border })
                     .map(|d| if on { d.border_2() } else { d.border_1() })
                     .when(!near[n], |d| d.opacity(0.4))
                     .text_size(px(fs))

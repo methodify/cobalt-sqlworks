@@ -798,7 +798,8 @@ pub fn lineage(state: &mut AppState, cx: &Ctx, workspace: String) {
             let client = FabricClient::new(tok);
             let items = client.list_items(&ws.id, None).await.map_err(|e| fabric_error_text(&e))?;
             let mut all = others;
-            all.extend(items.iter().map(|i| (ws.display_name.clone(), i.clone())));
+            // no workspace name means this one
+            all.extend(items.iter().map(|i| (String::new(), i.clone())));
             let known = crate::studio::known_items(&all);
             let readable: Vec<cobalt_fabric::FabricItem> = items.iter().filter(|i| crate::studio::DEFINITION_TYPES.contains(&i.item_type.as_str())).cloned().collect();
             let mut edges: Vec<Vec<String>> = Vec::new();
@@ -828,13 +829,14 @@ pub fn lineage(state: &mut AppState, cx: &Ctx, workspace: String) {
                 }
             }
             let (n_edges, n_items) = (edges.len(), readable.len());
+            let n_failed = unread.iter().filter(|r| r[6].starts_with("definition not readable")).count();
             edges.sort();
             edges.extend(unread);
-            Ok::<_, String>((vec![crate::studio::table(&crate::studio::LINEAGE_COLUMNS, edges)], n_edges, n_items))
+            Ok::<_, String>((vec![crate::studio::table(&crate::studio::LINEAGE_COLUMNS, edges)], n_edges, n_items, n_failed))
         }
         .await;
         let (result, note) = match result {
-            Ok((sets, e, n)) => (Ok(sets), format!("-- {title}: {e} references found in the definitions of {n} items (notebooks, pipelines, reports, semantic models…).\n-- Filter To to see what uses an item. Items that use nothing, or whose definition couldn't be read, are listed after the references.")),
+            Ok((sets, e, n, failed)) => (Ok(sets), format!("-- {title}: {e} references found in the definitions of {n} items (notebooks, pipelines, reports, semantic models…). Definitions Cobalt couldn't read: {failed}.\n-- To see what uses an item, select it in the graph. For the table, close the graph: items that use nothing, or whose definition couldn't be read, are listed after the references.")),
             Err(e) => (Err(e), String::new()),
         };
         let _ = tx.send(FabricEvent::Report { title, note, result });
@@ -1307,6 +1309,11 @@ pub fn on_event(state: &mut AppState, cx: &Ctx, ev: FabricEvent) {
                 state.fabric.studio = None;
                 let idx = crate::studio::report_tab(state, &title, &note, sets);
                 state.active_tab = Some(idx);
+                if cx.settings.features.result_graph {
+                    for v in state.tabs[idx].run.iter_mut().flat_map(|r| r.result_sets.iter_mut()) {
+                        v.graph = crate::studio::report_graph(&v.rs);
+                    }
+                }
             }
             Err(e) => {
                 state.fabric.studio = None;

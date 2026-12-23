@@ -1149,13 +1149,15 @@ pub struct TableLinks {
 pub struct GraphView {
     pub spec: cobalt_results::graph::GraphSpec,
     pub data: Option<Arc<cobalt_results::graph::Graph>>,
-    /// The spec and view generation the graph was built for.
-    pub built_for: Option<(cobalt_results::graph::GraphSpec, u64)>,
+    /// The spec, view generation and item (see `focus`) the graph was built for.
+    pub built_for: Option<(cobalt_results::graph::GraphSpec, u64, Option<cobalt_results::graph::Key>)>,
+    /// In a lineage graph, the selected item: the graph shows only what uses it.
+    pub focus: Option<cobalt_results::graph::Key>,
 }
 
 impl GraphView {
     pub fn new(spec: cobalt_results::graph::GraphSpec) -> Self {
-        Self { spec, data: None, built_for: None }
+        Self { spec, data: None, built_for: None, focus: None }
     }
 }
 

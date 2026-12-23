@@ -7,8 +7,9 @@
 //! the layout only.
 
 use crate::{CellFormatter, ResultSet};
-use arrow::array::Array as _;
+use arrow::array::{Array as _, ArrayRef};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 /// The most nodes a graph of a result shows. Rows that need another node are left out and counted.
 pub const MAX_NODES: usize = 300;
@@ -137,6 +138,18 @@ fn kind_column(rs: &ResultSet, col: usize) -> Option<usize> {
     })
 }
 
+/// The column that says which workspace a node column's nodes are in: `To workspace` for `To`.
+fn workspace_column(rs: &ResultSet, col: usize) -> Option<usize> {
+    let name = words(&rs.columns[col].name);
+    rs.columns.iter().position(|c| {
+        let w = words(&c.name);
+        w.len() == name.len() + 1 && w.starts_with(&name) && w.last().is_some_and(|w| w == "workspace")
+    })
+}
+
+/// A node's label and kind, which together tell it from the others.
+pub type Key = (String, Option<String>);
+
 /// The graph of the rows in view, in view order. A row with one name empty adds a node without an
 /// edge, and one with neither adds nothing.
 pub fn of_result(rs: &ResultSet, spec: GraphSpec, fmt: &CellFormatter) -> Graph {
@@ -144,61 +157,122 @@ pub fn of_result(rs: &ResultSet, spec: GraphSpec, fmt: &CellFormatter) -> Graph 
 }
 
 fn of_result_capped(rs: &ResultSet, spec: GraphSpec, fmt: &CellFormatter, max_nodes: usize, max_edges: usize) -> Graph {
+    let mut b = Builder::new(max_nodes, max_edges);
+    each_row(rs, spec, fmt, |from, to| b.add(from, to));
+    b.finish()
+}
+
+/// The part of the graph that leads to `target`: the node, what points to it, what points to
+/// those, and the edges between them. It reads every row, so it finds nodes that
+/// [`of_result`] leaves out. `None` when no row in view names the node.
+pub fn leading_to(rs: &ResultSet, spec: GraphSpec, fmt: &CellFormatter, target: &Key) -> Option<Graph> {
+    leading_to_capped(rs, spec, fmt, target, MAX_NODES, MAX_EDGES)
+}
+
+fn leading_to_capped(rs: &ResultSet, spec: GraphSpec, fmt: &CellFormatter, target: &Key, max_nodes: usize, max_edges: usize) -> Option<Graph> {
+    let mut named = false;
+    let mut into: HashMap<Key, Vec<Key>> = HashMap::new();
+    each_row(rs, spec, fmt, |from, to| {
+        named |= from.as_ref() == Some(target) || to.as_ref() == Some(target);
+        if let Some((from, to)) = from.zip(to) {
+            into.entry(to).or_default().push(from);
+        }
+    });
+    if !named {
+        return None;
+    }
+    let mut keep: HashSet<&Key> = HashSet::from([target]);
+    let mut queue: VecDeque<&Key> = VecDeque::from([target]);
+    while let Some(k) = queue.pop_front() {
+        queue.extend(into.get(k).into_iter().flatten().filter(|f| keep.insert(f)));
+    }
+    let mut b = Builder::new(max_nodes, max_edges);
+    b.add(Some(target.clone()), None);
+    each_row(rs, spec, fmt, |from, to| {
+        if from.as_ref().is_some_and(|k| keep.contains(k)) && to.as_ref().is_some_and(|k| keep.contains(k)) {
+            b.add(from, to);
+        }
+    });
+    Some(b.finish())
+}
+
+/// The two nodes each row in view names.
+fn each_row(rs: &ResultSet, spec: GraphSpec, fmt: &CellFormatter, mut f: impl FnMut(Option<Key>, Option<Key>)) {
     if spec.from >= rs.columns.len() || spec.to >= rs.columns.len() {
-        return Graph::default();
+        return;
     }
     // kinds tell nodes apart only when both ends have one
     let kinds = kind_column(rs, spec.from).zip(kind_column(rs, spec.to));
-    type Key = (String, Option<String>);
-    let mut ids: HashMap<Key, usize> = HashMap::new();
-    let mut nodes: Vec<Key> = Vec::new();
-    let mut edge_ids: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut edges: Vec<(usize, usize, usize)> = Vec::new();
-    let mut left_out = 0;
+    let places = kinds.map(|_| (workspace_column(rs, spec.from), workspace_column(rs, spec.to))).unwrap_or_default();
     for batch in rs.view_batches(65_536).flatten() {
         let texts = |c: usize| (batch.column(c).clone(), fmt.format_column(batch.column(c), &rs.columns[c]));
-        let ends = [(texts(spec.from), kinds.map(|k| texts(k.0))), (texts(spec.to), kinds.map(|k| texts(k.1)))];
+        let ends = [(texts(spec.from), kinds.map(|k| texts(k.0)), places.0.map(texts)), (texts(spec.to), kinds.map(|k| texts(k.1)), places.1.map(texts))];
         for r in 0..batch.num_rows() {
             let key = |i: usize| -> Option<Key> {
-                let ((col, text), kind) = &ends[i];
-                let label = text.get(r).filter(|t| !col.is_null(r) && !t.is_empty())?.to_string();
-                Some((label, kind.as_ref().and_then(|(c, t)| t.get(r).filter(|t| !c.is_null(r) && !t.is_empty()).map(|t| t.to_string()))))
+                let of = |c: &(ArrayRef, Arc<Vec<Arc<str>>>)| c.1.get(r).filter(|t| !c.0.is_null(r) && !t.is_empty()).map(|t| t.to_string());
+                let (label, kind, place) = &ends[i];
+                let label = of(label)?;
+                let kind = match (kind.as_ref().and_then(of), place.as_ref().and_then(of)) {
+                    (Some(k), Some(p)) => Some(format!("{k} · {p}")),
+                    (k, p) => k.or(p),
+                };
+                Some((label, kind))
             };
-            let (from, to) = (key(0), key(1));
-            let new = [&from, &to].into_iter().flatten().filter(|k| !ids.contains_key(*k)).count();
-            let new = if new == 2 && from == to { 1 } else { new };
-            if nodes.len() + new > max_nodes {
-                left_out += 1;
-                continue;
-            }
-            let known = |k: &Option<Key>| k.as_ref().and_then(|k| ids.get(k).copied());
-            if edges.len() >= max_edges {
-                if let (Some(_), Some(_)) = (&from, &to) {
-                    if !known(&from).zip(known(&to)).is_some_and(|e| edge_ids.contains_key(&e)) {
-                        left_out += 1;
-                        continue;
-                    }
-                }
-            }
-            let mut id = |k: Option<Key>| {
-                k.map(|k| {
-                    *ids.entry(k).or_insert_with_key(|k| {
-                        nodes.push(k.clone());
-                        nodes.len() - 1
-                    })
-                })
-            };
-            let (from, to) = (id(from), id(to));
-            if let Some(e) = from.zip(to) {
-                let i = *edge_ids.entry(e).or_insert_with(|| {
-                    edges.push((e.0, e.1, 0));
-                    edges.len() - 1
-                });
-                edges[i].2 += 1;
-            }
+            f(key(0), key(1));
         }
     }
-    Graph { left_out, ..Graph::new(nodes, &edges) }
+}
+
+/// Nodes and edges in the order rows name them, up to a number of each.
+struct Builder {
+    max_nodes: usize,
+    max_edges: usize,
+    ids: HashMap<Key, usize>,
+    nodes: Vec<Key>,
+    edge_ids: HashMap<(usize, usize), usize>,
+    edges: Vec<(usize, usize, usize)>,
+    left_out: usize,
+}
+
+impl Builder {
+    fn new(max_nodes: usize, max_edges: usize) -> Self {
+        Self { max_nodes, max_edges, ids: HashMap::new(), nodes: Vec::new(), edge_ids: HashMap::new(), edges: Vec::new(), left_out: 0 }
+    }
+
+    fn add(&mut self, from: Option<Key>, to: Option<Key>) {
+        let new = [&from, &to].into_iter().flatten().filter(|k| !self.ids.contains_key(*k)).count();
+        let new = if new == 2 && from == to { 1 } else { new };
+        if self.nodes.len() + new > self.max_nodes {
+            self.left_out += 1;
+            return;
+        }
+        if self.edges.len() >= self.max_edges && from.is_some() && to.is_some() {
+            let known = |k: &Option<Key>| k.as_ref().and_then(|k| self.ids.get(k).copied());
+            if !known(&from).zip(known(&to)).is_some_and(|e| self.edge_ids.contains_key(&e)) {
+                self.left_out += 1;
+                return;
+            }
+        }
+        let (from, to) = (from.map(|k| self.id(k)), to.map(|k| self.id(k)));
+        if let Some(e) = from.zip(to) {
+            let i = *self.edge_ids.entry(e).or_insert_with(|| {
+                self.edges.push((e.0, e.1, 0));
+                self.edges.len() - 1
+            });
+            self.edges[i].2 += 1;
+        }
+    }
+
+    fn id(&mut self, k: Key) -> usize {
+        *self.ids.entry(k).or_insert_with_key(|k| {
+            self.nodes.push(k.clone());
+            self.nodes.len() - 1
+        })
+    }
+
+    fn finish(self) -> Graph {
+        Graph { left_out: self.left_out, ..Graph::new(self.nodes, &self.edges) }
+    }
 }
 
 /// One thing in a column of the layout: a node, or a point where a longer edge passes through.
@@ -511,6 +585,35 @@ mod tests {
         assert_eq!((g.nodes.len(), g.node_h), (4, NODE_H_KIND));
         assert_eq!(g.nodes[3].kind.as_deref(), Some("SQLEndpoint"));
         clear(&g);
+    }
+
+    #[test]
+    fn a_name_in_two_workspaces_is_two_nodes() {
+        let rs = result(
+            &["From", "From type", "To", "To type", "To workspace"],
+            &[&[Some("Load"), Some("Notebook"), Some("Sales"), Some("Lakehouse"), Some("")], &[Some("Copy"), Some("Notebook"), Some("Sales"), Some("Lakehouse"), Some("Test")]],
+        );
+        let g = of_result(&rs, default_spec(&rs, &[]).unwrap(), &CellFormatter::default());
+        assert_eq!(g.nodes.iter().map(|n| n.kind.as_deref().unwrap()).collect::<Vec<_>>(), ["Notebook", "Lakehouse", "Notebook", "Lakehouse · Test"]);
+    }
+
+    #[test]
+    fn what_leads_to_a_node() {
+        let row = |a, b| [Some(a), Some(b)];
+        // report -> model -> lake <- notebook; model -> other; pipeline and notebook use each other
+        let rows = [row("report", "model"), row("model", "lake"), row("model", "other"), row("notebook", "lake"), row("pipeline", "notebook"), row("notebook", "pipeline"), [Some("alone"), None]];
+        let rs = result(&["from", "to"], &rows.iter().map(|r| r.as_slice()).collect::<Vec<_>>());
+        let of = |t: &str, nodes| leading_to_capped(&rs, GraphSpec { from: 0, to: 1 }, &CellFormatter::default(), &(t.to_string(), None), nodes, 100);
+        let names = |g: &Graph| g.nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>();
+        let g = of("lake", 100).unwrap();
+        assert_eq!(names(&g), ["lake", "report", "model", "notebook", "pipeline"]);
+        assert_eq!((g.edges.len(), g.left_out), (5, 0));
+        clear(&g);
+        assert_eq!(names(&of("model", 100).unwrap()), ["model", "report"]);
+        // nothing uses these, and one isn't there
+        assert_eq!((names(&of("report", 100).unwrap()), names(&of("alone", 100).unwrap())), (vec!["report".to_string()], vec!["alone".to_string()]));
+        assert!(of("missing", 100).is_none());
+        assert_eq!(of("lake", 3).unwrap().left_out, 3);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! Verbs (all take/return JSON):
 //! - `state` → tabs, connections, run states
 //! - `views {layout?: stacked|tabs|canvas, columns?, active?: <set>, set?, format?: {col: key|null}}` → the active tab's run: layout, and per result set its `-- cobalt` binding, chart, pivot and formats
+//! - `lineage_sample {rows}`: open a Fabric lineage report with these rows, without signing in (the check scripts)
 //! - `azure_stand_in {base, token}`: read Azure's subscriptions and servers from another address, without signing in (the check scripts)
 //! - `guard_profile {profile, on?}`: switch a connection's read-only guard; tabs already connected keep theirs
 //! - `add_profile {name?, server, user, password, database?, trust_server_certificate?}` → profile id (SQL login; the password is stored in the OS keychain)
@@ -419,6 +420,13 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
         }
         "azure_stand_in" => {
             wb.state.azure.stand_in = arg_str(args, "base").map(|b| (b, arg_str(args, "token").unwrap_or_default()));
+            ActionResult::ok()
+        }
+        "lineage_sample" => {
+            // {rows: [[From, From type, To, To type, To workspace, Found in, Note], …]}
+            let Some(rows) = args.and_then(|a| a.get("rows")).and_then(|r| serde_json::from_value::<Vec<Vec<String>>>(r.clone()).ok()) else { return ActionResult::BadArgs("rows: a list of lists of text".into()) };
+            let result = Ok(vec![crate::studio::table(&crate::studio::LINEAGE_COLUMNS, rows)]);
+            with_ctx(wb, front, |s, cx| crate::fabric::on_event(s, cx, crate::fabric::FabricEvent::Report { title: "Lineage · sample".into(), note: "-- sample".into(), result }));
             ActionResult::ok()
         }
         "guard_profile" => {
@@ -1287,7 +1295,7 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                 "bound": s.bound.map(|(st, set)| json!({"statement": st, "set": set})),
                 "chart": s.chart.as_ref().map(|c| serde_json::to_value(&c.spec).unwrap_or(Value::Null)),
                 "pivot": s.pivot.as_ref().map(|p| json!({"rows": p.rows, "cols": p.cols, "values": p.values, "agg": p.agg.key(), "row_keys": p.table.as_ref().map(|t| t.row_keys.len()), "col_keys": p.table.as_ref().map(|t| t.col_keys.len()), "first": p.table.as_ref().and_then(|t| t.cell(0, 0, 0)).map(|c| c.text.to_string())})),
-                "graph": s.graph.as_ref().map(|g| json!({"from": s.rs.columns[g.spec.from].name, "to": s.rs.columns[g.spec.to].name, "nodes": g.data.as_ref().map(|d| d.nodes.len()), "edges": g.data.as_ref().map(|d| d.edges.len()), "left_out": g.data.as_ref().map(|d| d.left_out)})),
+                "graph": s.graph.as_ref().map(|g| json!({"focus": g.focus.as_ref().map(|f| &f.0), "from": s.rs.columns[g.spec.from].name, "to": s.rs.columns[g.spec.to].name, "nodes": g.data.as_ref().map(|d| d.nodes.len()), "edges": g.data.as_ref().map(|d| d.edges.len()), "left_out": g.data.as_ref().map(|d| d.left_out)})),
                 "formats": s.grid.formats.iter().map(|(k, v)| (k.clone(), json!(v.key()))).collect::<serde_json::Map<_, _>>(),
                 "cond_formats": s.grid.cond_formats.iter().map(|(k, v)| (k.clone(), json!(v.len()))).collect::<serde_json::Map<_, _>>(),
             })).collect();

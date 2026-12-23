@@ -65,16 +65,33 @@ fn ensure(view: &mut ResultSetView, fmt: &CellFormatter) {
 
 /// The graph with its strip: the two columns, what is shown, and the zoom.
 fn graph(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
-    use cobalt_results::graph::{of_result, MAX_EDGES, MAX_NODES};
+    use cobalt_results::graph::{leading_to, of_result, MAX_EDGES, MAX_NODES};
     let fmt = view_fmt(v, idx, set);
     let tab = v.wb.state.tabs[idx].id;
     let state = v.setviews_ui.graphs.entry((tab, set)).or_default().clone();
     let vw = view_mut(v, idx, set)?;
     let g = vw.graph.as_mut()?;
-    let key = (g.spec, vw.rs.generation() ^ fmt.generation().rotate_left(32));
-    if g.built_for != Some(key) || g.data.is_none() {
-        g.data = Some(Arc::new(of_result(&vw.rs, g.spec, &fmt)));
-        g.built_for = Some(key);
+    // in a lineage report an edge means "uses", so selecting an item leaves what uses it
+    let lineage = cobalt_workbench::studio::lineage_spec(&vw.rs) == Some(g.spec);
+    let focus = {
+        let mut s = state.borrow_mut();
+        s.filters = lineage;
+        let focus = s.selected.clone().filter(|_| lineage);
+        if focus != g.focus {
+            s.fit();
+        }
+        focus
+    };
+    let key = (g.spec, vw.rs.generation() ^ fmt.generation().rotate_left(32), focus.clone());
+    if g.built_for.as_ref() != Some(&key) || g.data.is_none() {
+        let part = focus.as_ref().and_then(|f| leading_to(&vw.rs, g.spec, &fmt, f));
+        // a filter on the rows can take the item away
+        g.focus = focus.filter(|_| part.is_some());
+        if lineage && part.is_none() {
+            state.borrow_mut().selected = None;
+        }
+        g.data = Some(Arc::new(part.unwrap_or_else(|| of_result(&vw.rs, g.spec, &fmt))));
+        g.built_for = Some((key.0, key.1, g.focus.clone()));
     }
     let (spec, data) = (g.spec, g.data.clone()?);
     let names: Vec<String> = vw.rs.columns.iter().map(|c| c.name.clone()).collect();
@@ -96,8 +113,24 @@ fn graph(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
     let shown = format!("{} · {}", plural(data.nodes.len(), "node"), plural(data.edges.len(), "edge"));
     let picked = state.borrow().selected(&data).map(|n| {
         let (into, out) = data.degree(n);
-        format!("{}: {into} in, {out} out", results::clip(&crate::graph::node_name(&data, n), 60))
+        let name = results::clip(&crate::graph::node_name(&data, n), 60);
+        if !lineage {
+            return format!("{name}: {into} in, {out} out");
+        }
+        let itself = data.edges.iter().filter(|e| e.from == n && e.to == n).count();
+        match (data.nodes.len() - 1, into - itself) {
+            (0, _) => format!("{name}: no references to it found"),
+            (all, direct) => format!("{name}: used by {}, {direct} directly", plural(all, "item")),
+        }
     });
+    let show_all = (lineage && picked.is_some()).then(|| {
+        let state = state.clone();
+        Button::new(("graph-show-all", set)).xsmall().outline().label("Show all").accessibility_label("graph show all").on_click(cx.listener(move |_, _, _, cx| {
+            state.borrow_mut().selected = None;
+            cx.notify();
+        }))
+    });
+    let hint = (lineage && picked.is_none() && !data.nodes.is_empty()).then(|| muted("Select an item to see what uses it".into()));
     let zoom = |id: &'static str, glyph: &'static str, tip: &'static str, a11y: &'static str, factor: f32, cx: &mut Context<CobaltView>| {
         let state = state.clone();
         results::icon_button((id, set), glyph, tip, a11y).on_click(cx.listener(move |_, _, _, cx| {
@@ -123,6 +156,8 @@ fn graph(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
             div().id(("graph-left-out", set)).role(Role::Status).aria_label(text.clone()).test_support().text_color(theme.warning).child(text)
         }))
         .children(picked.map(|t| div().id(("graph-selected", set)).role(Role::Status).aria_label(format!("graph selected {t}")).test_support().child(t)))
+        .children(show_all)
+        .children(hint)
         .child(div().flex_1())
         .child(zoom("graph-zoom-out", ph::MAGNIFYING_GLASS_MINUS, "Zoom out (Ctrl+wheel)", "graph zoom out", 1.0 / 1.2, cx))
         .child(zoom("graph-zoom-in", ph::MAGNIFYING_GLASS_PLUS, "Zoom in (Ctrl+wheel)", "graph zoom in", 1.2, cx))

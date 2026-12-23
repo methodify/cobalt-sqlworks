@@ -50,12 +50,20 @@ and looks for:
 - **Paths by name.** A report's `datasetReference.byPath` (`../Sales.SemanticModel`) names a model
   in the same workspace.
 
-The result has one row per edge: **From**, **From type**, **To**, **To type**, **To workspace**,
-and **Found in** (the definition part). Items whose definition can't be read (no permission, a
-protected label, an unsupported type) are listed once with the reason. The table answers
-"what uses this lakehouse" with a filter. To see the edges drawn, choose **Graph** above the result:
-it's the graph every result has (`cobalt-results/src/graph.rs` lays it out, `cobalt-gpui/src/graph.rs`
-draws it), and it reads **From type** and **To type** to tell items with the same name apart.
+The result has one row per edge: **From**, **From type**, **To**, **To type**, **To workspace**
+(empty for an item in the same workspace), and **Found in** (the definition part). Items whose definition can't be read (no permission, a
+protected label, an unsupported type) are listed once with the reason.
+
+When there are references, the report opens as a graph. To see what uses an item, select it: the
+graph then shows the item, what uses it, and what uses those. **Show all**, a second click on the
+item, or a click beside the nodes brings the rest back. For the table, close the graph. An item
+whose definition Cobalt couldn't read may still use the one you selected, so the report's text gives
+the number of those.
+
+It's the graph every result has (`cobalt-results/src/graph.rs` lays it out, `cobalt-gpui/src/graph.rs`
+draws it). A result with the lineage columns (`studio::lineage_spec`) gets the "what uses it" filter,
+which reads every row (`graph::leading_to`), including those past the 300-node limit. The type and
+workspace columns tell items with the same name apart.
 
 ## 3. SQL endpoint drift (slice C)
 

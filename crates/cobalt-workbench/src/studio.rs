@@ -186,6 +186,18 @@ pub fn path_refs(text: &str) -> Vec<(String, String)> {
 /// The lineage columns.
 pub const LINEAGE_COLUMNS: [&str; 7] = ["From", "From type", "To", "To type", "To workspace", "Found in", "Note"];
 
+/// The graph's columns when a result is a lineage report, where an edge means "uses".
+pub fn lineage_spec(rs: &ResultSet) -> Option<cobalt_results::graph::GraphSpec> {
+    rs.columns.iter().map(|c| c.name.as_str()).eq(LINEAGE_COLUMNS).then_some(cobalt_results::graph::GraphSpec { from: 0, to: 2 })
+}
+
+/// The graph a report opens with: a lineage report that has references.
+pub fn report_graph(rs: &ResultSet) -> Option<crate::state::GraphView> {
+    let spec = lineage_spec(rs)?;
+    let g = cobalt_results::graph::of_result(rs, spec, &cobalt_results::CellFormatter::default());
+    (!g.edges.is_empty()).then(|| crate::state::GraphView::new(spec))
+}
+
 /// The edges an item's definition shows: rows for [`LINEAGE_COLUMNS`].
 pub fn lineage_rows(item: &FabricItem, def: &ItemDefinition, known: &HashMap<String, Known>, same_workspace: &[FabricItem]) -> Vec<Vec<String>> {
     use base64::Engine;
@@ -200,7 +212,7 @@ pub fn lineage_rows(item: &FabricItem, def: &ItemDefinition, known: &HashMap<Str
                 continue;
             }
             let Some(k) = known.get(&g) else { continue };
-            let key = format!("{}|{}", k.name, k.item_type);
+            let key = format!("{}|{}|{}", k.name, k.item_type, k.workspace);
             if seen.insert(key) {
                 rows.push(vec![item.display_name.clone(), item.item_type.clone(), k.name.clone(), k.item_type.clone(), k.workspace.clone(), part.path.clone(), "by id".into()]);
             }
@@ -210,7 +222,7 @@ pub fn lineage_rows(item: &FabricItem, def: &ItemDefinition, known: &HashMap<Str
                 continue;
             }
             if let Some(t) = same_workspace.iter().find(|i| i.display_name == name && i.item_type == ty) {
-                let key = format!("{}|{}", t.display_name, t.item_type);
+                let key = format!("{}|{}|", t.display_name, t.item_type);
                 if seen.insert(key) {
                     rows.push(vec![item.display_name.clone(), item.item_type.clone(), t.display_name.clone(), t.item_type.clone(), String::new(), part.path.clone(), "by path".into()]);
                 }
@@ -464,5 +476,10 @@ mod tests {
         let rp_def = ItemDefinition { format: None, parts: vec![cobalt_fabric::DefinitionPart { path: "definition.pbir".into(), payload: b64(r#"{"datasetReference": {"byPath": {"path": "../Sales.SemanticModel"}}}"#), payload_type: "InlineBase64".into() }] };
         let rows = lineage_rows(&rp, &rp_def, &known, &[sm.clone(), rp.clone()]);
         assert_eq!((rows[0][2].as_str(), rows[0][6].as_str()), ("Sales", "by path"));
+        // the report opens as a graph when it has references
+        assert_eq!(report_graph(&table(&LINEAGE_COLUMNS, rows)).map(|g| (g.spec.from, g.spec.to)), Some((0, 2)));
+        let none = vec![["Load", "Notebook", "", "", "", "", "uses no item Cobalt knows"].map(String::from).to_vec()];
+        assert!(report_graph(&table(&LINEAGE_COLUMNS, none)).is_none());
+        assert!(report_graph(&table(&INVENTORY_COLUMNS, Vec::new())).is_none());
     }
 }
