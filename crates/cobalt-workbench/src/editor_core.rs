@@ -171,8 +171,8 @@ impl Cursors {
         }
         let Some(k) = self.sels.iter().position(|s| s.min() <= i && i <= s.max()) else { return false };
         self.sels.remove(k);
-        if self.primary >= self.sels.len() {
-            self.primary = self.sels.len() - 1;
+        if self.primary > k || self.primary >= self.sels.len() {
+            self.primary -= 1;
         }
         true
     }
@@ -844,6 +844,103 @@ pub fn cursors_at_line_ends(text: &str, cursors: &mut Cursors) {
     }
 }
 
+/// A direction of keyboard column select.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// The box that keyboard column select (Ctrl+Shift+Alt+arrows) grows: the corner it started from
+/// and the corner that moves, as (line, visual column). VS Code's `cursorColumnSelection.ts`, on
+/// text lines (VS Code counts wrapped rows). The moving corner can lie past a short line's end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColumnBox {
+    from: (usize, usize),
+    to: (usize, usize),
+}
+
+/// The visual column after `chars`, with tab stops every `tab` columns.
+fn visual_column(chars: impl IntoIterator<Item = char>, tab: usize) -> usize {
+    chars.into_iter().fold(0, |v, c| if c == '\t' { (v / tab + 1) * tab } else { v + 1 })
+}
+
+/// The character index in `line` nearest visual column `target`, and that index's own column.
+fn at_visual_column(line: &str, target: usize, tab: usize) -> (usize, usize) {
+    let mut v = 0;
+    let mut n = 0;
+    for c in line.chars() {
+        let next = if c == '\t' { (v / tab + 1) * tab } else { v + 1 };
+        if next >= target {
+            return if next - target < target - v { (n + 1, next) } else { (n, v) };
+        }
+        v = next;
+        n += 1;
+    }
+    (n, v)
+}
+
+impl ColumnBox {
+    /// The box a selection starts: its anchor and its head.
+    pub fn start(text: &str, sel: Sel, tab: usize) -> Self {
+        let corner = |i: usize| {
+            let before: String = text.chars().take(i).collect();
+            let line = before.rsplit('\n').next().unwrap_or("");
+            (before.matches('\n').count(), visual_column(line.chars(), tab.max(1)))
+        };
+        Self { from: corner(sel.anchor), to: corner(sel.head) }
+    }
+
+    /// Move the free corner one step. Right stops at the longest line of the box.
+    pub fn step(&mut self, text: &str, dir: Dir, tab: usize) {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let (line, column) = self.to;
+        match dir {
+            Dir::Up => self.to.0 = line.saturating_sub(1),
+            Dir::Down => self.to.0 = (line + 1).min(lines.len() - 1),
+            Dir::Left => self.to.1 = column.saturating_sub(1),
+            Dir::Right => {
+                let rows = self.from.0.min(line)..=self.from.0.max(line).min(lines.len() - 1);
+                let longest = lines[rows].iter().map(|l| visual_column(l.chars(), tab.max(1))).max().unwrap_or(0);
+                if column < longest {
+                    self.to.1 = column + 1;
+                }
+            }
+        }
+    }
+
+    /// One selection per line of the box. A line that doesn't reach the box's left edge is
+    /// skipped; if every line is, an empty cursor goes to each line's end. The primary is on the
+    /// moving corner's line, so the view follows it.
+    pub fn cursors(&self, text: &str, tab: usize) -> Cursors {
+        let tab = tab.max(1);
+        let (top, bottom) = (self.from.0.min(self.to.0), self.from.0.max(self.to.0));
+        let left = self.from.1.min(self.to.1);
+        let mut start = 0;
+        let mut picked: Vec<(usize, Sel)> = Vec::new();
+        let mut ends: Vec<(usize, Sel)> = Vec::new();
+        for (n, line) in text.split('\n').enumerate() {
+            let len = line.chars().count();
+            if (top..=bottom).contains(&n) {
+                let (a, va) = at_visual_column(line, self.from.1, tab);
+                let (b, vb) = at_visual_column(line, self.to.1, tab);
+                if va.max(vb) >= left {
+                    picked.push((n, Sel::range(start + a, start + b)));
+                }
+                ends.push((n, Sel::cursor(start + len)));
+            }
+            start += len + 1;
+        }
+        let rows = if picked.is_empty() { ends } else { picked };
+        let primary = rows.iter().enumerate().min_by_key(|(_, (n, _))| n.abs_diff(self.to.0)).map(|(i, _)| i).unwrap_or(0);
+        let mut c = Cursors { sels: rows.into_iter().map(|(_, s)| s).collect(), primary };
+        c.normalize();
+        c
+    }
+}
+
 /// Toggle the line comment `marker` on every line touched by each selection (or each cursor's line).
 pub fn toggle_line_comment(text: &mut String, cursors: &mut Cursors, marker: &str) {
     let chars: Vec<char> = text.chars().collect();
@@ -1214,6 +1311,42 @@ mod tests {
         let mut c = Cursors { sels: vec![Sel::range(0, 4), Sel::range(6, 2)], primary: 1 };
         c.normalize();
         assert_eq!(c.sels, vec![Sel::range(6, 0)]);
+    }
+
+    #[test]
+    fn keyboard_column_select() {
+        let text = "abcdef\nab\n\tx\nabcdef";
+        let steps = |sel: Sel, dirs: &[Dir]| {
+            let mut b = ColumnBox::start(text, sel, 4);
+            dirs.iter().for_each(|d| b.step(text, *d, 4));
+            b.cursors(text, 4)
+        };
+        use Dir::*;
+        // right selects on one line, down adds the lines that reach the box
+        assert_eq!(steps(Sel::cursor(1), &[Right, Right]).ranges(), vec![(1, 3)]);
+        assert_eq!(steps(Sel::cursor(1), &[Right, Right, Down]).ranges(), vec![(1, 3), (8, 9)]);
+        // a short line (its end is at column 2) is skipped, but the box goes on past it; the tab
+        // spans columns 0 to 4
+        let c = steps(Sel::cursor(3), &[Right, Right, Down, Down, Down]);
+        assert_eq!(c.ranges(), vec![(3, 5), (11, 12), (16, 18)]);
+        assert_eq!(c.primary().max(), 18);
+        // back up and left past the start: the selections reverse
+        let c = steps(Sel::cursor(3), &[Down, Up, Left, Left]);
+        assert_eq!((c.ranges(), c.primary().is_forward()), (vec![(1, 3)], false));
+        // right stops at the longest line, left at column 0, up at the first line
+        assert_eq!(steps(Sel::cursor(5), &[Right, Right, Right]).ranges(), vec![(5, 6)]);
+        assert_eq!(steps(Sel::cursor(1), &[Left, Left, Left, Up]).ranges(), vec![(0, 1)]);
+        // a selection starts the box from its anchor
+        assert_eq!(steps(Sel::range(0, 2), &[Down]).ranges(), vec![(0, 2), (7, 9)]);
+    }
+
+    #[test]
+    fn removing_a_cursor_keeps_the_primary() {
+        let mut c = Cursors { sels: vec![Sel::cursor(1), Sel::cursor(3), Sel::cursor(5)], primary: 1 };
+        assert!(c.remove_at(1));
+        assert_eq!(c.primary(), Sel::cursor(3));
+        assert!(c.remove_at(3));
+        assert_eq!(c.primary(), Sel::cursor(5));
     }
 
     #[test]

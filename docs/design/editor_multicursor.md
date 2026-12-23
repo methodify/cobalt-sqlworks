@@ -53,6 +53,7 @@ Windows bindings, matching VS Code. None collide with Cobalt's existing commands
 |---|---|
 | Ctrl+Alt+Up / Down | Add a cursor above / below **each** cursor (a selection adds the same column range on the next line); at the first/last line that cursor adds nothing |
 | Shift+Alt+I | One cursor at the end of every line under the selection |
+| Ctrl+Shift+Alt+arrows | Column (box) select from the primary's anchor: each press moves the free corner one line or column. Lines too short for the box's left edge are skipped, as with the mouse. Any other cursor move starts a new box |
 | Ctrl+D | Empty cursor: select the word at each cursor (whole word, match case from then on). Selection: add the next occurrence after the last selection, wrapping; nothing when none is left |
 | Ctrl+Shift+L | Select every occurrence (primary stays where invoked) |
 | Escape | With several cursors: keep the primary only (its selection intact). With one selection: collapse it. (The completion popup and the find bar take Escape first, as before) |
@@ -67,7 +68,11 @@ Windows bindings, matching VS Code. None collide with Cobalt's existing commands
 | Ctrl+Shift+K | Delete the lines under each selection |
 | Ctrl+A | Select all (one selection) |
 
-Not implemented in this pass (noted for later): Ctrl+U cursor undo, Ctrl+K Ctrl+D, Shift+Alt+Left/Right smart select, keyboard column select (Ctrl+Shift+Alt+Arrows), `editor.multiCursorModifier = ctrlCmd`.
+Not implemented in this pass (noted for later): Ctrl+U cursor undo, Ctrl+K Ctrl+D, Shift+Alt+Left/Right smart select, `editor.multiCursorModifier = ctrlCmd`.
+
+Keyboard column select (`editor_core::ColumnBox`, 2026-12-23) differs from VS Code in two ways. The
+primary is on the moving corner's line, so the view follows it (VS Code keeps it on the first line),
+and the box counts text lines, not wrapped rows.
 
 ## Brackets and quotes (0.8.1)
 
@@ -103,6 +108,9 @@ within 400 ms and a few pixels of the previous one raises the count (1 → 2 →
 | Drag | Extends the head at the current granularity (char / word / line) |
 | Alt+press | Add a cursor at the point; dragging extends only that new cursor. Alt+press inside an existing selection removes that cursor (VS Code's toggle), only while two or more exist |
 | Shift+Alt+drag | Column (box) selection: one selection per row between the anchor row and the pointer row, between the two x positions. Rows whose text does not reach the box's left edge are skipped; if every row is skipped, an empty cursor goes to each row's end |
+
+In the GPUI editor, dragging after Alt+press makes a column selection from that point instead of
+extending the new cursor: that is GPUI's own gesture.
 
 ## Clipboard
 

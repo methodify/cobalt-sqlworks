@@ -205,8 +205,9 @@ Recorded here as they are made, with the reason.
     caret's line, and Format leaves DAX alone. The query shortcuts (Alt+F1 = `sp_help`) are
     bound, except on a key a command has. The tab size, spaces, word wrap and closing-bracket
     settings reach the editor. A restored tab gets its caret back.
-  - Still missing: keyboard column select
-    (Ctrl+Shift+Alt+arrows), Alt+click to remove a cursor, Find in results from a focused grid, and dropping a name at the
+  - Keyboard column select (Ctrl+Shift+Alt+arrows) and Alt+click to remove a cursor came back on
+    2026-12-23 (w-c985), in query editors and notebook cells.
+  - Still missing: Find in results from a focused grid, and dropping a name at the
     pointer. GPUI's own Up arrow from a selection puts the caret in the wrong place.
   - `scripts/gpui-editor.sh` checks the keys and the runs (38 checks).
 - **Audit of what the port dropped, 2026-12-22.** Three static comparisons with the last egui

@@ -170,7 +170,7 @@ pub fn welcome_pane(v: &mut CobaltView, i: usize, window: &mut Window, cx: &mut 
     for t in [
         "F5 runs the script, Ctrl+Enter the statement under the caret; a selection runs only the selection.",
         "Ctrl+Shift+O jumps to any table, view or procedure the app knows about.",
-        "Alt+Click adds a cursor; Ctrl+D selects the next occurrence; Ctrl+Alt+Down adds a cursor below.",
+        "Alt+Click adds or removes a cursor; Ctrl+D selects the next occurrence; Ctrl+Shift+Alt+arrows select a column.",
         "Right-click a result grid: Save as table (any connected tab), Open in Excel, Profile columns, Totals row.",
         "Run to File streams a query straight into Parquet, Delta, CSV… or a OneLake lakehouse.",
         "Hover a table in Servers for its columns, row count and size; drag its name into the editor.",

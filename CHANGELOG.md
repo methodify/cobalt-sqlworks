@@ -72,6 +72,11 @@
   read.
 - **See your local tables from the toolbar.** Point to **Local** on a local tab to list the tables
   with their rows and columns, and what the last run rewrote in your SQL.
+- **Select a column with the keyboard.** In query editors and notebook cells, press
+  **Ctrl+Shift+Alt** and an arrow key to select a box of text, one selection per line. What you type
+  goes to every line. Lines too short to reach the box are skipped.
+- **Alt+click removes a cursor again.** With several cursors, **Alt**+click one, or a selection, to
+  take it away.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21

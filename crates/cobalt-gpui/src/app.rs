@@ -1287,6 +1287,7 @@ impl CobaltView {
             .children(editor.map(|e| Editor::new(&e).text_size(crate::editkeys::font_size(&self.wb.settings)).h_full().aria_label("editor")))
             .children(times)
             .on_action(cx.listener(|v, a: &crate::editkeys::Ed, window, cx| crate::editkeys::run(v, a.0, window, cx)))
+            .capture_any_mouse_down(cx.listener(crate::editkeys::alt_click))
             // an object's name dragged from a tree lands at the caret
             .drag_over::<crate::kit::DragText>(move |s, _, _, _| s.bg(hl))
             .on_drop(cx.listener(move |v, d: &crate::kit::DragText, window, cx| {

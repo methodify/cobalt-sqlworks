@@ -213,5 +213,32 @@ setting '"appearance.editor_font_size":24'; large=$(col_at)
 check "The editor font size changes an open editor ($small, then $large columns)" "$(python -c 'import sys; a,b=map(int,sys.argv[1:]); print(1.6 < a / max(b, 1) < 2.6)' "$small" "$large")" "True"
 setting '"appearance.editor_font_size":14'
 
+# ---- column select, and Alt+click on a cursor
+set_text "$(printf 'abcdef\nab\n\nabcdef')"
+key '{"key":"Home","ctrl":true}'; for i in 1 2 3; do key '{"key":"ArrowRight"}'; done
+col() { key "{\"key\":\"Arrow$1\",\"ctrl\":true,\"shift\":true,\"alt\":true}"; }
+groups=$(tab 'json.dumps(d["layout"])')
+col Right; col Right
+check "Ctrl+Shift+Alt+Right selects to the right" "$(tab 't["cursors"]')" "[[3, 5]]"
+col Down; col Down; col Down
+check "... Down makes a box, past the lines too short for it" "$(tab 't["cursors"]')" "[[3, 5], [14, 16]]"
+col Left; col Left; col Left
+check "... Left turns it round" "$(tab 't["cursors"]')" "[[3, 2], [9, 9], [14, 13]]"
+col Up; col Up
+check "... Up takes lines away" "$(tab 't["cursors"]')" "[[3, 2], [9, 9]]"
+check "... and the tab groups stay as they were" "$(tab 'json.dumps(d["layout"])')" "$groups"
+key '{"key":"Home","ctrl":true}'; col Down; col Down; col Down; typ "- "
+check "Typing goes to each line of the box" "$(text)" "- abcdef|- ab|- |- abcdef"
+set_text "$(printf 'one\ntwo\nthree')"
+key '{"key":"End","ctrl":true}'; key '{"key":"Home"}'; key '{"key":"D","ctrl":true}'
+read -r ex ey ew eh < <(uia find "name=editor;role=edit" | python -c 'import json,sys; print(*json.load(sys.stdin)["elements"][0]["rect"])' | tr -d '\r')
+alt_click() { A pointer --args "{\"action\":\"click\",\"x\":$((ex + 400)),\"y\":$((ey + 12 + $1)),\"alt\":true,\"screen\":true}" >/dev/null; sleep 0.6; }
+alt_click 0
+check "Alt+click past a line adds a cursor at its end" "$(tab 't["cursors"]')" "[[3, 3], [8, 13]]"
+alt_click 0
+check "Alt+click on that cursor removes it" "$(tab 't["cursors"]')" "[[8, 13]]"
+key '{"key":"Home","ctrl":true}'; key '{"key":"End"}'; alt_click 0
+check "Alt+click leaves the only cursor" "$(tab 't["cursors"]')" "[[3, 3]]"
+
 echo "$fails failed"
 exit $((fails > 0))

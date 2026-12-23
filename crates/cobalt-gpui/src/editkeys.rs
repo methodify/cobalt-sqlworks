@@ -1,7 +1,7 @@
 //! The code editors' own keys (query tabs and notebook cells) that GPUI's editor lacks, done the way the egui editor does them
 //! (VS Code's keys) over the workbench's editor model (`cobalt_workbench::editor_core`): move,
 //! duplicate and delete lines, Ctrl+D and Ctrl+Shift+L, a cursor at each line end, whole-line
-//! copy, cut and paste, smart Home, Ctrl+Up/Down, Ctrl+Shift+Z, Tab to accept a completion, and
+//! copy, cut and paste, column select, smart Home, Ctrl+Up/Down, Ctrl+Shift+Z, Tab to accept a completion, and
 //! Tab, Shift+Tab and Escape in a snippet.
 //!
 //! The keys are bound in the editor's "Input" context after GPUI's own bindings, so they win over
@@ -15,7 +15,7 @@
 
 use crate::app::CobaltView;
 use cobalt_workbench::editor_core::{self as core, MatchMode, Sel};
-use gpui_kit::component::input::{EditorState, TabSize};
+use gpui_kit::component::input::{EditorState, InputHitArea, TabSize};
 use cobalt_core::TabId;
 use cobalt_workbench::state::AppState;
 use gpui_kit::*;
@@ -73,6 +73,7 @@ pub enum EdOp {
     NextOccurrence,
     AllOccurrences,
     CursorsAtLineEnds,
+    ColumnSelect(core::Dir),
     Copy,
     Cut,
     Paste,
@@ -94,6 +95,9 @@ pub struct Ed(pub EdOp);
 /// The editor's context (gpui-base's `InputState`).
 const INPUT: &str = "Input";
 
+/// The editor's selections as it reports them (bytes, reversed).
+type Selections = Vec<(std::ops::Range<usize>, bool)>;
+
 /// Per-window state of these keys.
 #[derive(Default)]
 pub struct State {
@@ -103,6 +107,9 @@ pub struct State {
     typing: Option<Subscription>,
     /// What the last whole-line copy or cut put on the clipboard: pasting it inserts lines above.
     line_clip: Option<String>,
+    /// The box keyboard column select is growing, in this editor, while its selections are still
+    /// the ones the last step made.
+    column: Option<(EntityId, core::ColumnBox, Selections)>,
 }
 
 pub fn bind(cx: &mut App) {
@@ -117,6 +124,10 @@ pub fn bind(cx: &mut App) {
         b("ctrl-d", NextOccurrence),
         b("ctrl-shift-l", AllOccurrences),
         b("shift-alt-i", CursorsAtLineEnds),
+        b("ctrl-alt-shift-up", ColumnSelect(core::Dir::Up)),
+        b("ctrl-alt-shift-down", ColumnSelect(core::Dir::Down)),
+        b("ctrl-alt-shift-left", ColumnSelect(core::Dir::Left)),
+        b("ctrl-alt-shift-right", ColumnSelect(core::Dir::Right)),
         b("ctrl-c", Copy),
         b("ctrl-x", Cut),
         b("ctrl-v", Paste),
@@ -179,6 +190,15 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
             v.edit_active(window, cx, |t, c| core::select_all_occurrences(t, c, mode));
         }
         CursorsAtLineEnds => v.edit_active(window, cx, |t, c| core::cursors_at_line_ends(t, c)),
+        ColumnSelect(dir) => {
+            let tab = v.wb.settings.editor.tab_size as usize;
+            let (id, now) = (on.editor.entity_id(), on.editor.read(cx).selections());
+            let going = v.edit_keys.column.take().filter(|(e, _, sels)| *e == id && *sels == now).map(|(_, b, _)| b);
+            let mut area = going.unwrap_or_else(|| core::ColumnBox::start(&text, cursors.primary(), tab));
+            area.step(&text, dir, tab);
+            v.edit_active(window, cx, |t, c| *c = area.cursors(t, tab));
+            v.edit_keys.column = Some((id, area, on.editor.read(cx).selections()));
+        }
         Copy | Cut => {
             // one plain selection: the editor's own copy and cut
             if cursors.sels.len() == 1 && cursors.has_selection() {
@@ -224,6 +244,34 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
             });
         }
         AcceptCompletion | PreviousStop | LeaveSnippet => {}
+    }
+}
+
+/// Alt+click on a cursor or in a selection removes it, while there is another. The editor's own
+/// Alt+click adds one, so this sees the press first and stops it when it removed something.
+pub fn alt_click(v: &mut CobaltView, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<CobaltView>) {
+    let m = &ev.modifiers;
+    if ev.button != MouseButton::Left || ev.click_count != 1 || !m.alt || m.shift || m.control || m.platform {
+        return;
+    }
+    let Some(on) = target(v, window, cx) else { return };
+    let removed = on.editor.update(cx, |e, cx| {
+        if !e.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let Some(InputHitArea::Text { offset, .. }) = e.hit_test(ev.position).map(|h| h.area) else { return false };
+        let text = e.value().to_string();
+        let mut cursors = crate::app::cursors_of(&text, &e.selections());
+        let removed = cursors.remove_at(cobalt_workbench::editor_text::byte_to_char(&text, offset));
+        if removed {
+            crate::app::put_edit(e, &text, &text, &cursors, window, cx);
+        }
+        removed
+    });
+    if removed {
+        cx.stop_propagation();
+        v.pull_editors(cx);
+        cx.notify();
     }
 }
 

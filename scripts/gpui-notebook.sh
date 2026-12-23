@@ -87,6 +87,8 @@ typ "x"
 check "Typing goes to both cursors" "$(src)" "x 1 as a|x 2 as b|select 3 as c"
 key '{"key":"Escape"}'; [ "$(val 'len(c["cursors"])')" = 1 ] || key '{"key":"Escape"}' # the first may close a list
 check "Escape goes back to one cursor" "$(val 'len(c["cursors"])')" "1"
+key '{"key":"Home","ctrl":true}'; key '{"key":"ArrowDown","ctrl":true,"shift":true,"alt":true}'; key '{"key":"ArrowRight","ctrl":true,"shift":true,"alt":true}'
+check "Ctrl+Shift+Alt+arrows select a box" "$(sel)" "x/x"
 cell 0 "    select 1"
 key '{"key":"End"}'; key '{"key":"Home"}'
 check "Home goes to the first character" "$(val 'c["cursors"]')" "[[4, 4]]"
