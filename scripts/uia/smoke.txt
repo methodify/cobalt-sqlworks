@@ -8,7 +8,7 @@ type SELECT TOP (5) name, object_id FROM sys.objects ORDER BY object_id
 value "role=edit;name=editor"
 keys {F5}
 # a new tab with no connection to inherit asks which one to use
-try click "role=button;name~=local   cobalt_test"
+try click "role=button;name^=local   localhost"
 # the password prompt appears when the profile has no saved password (Docker test password, see CLAUDE.md)
 try wait "name^=Password for local;role=edit" 2000
 try set "name^=Password for local;role=edit" Cobalt!Dev2026pw

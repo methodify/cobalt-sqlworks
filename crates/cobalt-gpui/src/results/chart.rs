@@ -786,7 +786,7 @@ fn ticks(lo: f64, hi: f64, n: usize) -> Vec<f64> {
 }
 
 #[derive(Clone, Copy)]
-enum Align {
+pub(crate) enum Align {
     Left,
     Center,
     Right,
@@ -801,7 +801,7 @@ struct Colors {
 }
 
 /// What the chart is drawn with: the GPUI canvas or the SVG writer. Text is centred on `y`.
-trait Painter {
+pub(crate) trait Painter {
     fn rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: Hsla);
     fn line(&mut self, pts: &[Point<Pixels>], width: f32, color: Hsla);
     fn polygon(&mut self, pts: &[Point<Pixels>], color: Hsla);
@@ -812,10 +812,10 @@ trait Painter {
 }
 
 /// Paints on the window during a canvas's paint phase.
-struct GpuiPainter<'a, 'b> {
-    window: &'a mut Window,
-    cx: &'b mut App,
-    mask: Option<ContentMask<Pixels>>,
+pub(crate) struct GpuiPainter<'a, 'b> {
+    pub(crate) window: &'a mut Window,
+    pub(crate) cx: &'b mut App,
+    pub(crate) mask: Option<ContentMask<Pixels>>,
 }
 
 impl Painter for GpuiPainter<'_, '_> {

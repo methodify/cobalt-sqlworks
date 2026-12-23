@@ -99,7 +99,7 @@ fn hide_button(tip: &'static str, cx: &mut Cx) -> AnyElement {
 
 /// Insert text at the editor's caret (on lines of its own), through the editor so it stays on
 /// the undo stack; the state's text follows.
-fn insert_at_caret(v: &mut CobaltView, tab: TabId, code: String, window: &mut Window, cx: &mut Cx) {
+pub(crate) fn insert_at_caret(v: &mut CobaltView, tab: TabId, code: String, window: &mut Window, cx: &mut Cx) {
     let Some(editor) = v.tabs.get(&tab).map(|u| u.editor.clone()) else { return };
     editor.update(cx, |e, cx| {
         let text = e.value().to_string();

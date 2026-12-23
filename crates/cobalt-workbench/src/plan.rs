@@ -54,3 +54,19 @@ pub fn set_compare(pv: &mut PlanView, plan: Arc<cobalt_plan::Plan>, label: Strin
     pv.compare_label = label;
     pv.zoom = 0.0;
 }
+
+/// Ask where to save the plan, then write it: `.sqlplan` for SQL Server, the EXPLAIN JSON for the
+/// others. None when the dialog was cancelled; else the path, or what went wrong.
+pub fn save_as(pv: &PlanView) -> Option<Result<String, String>> {
+    let ext = if pv.source == cobalt_plan::PlanSource::SqlServer { "sqlplan" } else { "json" };
+    let path = rfd::FileDialog::new().add_filter("Execution plan", &[ext]).set_file_name(format!("plan.{ext}")).save_file()?;
+    Some(std::fs::write(&path, &pv.xml).map(|()| path.display().to_string()).map_err(|e| e.to_string()))
+}
+
+/// Ask for a `.sqlplan` file to compare with, and read it: the plan and the file's name.
+pub fn open_other() -> Option<Result<(Arc<cobalt_plan::Plan>, String), String>> {
+    let path = rfd::FileDialog::new().add_filter("Execution plan", &["sqlplan", "xml"]).pick_file()?;
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let plan = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|x| cobalt_plan::parse(&x).map_err(|e| e.to_string()));
+    Some(plan.map(|p| (Arc::new(p), name.clone())).map_err(|e| format!("Could not read {name}: {e}")))
+}

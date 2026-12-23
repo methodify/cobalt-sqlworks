@@ -289,8 +289,8 @@ fn keystroke(args: Option<&serde_json::Value>) -> Result<Keystroke, String> {
     Ok(Keystroke { modifiers, key, key_char })
 }
 
-/// The events of a `pointer` request: `{action: click|rclick|dblclick|drag|move, x, y, x2?, y2?,
-/// ctrl?, shift?, alt?, screen?}`. Coordinates are window pixels, or with `screen: true` the
+/// The events of a `pointer` request: `{action: click|rclick|dblclick|drag|move|wheel, x, y, x2?, y2?,
+/// dx?, dy? (wheel, in lines; up is positive), ctrl?, shift?, alt?, screen?}`. Coordinates are window pixels, or with `screen: true` the
 /// physical screen pixels UI Automation reports (converted with the window's place and scale).
 fn pointer(args: Option<&serde_json::Value>, window: &Window) -> Result<Vec<PlatformInput>, String> {
     let get = |k: &str| args.and_then(|a| a.get(k));
@@ -325,6 +325,10 @@ fn pointer(args: Option<&serde_json::Value>, window: &Window) -> Result<Vec<Plat
             }
             out.push(up(q, left, 1));
             out
+        }
+        "wheel" => {
+            let delta = ScrollDelta::Lines(point(num("dx").unwrap_or(0.0), num("dy").unwrap_or(0.0)));
+            vec![mv(p, None), PlatformInput::Scroll(ScrollEvent { position: p, delta, modifiers, ..Default::default() })]
         }
         other => return Err(format!("unknown pointer action {other}")),
     })

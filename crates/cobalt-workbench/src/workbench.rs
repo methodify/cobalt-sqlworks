@@ -264,6 +264,7 @@ impl Workbench {
                 state.local_generation = local.generation();
                 crate::localq::refresh_all_catalogs(state, &cx);
             }
+            crate::plan::PLAN_FINDINGS.store(cx.settings.features.plan_findings, std::sync::atomic::Ordering::Relaxed);
             *crate::editor_text::COMPLETION_OPTIONS.write().unwrap() = crate::editor_text::completion_options(&cx.settings.editor);
             ops::completion_values(state, &cx);
             // early start of the local Spark session at app start (Settings → Notebooks & Spark)

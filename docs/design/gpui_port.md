@@ -214,7 +214,10 @@ Recorded here as they are made, with the reason.
   workbench fields, actions and functions that only egui used. It did not exercise the app, so a
   control that is drawn but broken would not show up. Found, each a work item in the Aspen project
   "CSW":
-  - The plan viewer lost most of Slate 2 (w-1c0f).
+  - The plan viewer lost most of Slate 2 (w-1c0f). Back since 2026-12-22; `scripts/gpui-plan.sh`
+    checks it on SQL Server, PostgreSQL, and DuckDB plans. Three things differ from egui on
+    purpose: the top operations start hidden, a plan opens at a readable zoom (80%) instead of
+    fitted, and the findings step aside while you compare two plans.
   - The Messages pane lost go to line, the Statistics table, Copy all and Open folder (w-f2ac).
   - Editor font size and bracket wrapping are ignored (w-c72f), as was the current-statement
     highlight (w-a871; it and the gutter timings came back on 2026-12-22, in `marks.rs`).

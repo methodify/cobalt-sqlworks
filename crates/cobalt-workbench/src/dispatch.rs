@@ -504,12 +504,11 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         }
         Command::SavePlanFile => {
             if let Some(t) = state.active() {
-                if let Some(pv) = t.run.as_ref().and_then(|r| r.plans.first()) {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("Execution plan", &["sqlplan"]).set_file_name("plan.sqlplan").save_file() {
-                        match std::fs::write(&p, &pv.xml) {
-                            Ok(()) => state.flash(format!("Saved {}", p.display())),
-                            Err(e) => cx.toast(ToastKind::Error, e.to_string()),
-                        }
+                if let Some(pv) = t.run.as_ref().and_then(|r| r.plan_in_view()) {
+                    match crate::plan::save_as(pv) {
+                        Some(Ok(path)) => state.flash(format!("Saved {path}")),
+                        Some(Err(e)) => cx.toast(ToastKind::Error, e),
+                        None => {}
                     }
                 } else {
                     cx.toast(ToastKind::Warning, "No execution plan in this tab.");
@@ -518,10 +517,11 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         }
         Command::ShowPlanXml => {
             if let Some(t) = state.active() {
-                if let Some(pv) = t.run.as_ref().and_then(|r| r.plans.first()) {
+                if let Some(pv) = t.run.as_ref().and_then(|r| r.plan_in_view()) {
                     let xml = pv.xml.clone();
+                    let title = if pv.source == cobalt_plan::PlanSource::SqlServer { "Plan XML" } else { "EXPLAIN JSON" };
                     let idx = state.new_tab();
-                    state.tabs[idx].title = "Plan XML".into();
+                    state.tabs[idx].title = title.into();
                     state.tabs[idx].custom_title = true;
                     state.tabs[idx].text = xml;
                     state.tabs[idx].mark_saved();
@@ -530,7 +530,7 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         }
         Command::PlanZoomIn | Command::PlanZoomOut | Command::PlanZoomFit => {
             if let Some(t) = state.active_mut() {
-                if let Some(pv) = t.run.as_mut().and_then(|r| r.plans.first_mut()) {
+                if let Some(pv) = t.run.as_mut().and_then(|r| r.plan_in_view_mut()) {
                     match cmd {
                         Command::PlanZoomIn => pv.zoom = (pv.zoom * 1.2).min(4.0),
                         Command::PlanZoomOut => pv.zoom = (pv.zoom / 1.2).max(0.2),

@@ -20,6 +20,24 @@
   **Escape**, or when you move the cursor out of the placeholders. **Tab** then indents as usual.
 - **Ctrl+Enter stops at `GO`.** The statement at the cursor used to take in the `GO` line after it,
   so **Ctrl+Enter** above a `GO 5` ran the statement five times. It now runs once.
+- **The plan viewer is whole again.** The GPUI version had kept only the boxes and six finding
+  titles. For SQL Server, PostgreSQL, and DuckDB plans, you can again:
+  - Read each finding with its share, evidence, and fix, and copy or insert the statement that
+    fixes it (for example, a missing index).
+  - Zoom (the toolbar, or **Ctrl** and the mouse wheel), drag to pan, and move around with the
+    minimap.
+  - Find an operator, show the heaviest path, and colour the plan by cost, time, rows, or estimate
+    error.
+  - Read the plan as a tree, and sort its top operations by any column.
+  - Filter an operator's properties, and copy one by clicking it.
+  - Compare the plan with an earlier run or a saved plan file.
+  - Save the plan, or copy its XML or `EXPLAIN` JSON.
+- **Estimated rows are the estimate.** On an actual plan, the viewer showed the actual rows as the
+  estimate too. Each operator now shows both.
+- **Importing connections keeps their engine.** Importing a connection library turned SQLite,
+  DuckDB, and PostgreSQL connections into SQL Server ones, which then failed to connect. If you
+  imported some before, import the file again to correct them.
+- **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21
 

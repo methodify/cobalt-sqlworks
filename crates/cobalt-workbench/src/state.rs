@@ -926,6 +926,8 @@ pub struct RunView {
     pub rows_affected: Vec<u64>,
     pub paused_set: Option<usize>,
     pub plans: Vec<PlanView>,
+    /// The plan in view (index into `plans`).
+    pub shown_plan: usize,
     pub maximized: Option<usize>,
     pub history_id: Option<i64>,
     /// Run-to-export: where the rows went (the grids hold previews only).
@@ -963,6 +965,15 @@ pub struct RunView {
 }
 
 impl RunView {
+    /// The plan in view: the one the plan commands act on.
+    pub fn plan_in_view(&self) -> Option<&PlanView> {
+        self.plans.get(self.shown_plan).or(self.plans.first())
+    }
+    pub fn plan_in_view_mut(&mut self) -> Option<&mut PlanView> {
+        let i = if self.shown_plan < self.plans.len() { self.shown_plan } else { 0 };
+        self.plans.get_mut(i)
+    }
+
     pub fn new(id: RunId) -> Self {
         Self {
             id,
@@ -978,6 +989,7 @@ impl RunView {
             rows_affected: Vec::new(),
             paused_set: None,
             plans: Vec::new(),
+            shown_plan: 0,
             maximized: None,
             history_id: None,
             export_target: None,
@@ -1239,11 +1251,11 @@ impl PlanView {
             shown_statement: 0,
             layout: None,
             selected_node: None,
-            zoom: 0.0, // 0 = fit on first show
+            zoom: 0.0, // 0 = fit on first show, but no smaller than can be read; below 0 = fit whatever it takes
             pan: emath::Vec2::ZERO,
             show_properties: true,
-            show_top_ops: true,
-            top_ops_sort: (2, true),
+            show_top_ops: false,
+            top_ops_sort: (5, true),
             find: String::new(),
             metric: 0,
             text_view: false,

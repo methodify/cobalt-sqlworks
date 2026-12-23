@@ -1659,7 +1659,7 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                 },
                 _ => None,
             };
-            let Some(pv) = t.run.as_mut().and_then(|r| r.plans.first_mut()) else { return ActionResult::BadArgs("no plan".into()) };
+            let Some(pv) = t.run.as_mut().and_then(|r| r.plan_in_view_mut()) else { return ActionResult::BadArgs("no plan".into()) };
             crate::plan::ensure_parsed(pv);
             if let Some((p, label)) = cmp_plan {
                 crate::plan::set_compare(pv, p, label);
@@ -1687,6 +1687,10 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                 "metric": pv.metric,
                 "heaviest_path": pv.heaviest_path,
                 "zoom": pv.zoom,
+                "text": pv.text_view,
+                "top_ops_sort": [json!(pv.top_ops_sort.0), json!(pv.top_ops_sort.1)],
+                "find": pv.find,
+                "operators": pv.parsed.as_ref().and_then(|p| p.all_statements().get(pv.shown_statement).map(|s| s.preorder().len())),
                 "pan": [pv.pan.x, pv.pan.y],
                 "insights": pv.insights.as_ref().map(|(_, i)| serde_json::to_value(&**i).unwrap_or_default()),
                 "heaviest": pv.parsed.as_ref().and_then(|p| p.all_statements().get(pv.shown_statement).map(|s| s.heaviest_path())),

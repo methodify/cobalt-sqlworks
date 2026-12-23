@@ -221,8 +221,20 @@ pub fn icon_for(physical_op: &str, logical_op: &str, object: Option<&PlanObject>
         "result" => OpIcon::Result,
         "fetch query" | "population query" | "refresh query" | "snapshot" | "dynamic"
         | "fast forward" | "keyset" | "cursor" => OpIcon::Cursor,
+        // PostgreSQL's and DuckDB's own names
+        "hash" | "hash join" => OpIcon::HashMatch,
+        "order by" | "incremental sort" => OpIcon::Sort,
+        "limit" | "top n" => OpIcon::Top,
+        "projection" => OpIcon::ComputeScalar,
+        "append" | "merge append" | "union" => OpIcon::Concatenation,
+        "gather" | "gather merge" => OpIcon::Parallelism,
+        "materialize" | "memoize" | "cte" => OpIcon::TableSpool,
+        "window" | "windowagg" | "streaming window" => OpIcon::WindowAggregate,
+        "function scan" | "range" | "unnest" => OpIcon::TableValuedFunction,
         _ => {
-            if phys.contains("cursor") {
+            if phys.contains("group by") || phys.contains("hashed aggregate") {
+                OpIcon::HashAggregate
+            } else if phys.contains("cursor") {
                 OpIcon::Cursor
             } else if phys.contains("spool") {
                 OpIcon::TableSpool
@@ -303,6 +315,9 @@ mod tests {
     fn unknown_ops_fall_back_by_keyword() {
         assert_eq!(icon_for("Weird Future Scan", "?", None), OpIcon::TableScan);
         assert_eq!(icon_for("Something Else", "?", None), OpIcon::Other);
+        assert_eq!(icon_for("Perfect Hash Group By", "", None), OpIcon::HashAggregate);
+        assert_eq!(icon_for("Hash Join", "Inner Join", None), OpIcon::HashMatch);
+        assert_eq!(icon_for("Order By", "", None), OpIcon::Sort);
         assert_eq!(icon_for("", "", None), OpIcon::Other);
         assert_eq!(icon_for("Fetch Query", "Fetch Query", None), OpIcon::Cursor);
     }

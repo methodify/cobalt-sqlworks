@@ -182,8 +182,6 @@ struct Toast {
 #[allow(dead_code)] // the module states fill in as the port lands
 pub struct CobaltView {
     pub(crate) wb: Workbench,
-    /// The plan shown in the Plan pane, per run (index into `run.plans`).
-    pub(crate) plan_shown: usize,
     pub(crate) tabs: HashMap<TabId, TabUi>,
     toasts: Vec<Toast>,
     pub(crate) focus: FocusHandle,
@@ -221,6 +219,7 @@ pub struct CobaltView {
     pub(crate) tabbody_ui: crate::tabbody::State,
     pub(crate) completion_ui: crate::completion::State,
     pub(crate) fonts_ui: crate::fonts::State,
+    pub(crate) plan_ui: crate::plan::State,
     /// Files dropped on the window since the last pump.
     dropped: Vec<std::path::PathBuf>,
 }
@@ -231,7 +230,7 @@ impl CobaltView {
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let mut view = Self {
             wb,
-            plan_shown: 0,
+            plan_ui: Default::default(),
             tabs: HashMap::new(),
             toasts: Vec::new(),
             focus: cx.focus_handle(),
@@ -362,6 +361,9 @@ impl CobaltView {
                 window.focus(&self.focus, cx);
             }
         }
+        if dialog_open && !self.dialog_was_open {
+            crate::completion::dismiss(self, cx);
+        }
         self.dialog_was_open = dialog_open;
         // an operation asked for the query editor's keyboard focus (a new tab, a file opened)
         if let Some(t) = self.wb.state.active_tab.and_then(|i| self.wb.state.tabs.get_mut(i)) {
@@ -371,13 +373,6 @@ impl CobaltView {
             }
         }
         crate::completion::refresh(self, cx);
-        if let Some(t) = self.active_index().and_then(|i| self.wb.state.tabs.get_mut(i)) {
-            if t.results_tab == ResultsTab::Plan {
-                if let Some(pv) = t.run.as_mut().and_then(|r| r.plans.get_mut(self.plan_shown)) {
-                    cobalt_workbench::plan::ensure_parsed(pv);
-                }
-            }
-        }
         if self.wb.is_live() {
             self.schedule_wake(Duration::from_millis(100), cx);
         }
@@ -775,6 +770,12 @@ impl CobaltView {
         if cmd == Command::RunQuery {
             self.run(window, cx);
             return;
+        }
+        match cmd {
+            Command::PlanZoomIn => return crate::plan::zoom_active(self, 1.2, cx),
+            Command::PlanZoomOut => return crate::plan::zoom_active(self, 1.0 / 1.2, cx),
+            Command::PlanZoomFit => return crate::plan::zoom_active(self, 0.0, cx),
+            _ => {}
         }
         self.pull_editors(cx);
         let dark = cx.theme().is_dark();
@@ -1743,15 +1744,15 @@ impl CobaltView {
                     .children(msgs.into_iter().map(|(m, err, header)| div().when(err, |d| d.text_color(theme.danger)).when(header, |d| d.text_color(theme.muted_foreground)).child(m)))
                     .into_any_element()
             }
-            ResultsTab::Plan => self.render_plans(i, cx),
+            ResultsTab::Plan => self.render_plans(i, window, cx),
         };
         // never wider than the group: a wide child (a chart's strip, a long message) scrolls or
         // clips inside instead of widening the pane
         v_flex().flex_1().min_h_0().min_w_0().size_full().overflow_hidden().child(strip).child(body).into_any_element()
     }
 
-    /// The Plan pane: a tab per captured plan, then the viewer. A Spark `EXPLAIN` shows as text.
-    fn render_plans(&mut self, tab: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// The Plan pane: the viewer on the plan in view. A Spark `EXPLAIN` shows as text.
+    fn render_plans(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let Some(run) = self.wb.state.tabs[tab].run.as_ref() else { return div().into_any_element() };
         if run.plans.is_empty() {
@@ -1768,35 +1769,8 @@ impl CobaltView {
                 .children(sections.into_iter().map(|(title, text)| v_flex().child(div().text_color(theme.muted_foreground).child(title)).child(div().child(text))))
                 .into_any_element();
         }
-        let n = run.plans.len();
-        if self.plan_shown >= n {
-            self.plan_shown = 0;
-        }
-        let shown = self.plan_shown;
-        let mut col = v_flex().flex_1().min_h_0();
-        if n > 1 {
-            col = col.child(h_flex().px_2().gap_2().h(px(26.)).text_xs().children((0..n).map(|i| {
-                let selected = i == shown;
-                div()
-                    .id(("plan-tab", i))
-                    .role(Role::Tab)
-                    .aria_label(format!("plan tab {}", i + 1))
-                    .aria_selected(selected)
-                    .test_support()
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .when(selected, |d| d.bg(theme.accent).text_color(theme.accent_foreground))
-                    .when(!selected, |d| d.text_color(theme.muted_foreground).hover(|s| s.bg(theme.list_hover)))
-                    .child(format!("Plan {}", i + 1))
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.plan_shown = i;
-                        cx.notify();
-                    }))
-            })));
-        }
-        let pv = &run.plans[shown];
-        col.child(crate::plan::render(pv, crate::plan::PlanAt { tab, plan: shown }, cx)).into_any_element()
+        let shown = run.shown_plan.min(run.plans.len() - 1);
+        crate::plan::render(self, tab, shown, window, cx)
     }
 
     /// The status bar: what the tab is connected to, the run (time, rows), the selection's

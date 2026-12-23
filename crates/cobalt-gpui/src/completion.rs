@@ -103,6 +103,15 @@ pub fn trigger(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltV
     ed.update(cx, |s, cx| s.show_completions(window, cx));
 }
 
+/// Close every open list: a dialog opened, and the list would draw over it.
+pub fn dismiss(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
+    for ed in v.completion_ui.editors.values().filter_map(|w| w.upgrade()) {
+        if ed.read(cx).completion_menu_state().open {
+            ed.update(cx, |s, cx| s.dismiss_completion_overlay(cx));
+        }
+    }
+}
+
 /// `Command::SaveCompletionReport`: write the active tab's last list to a JSON test case and say
 /// where. gpui-component's list has no footer for this, and opening a menu or the palette closes
 /// the list, so the provider keeps the last one.

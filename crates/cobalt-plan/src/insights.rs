@@ -382,7 +382,8 @@ fn estimate_error(cx: &Ctx, n: &Node, out: &mut Vec<Finding>) {
         }
         table_node = t.children.first().copied();
     }
-    let obj = table_node.and_then(|i| cx.stmt.nodes[i].object.clone());
+    // a function's or a CTE's rows have no statistics to refresh
+    let obj = table_node.map(|i| &cx.stmt.nodes[i]).filter(|n| !matches!(n.physical_op.as_str(), "Function Scan" | "CTE Scan")).and_then(|n| n.object.clone());
     let source = cx.stmt.source;
     let sql = obj.as_ref().filter(|o| o.table.is_some()).and_then(|o| match source {
         PlanSource::SqlServer => {
