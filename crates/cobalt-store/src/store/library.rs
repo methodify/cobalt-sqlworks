@@ -130,10 +130,10 @@ impl Store {
             {
                 let mut ins = tx.prepare(
                     "INSERT INTO profiles (id, group_id, name, server, port, database, auth_json, options_json,
-                                           color, read_only_guard, created_at, last_used, sort_order)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                                           color, read_only_guard, created_at, last_used, sort_order, engine)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                      ON CONFLICT(id) DO UPDATE SET
-                        group_id = excluded.group_id, name = excluded.name, server = excluded.server,
+                        group_id = excluded.group_id, name = excluded.name, server = excluded.server, engine = excluded.engine,
                         port = excluded.port, database = excluded.database, auth_json = excluded.auth_json,
                         options_json = excluded.options_json, color = excluded.color,
                         read_only_guard = excluded.read_only_guard,
@@ -163,6 +163,7 @@ impl Store {
                         now,
                         p.last_used.as_ref().map(fmt_ts),
                         i as i64,
+                        super::profiles::engine_name(p.engine),
                     ])?;
                 }
             }

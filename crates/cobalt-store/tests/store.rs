@@ -920,3 +920,21 @@ fn library_import_group_order_independent() {
         Some(parent.id)
     );
 }
+
+#[test]
+fn import_keeps_the_engine() {
+    let a = mem();
+    let profiles = [
+        ConnectionProfile::sqlite("C:/data/a.sqlite"),
+        ConnectionProfile::duckdb("C:/data/b.duckdb"),
+        ConnectionProfile::postgres("localhost", None, "postgres"),
+    ];
+    for p in &profiles {
+        a.upsert_profile(p).unwrap();
+    }
+    let b = mem();
+    b.import_library(&a.export_library().unwrap(), true).unwrap();
+    for p in &profiles {
+        assert_eq!(b.get_profile(p.id).unwrap().unwrap().engine, p.engine);
+    }
+}

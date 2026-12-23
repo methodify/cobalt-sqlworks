@@ -39,6 +39,16 @@ fn row_to_profile(row: &Row<'_>) -> rusqlite::Result<ConnectionProfile> {
     })
 }
 
+/// What the `engine` column says for an engine.
+pub(super) fn engine_name(e: cobalt_core::EngineFamily) -> &'static str {
+    match e {
+        cobalt_core::EngineFamily::Sqlite => "sqlite",
+        cobalt_core::EngineFamily::DuckDb => "duckdb",
+        cobalt_core::EngineFamily::Postgres => "postgres",
+        cobalt_core::EngineFamily::Tds => "tds",
+    }
+}
+
 impl Store {
     /// Every profile, ordered by group (group sort order, then name; ungrouped first),
     /// then the profile's own sort order, then display name.
@@ -105,12 +115,7 @@ impl Store {
                 p.read_only_guard as i64,
                 fmt_ts(&Utc::now()),
                 p.last_used.as_ref().map(fmt_ts),
-                match p.engine {
-                    cobalt_core::EngineFamily::Sqlite => "sqlite",
-                    cobalt_core::EngineFamily::DuckDb => "duckdb",
-                    cobalt_core::EngineFamily::Postgres => "postgres",
-                    cobalt_core::EngineFamily::Tds => "tds",
-                },
+                engine_name(p.engine),
             ],
         )?;
         // MAX('' , '') yields '' rather than NULL; normalise.
