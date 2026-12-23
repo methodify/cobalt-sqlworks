@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Tab accepts a completion.** When the completion list is open, **Tab** inserts the highlighted
+  suggestion, as **Enter** does. With no list open, **Tab** indents as before. To indent while the
+  list is open, press **Escape** first.
+
 ## 0.19.3 — 2026-12-21
 
 - **The connection picker follows your server groups.** **Choose a connection** lists your

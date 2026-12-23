@@ -116,5 +116,17 @@ before=$(past)
 uia click "name=clear run history" >/dev/null; sleep 0.7
 check "Clear removes the earlier runs ($before before) and keeps the one in view" "$(past) $(tab 't["run"] is not None')" "0 True"
 
+# Tab takes the highlighted completion; with no list open it indents, as before
+key '{"key":"N","ctrl":true}'
+typ "sele"; sleep 1
+key '{"key":"Tab"}'
+check "Tab accepts the highlighted completion" "$(text)" "SELECT"
+key '{"key":"A","ctrl":true}'; key '{"key":"Delete"}'
+typ "x"; key '{"key":"Escape"}'; key '{"key":"Enter"}'; typ "y"; key '{"key":"Escape"}'
+key '{"key":"Home"}'; key '{"key":"Tab"}'
+check "Tab with no list open indents" "$(text)" "x|    y"
+key '{"key":"A","ctrl":true}'; key '{"key":"Tab"}'
+check "Tab on a selection indents its lines" "$(text)" "    x|        y"
+
 echo "$fails failed"
 exit $((fails > 0))

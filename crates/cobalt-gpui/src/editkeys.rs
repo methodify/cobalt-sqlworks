@@ -1,7 +1,7 @@
 //! The query editor's own keys that GPUI's editor lacks, done the way the egui editor does them
 //! (VS Code's keys) over the workbench's editor model (`cobalt_workbench::editor_core`): move,
 //! duplicate and delete lines, Ctrl+D and Ctrl+Shift+L, a cursor at each line end, whole-line
-//! copy, cut and paste, smart Home, Ctrl+Up/Down, and Ctrl+Shift+Z.
+//! copy, cut and paste, smart Home, Ctrl+Up/Down, Ctrl+Shift+Z, and Tab to accept a completion.
 //!
 //! The keys are bound in the editor's "Input" context after GPUI's own bindings, so they win over
 //! it at the same depth and over the app's command keys (Ctrl+Shift+L shows Local tables
@@ -28,6 +28,8 @@ pub enum EdOp {
     Paste,
     Home { extend: bool },
     DocEdge { end: bool, extend: bool },
+    /// Tab: accept the highlighted completion when the list is open, else indent.
+    AcceptCompletion,
 }
 
 #[derive(Action, Clone, PartialEq)]
@@ -67,6 +69,7 @@ pub fn bind(cx: &mut App) {
         b("ctrl-down", DocEdge { end: true, extend: false }),
         b("ctrl-shift-up", DocEdge { end: false, extend: true }),
         b("ctrl-shift-down", DocEdge { end: true, extend: true }),
+        b("tab", AcceptCompletion),
     ]);
     cx.bind_keys([KeyBinding::new("ctrl-shift-z", gpui_kit::component::input::Redo, Some(INPUT))]);
 }
@@ -74,6 +77,15 @@ pub fn bind(cx: &mut App) {
 /// Run an editor key on the active tab's editor.
 pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<CobaltView>) {
     use EdOp::*;
+    if op == AcceptCompletion {
+        // the list open: do what Enter does there (insert the item); else the editor's Tab
+        let editor = v.active_index().and_then(|i| v.tabs.get(&v.wb.state.tabs[i].id)).map(|ui| ui.editor.clone());
+        if !editor.is_some_and(|e| { let m = e.read(cx).completion_menu_state(); m.open && !m.items.is_empty() }) {
+            return cx.propagate();
+        }
+        window.dispatch_action(Box::new(gpui_kit::component::input::Enter { secondary: false, shift: false }), cx);
+        return;
+    }
     v.pull_editors(cx);
     let Some(i) = v.active_index() else { return cx.propagate() };
     let cursors = v.wb.state.tabs[i].editor.cursors.clone();
@@ -145,6 +157,7 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
                 c.set_single(if extend { p } else { Sel::cursor(to) });
             });
         }
+        AcceptCompletion => {}
     }
 }
 
