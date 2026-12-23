@@ -210,3 +210,19 @@ Recorded here as they are made, with the reason.
     and gutter timings, Find in results from a focused grid, and dropping a name at the
     pointer. GPUI's own Up arrow from a selection puts the caret in the wrong place.
   - `scripts/gpui-editor.sh` checks the keys and the runs (23 checks).
+- **Audit of what the port dropped, 2026-12-22.** Three static comparisons with the last egui
+  source (`cde6d93:crates/cobalt-app/src`): settings no code reads, UI text that is gone, and
+  workbench fields, actions and functions that only egui used. It did not exercise the app, so a
+  control that is drawn but broken would not show up. Found, each a work item in the Aspen project
+  "CSW":
+  - The plan viewer lost most of Slate 2 (w-1c0f).
+  - The Messages pane lost go to line, the Statistics table, Copy all and Open folder (w-f2ac).
+  - Editor font size and bracket wrapping are ignored (w-c72f), as is the current-statement
+    highlight (w-a871).
+  - Notebook cells have no completion and none of `editkeys.rs` (w-0739).
+  - Local tabs lost the diff chips and Import into a connection (w-f8de).
+  - The completion report (w-1c92), and small losses such as tooltips (w-dd1d).
+  - Tab to accept a completion was a port loss too; it came back on 2026-12-22.
+
+  Left out on purpose: the renderer choice and the software-rendering notices (GPUI uses Direct3D
+  11), egui's frame-time log, and the agent's screenshot verbs (`cobalt-uia shot` does that).
