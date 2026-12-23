@@ -210,6 +210,28 @@ pub(crate) async fn distinct_values(conn: &mut MssqlConnection, obj: &ObjectRef,
     Ok(rows.iter().filter_map(|r| cell_string(r, 0)).collect())
 }
 
+pub(crate) async fn sample_named_values(conn: &mut MssqlConnection, obj: &ObjectRef, column: &str, names: &NameLookup, limit: usize, scan: usize) -> Result<Vec<NamedValue>> {
+    let (col, id, name) = (br(column), br(&names.id_column), br(&names.name_column));
+    let build = |three_part: bool| {
+        let table = |o: &ObjectRef| if three_part { format!("{}.{}.{}", br(&o.database), br(&o.schema), br(&o.name)) } else { format!("{}.{}", br(&o.schema), br(&o.name)) };
+        format!(
+            "SELECT CAST(d.k AS NVARCHAR(4000)) AS v, (SELECT TOP (1) CAST(r.{name} AS NVARCHAR(200)) FROM {} r WHERE r.{id} = d.k) AS n \
+             FROM (SELECT DISTINCT TOP ({}) {col} AS k FROM (SELECT TOP ({}) {col} FROM {}) s WHERE {col} IS NOT NULL ORDER BY {col}) d ORDER BY d.k",
+            table(&names.object),
+            limit.max(1),
+            scan.max(1),
+            table(obj)
+        )
+    };
+    let rows = match conn.query_rows(&build(true)).await {
+        Ok(rows) => rows,
+        // no three-part names here (Azure SQL)
+        Err(DriverError::Server(_)) if !conn.engine.capabilities.multiple_databases => conn.query_rows(&build(false)).await?,
+        Err(e) => return Err(e),
+    };
+    Ok(rows.iter().filter_map(|r| Some((cell_string(r, 0)?, cell_string(r, 1)))).collect())
+}
+
 pub(crate) async fn list_parameters(conn: &mut MssqlConnection, obj: &ObjectRef) -> Result<Vec<ParameterInfo>> {
     let rows = query_in_db(conn, &obj.database, |p| {
         format!(

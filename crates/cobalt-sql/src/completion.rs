@@ -15,7 +15,7 @@ use crate::batches::split_batches;
 use crate::lexer::{tokenize_dialect, Dialect, Token, TokenKind, FUNCTIONS, KEYWORDS, SPARK_FUNCTIONS, SPARK_KEYWORDS, SYSTEM_VARIABLES, TYPES};
 use crate::snippets::SNIPPETS;
 use crate::statements::statement_at;
-use cobalt_core::{quote_ident, CatalogForeignKey, ColumnInfo, DatabaseCatalog, ObjectKind, ObjectRef};
+use cobalt_core::{quote_ident, CatalogForeignKey, ColumnInfo, DatabaseCatalog, NameLookup, NamedValue, ObjectKind, ObjectRef};
 
 /// What a completion item represents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -175,6 +175,8 @@ pub struct CompletionOptions {
     pub joins: bool,
     /// Offer a column's values after `col =` / `col IN (`.
     pub values: bool,
+    /// Name the row that each value of a foreign-key column refers to.
+    pub fk_names: bool,
     /// How suggested joins alias the table they add.
     pub alias_style: AliasStyle,
     /// A table picked after FROM / JOIN gets an alias too.
@@ -183,12 +185,12 @@ pub struct CompletionOptions {
 
 impl Default for CompletionOptions {
     fn default() -> Self {
-        Self { joins: true, values: true, alias_style: AliasStyle::Initials, alias_on_table: false }
+        Self { joins: true, values: true, fk_names: true, alias_style: AliasStyle::Initials, alias_on_table: false }
     }
 }
 
 /// Distinct values of columns, by [`value_key`].
-pub type ColumnValues = std::collections::HashMap<String, Vec<String>>;
+pub type ColumnValues = std::collections::HashMap<String, Vec<NamedValue>>;
 
 /// The key of a column in [`ColumnValues`]: `schema.table.column`, lower case.
 pub fn value_key(schema: &str, table: &str, column: &str) -> String {
@@ -204,6 +206,42 @@ pub struct ValueColumn {
     pub object: ObjectRef,
     /// The column name.
     pub column: String,
+    /// For a foreign key: where the names of its values are.
+    pub names: Option<NameLookup>,
+}
+
+/// Where the names of the values of `column` of `obj` are: the table its foreign key refers to, when
+/// that has a column that looks like a name.
+pub fn name_lookup(cat: &DatabaseCatalog, obj: &ObjectRef, column: &str) -> Option<NameLookup> {
+    cat.foreign_keys
+        .iter()
+        .filter(|f| same_table(obj, &f.schema, &f.table) && f.columns.len() == 1 && f.columns[0].eq_ignore_ascii_case(column))
+        .find_map(|f| {
+            let object = cat.objects.iter().find(|o| same_table(o, &f.ref_schema, &f.ref_table))?;
+            let name = name_column(&object.name, cat.columns.get(&object.object_id?)?)?;
+            Some(NameLookup { object: object.clone(), id_column: f.ref_columns.first()?.clone(), name_column: name.name.clone() })
+        })
+}
+
+/// The text column that names a row of `table`: `name`, `customer_name`, `FullName`, `title`, …
+fn name_column<'c>(table: &str, columns: &'c [ColumnInfo]) -> Option<&'c ColumnInfo> {
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let table = plain(table);
+    let rank = |c: &ColumnInfo| {
+        let n = plain(&c.name);
+        Some(match n.as_str() {
+            "name" => 0,
+            "fullname" | "displayname" => 2,
+            "title" | "label" | "caption" => 3,
+            "description" => 5,
+            "code" => 6,
+            // customer_name of customers
+            _ if n.strip_suffix("name").is_some_and(|p| !p.is_empty() && table.starts_with(p)) => 1,
+            _ if n.ends_with("name") => 4,
+            _ => return None,
+        })
+    };
+    columns.iter().filter(|c| c.sql_type.is_string()).filter_map(|c| Some((rank(c)?, c))).min_by_key(|(r, _)| *r).map(|(_, c)| c)
 }
 
 /// The alias a suggested join gives `name` in `style`, avoiding `taken` (lower case) and keywords;
@@ -325,23 +363,31 @@ pub fn complete(req: &CompletionRequest) -> Completions {
         return Completions { items: Vec::new(), replace_start: cursor, replace_end: cursor, value_column: None };
     }
     let mut values: Vec<CompletionItem> = Vec::new();
+    // the names of a foreign key's values, by value: typing a name finds its id
+    let mut named: std::collections::HashMap<String, String> = Default::default();
     if let Some((obj, col)) = &target {
-        let key = value_key(&obj.schema, &obj.name, &col.name);
+        let names = req.catalog.filter(|_| req.options.fk_names).and_then(|cat| name_lookup(cat, obj, &col.name));
+        let mut key = value_key(&obj.schema, &obj.name, &col.name);
+        if names.is_some() {
+            // values loaded with the names switched off have none
+            key.push_str(" +names");
+        }
         match req.column_values.and_then(|m| m.get(&key)) {
             Some(vals) => {
-                values = vals.iter().map(|v| {
-                    let mut it = item(v.clone(), literal(v, &col.sql_type, req.dialect), CompletionKind::Value, Some(format!("{} value", col.name)));
+                named = vals.iter().filter_map(|(v, n)| Some((v.clone(), n.clone()?))).collect();
+                values = vals.iter().map(|(v, name)| {
+                    let mut it = item(v.clone(), literal(v, &col.sql_type, req.dialect), CompletionKind::Value, Some(name.clone().unwrap_or_else(|| format!("{} value", col.name))));
                     it.score = 0;
                     it
                 }).collect();
             }
-            None => value_column = Some(ValueColumn { key, object: obj.clone(), column: col.name.clone() }),
+            None => value_column = Some(ValueColumn { key, object: obj.clone(), column: col.name.clone(), names }),
         }
         if let Some(t) = &in_string {
             // typed text after the quote filters; the whole literal is replaced
             let open = t.text(text).find('\'').map(|q| t.start + q + 1).unwrap_or(t.start);
             let typed = text[open.min(cursor)..cursor].to_lowercase();
-            values.retain(|it| it.label.to_lowercase().starts_with(&typed));
+            values.retain(|it| it.label.to_lowercase().starts_with(&typed) || named.get(&it.label).is_some_and(|n| name_matches(n, &typed)));
             for it in &mut values {
                 it.score += it.kind.base_score();
             }
@@ -352,10 +398,18 @@ pub fn complete(req: &CompletionRequest) -> Completions {
     }
 
     let mut items = ctx.gather(&prefix);
-    items.extend(values);
-
     // --- filter, score, rank ------------------------------------------------------
     items.retain(|it| matches_prefix(&it.label, &prefix));
+    for mut it in values {
+        if !matches_prefix(&it.label, &prefix) {
+            if !named.get(&it.label).is_some_and(|n| name_matches(n, &prefix)) {
+                continue;
+            }
+            // what was typed may as well be the start of a column: those come first
+            it.score -= 1000;
+        }
+        items.push(it);
+    }
     for it in &mut items {
         it.score += it.kind.base_score();
         if !prefix.is_empty() {
@@ -420,6 +474,12 @@ pub fn literal(value: &str, ty: &cobalt_core::SqlType, dialect: Dialect) -> Stri
 
 fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'@' || b == b'#' || b == b'$' || b >= 0x80
+}
+
+/// True when `name`, or a word in it, starts with `typed` (lower case).
+fn name_matches(name: &str, typed: &str) -> bool {
+    let name = name.to_lowercase();
+    name.match_indices(typed).any(|(i, _)| !name[..i].chars().next_back().is_some_and(char::is_alphanumeric))
 }
 
 fn matches_prefix(label: &str, prefix_lower: &str) -> bool {
@@ -1675,8 +1735,8 @@ mod tests {
     #[test]
     fn loaded_values_rank_first_as_literals() {
         let mut vals = ColumnValues::new();
-        vals.insert("dbo.customers.name".into(), vec!["Ann".into(), "O'Brien".into()]);
-        vals.insert("sales.orders.customerid".into(), vec!["1".into(), "2".into()]);
+        vals.insert("dbo.customers.name".into(), vec![("Ann".into(), None), ("O'Brien".into(), None)]);
+        vals.insert("sales.orders.customerid +names".into(), vec![("1".into(), None), ("2".into(), None)]);
         let c = with_values("SELECT * FROM Customers WHERE Name = |", &vals);
         assert!(c.value_column.is_none());
         assert_eq!(c.items[0].kind, CompletionKind::Value);
@@ -1695,6 +1755,45 @@ mod tests {
         assert_eq!(&t[c.replace_start..c.replace_end], "'o'");
         // inside an unrelated string: nothing
         assert!(with_values("SELECT 'abc|'", &vals).items.is_empty());
+    }
+
+    #[test]
+    fn foreign_key_values_have_names() {
+        let c = with_values("SELECT * FROM sales.Orders o WHERE o.CustomerId = |", &ColumnValues::new());
+        let vc = c.value_column.expect("asks for the values");
+        let n = vc.names.expect("a foreign key to a table with a name");
+        assert_eq!((n.object.name.as_str(), n.id_column.as_str(), n.name_column.as_str()), ("Customers", "CustomerId", "Name"));
+        let mut vals = ColumnValues::new();
+        vals.insert(vc.key, vec![("1".into(), Some("Ann Lee".into())), ("2".into(), Some("Bob Todd".into())), ("3".into(), None)]);
+        let c = with_values("SELECT * FROM sales.Orders o WHERE o.CustomerId = |", &vals);
+        let got: Vec<_> = c.items.iter().filter(|i| i.kind == CompletionKind::Value).map(|i| (i.insert.as_str(), i.detail.as_deref().unwrap())).collect();
+        assert_eq!(got, vec![("1", "Ann Lee"), ("2", "Bob Todd"), ("3", "CustomerId value")]);
+        // a name, or a word of it, finds the id; columns that match come first
+        let c = with_values("SELECT * FROM sales.Orders o WHERE o.CustomerId = to|", &vals);
+        assert_eq!(c.items[0].label, "Total");
+        assert_eq!(c.items.iter().find(|i| i.kind == CompletionKind::Value).map(|i| i.insert.as_str()), Some("2"));
+        let c = with_values("SELECT * FROM sales.Orders o WHERE o.CustomerId = 'ann|", &vals);
+        assert_eq!(labels(&c), vec!["1"]);
+        assert!(with_values("SELECT * FROM sales.Orders o WHERE o.CustomerId = 'nn|", &vals).items.is_empty());
+        // switched off, or no foreign key: the plain values
+        let c = with_options("SELECT * FROM sales.Orders o WHERE o.CustomerId = |", CompletionOptions { fk_names: false, ..Default::default() });
+        assert_eq!(c.value_column.map(|v| (v.key, v.names)), Some(("sales.orders.customerid".into(), None)));
+        assert_eq!(with_values("SELECT * FROM Customers WHERE CustomerId = |", &ColumnValues::new()).value_column.unwrap().names, None);
+        // the other table has nothing like a name
+        assert_eq!(with_values("SELECT * FROM sales.[Order Lines] WHERE OrderId = |", &ColumnValues::new()).value_column.unwrap().names, None);
+    }
+
+    #[test]
+    fn columns_that_name_a_row() {
+        let pick = |table: &str, cols: &[(&str, SqlType)]| {
+            let cols: Vec<ColumnInfo> = cols.iter().enumerate().map(|(i, (n, t))| ColumnInfo::new(*n, t.clone(), true, i)).collect();
+            name_column(table, &cols).map(|c| c.name.clone())
+        };
+        let text = SqlType::NVarChar { len: Some(50) };
+        assert_eq!(pick("customers", &[("contact_name", text.clone()), ("customer_name", text.clone())]).as_deref(), Some("customer_name"));
+        assert_eq!(pick("Person", &[("Email", text.clone()), ("FirstName", text.clone()), ("LastName", text.clone())]).as_deref(), Some("FirstName"));
+        assert_eq!(pick("Product", &[("Description", text.clone()), ("Title", text.clone())]).as_deref(), Some("Title"));
+        assert_eq!(pick("t", &[("name", SqlType::Int), ("email", text)]), None, "only text, and nothing that isn't a name");
     }
 
     #[test]

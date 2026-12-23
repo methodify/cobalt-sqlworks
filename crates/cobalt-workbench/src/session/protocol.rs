@@ -90,7 +90,8 @@ pub enum MetadataRequest {
     /// Distinct values of a column (the Explore filter picker).
     DistinctValues { obj: ObjectRef, column: String, limit: usize },
     /// Distinct values among the first `scan` rows (completion's values; bounded cost).
-    SampleValues { obj: ObjectRef, column: String, limit: usize, scan: usize },
+    /// `names`: where the names behind a foreign key's values are.
+    SampleValues { obj: ObjectRef, column: String, names: Option<NameLookup>, limit: usize, scan: usize },
     /// A table's foreign keys both ways (the grid's referenced and related rows).
     TableLinks { obj: ObjectRef },
 }
@@ -142,6 +143,7 @@ pub enum MetadataResponse {
     Script(String),
     TableStats(TableStats),
     Values(Vec<String>),
+    NamedValues(Vec<NamedValue>),
     /// `outgoing`: the table's foreign keys; `incoming`: other tables' keys pointing at it.
     Links { outgoing: Vec<KeyInfo>, incoming: Vec<KeyInfo> },
 }

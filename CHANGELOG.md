@@ -90,6 +90,10 @@
   again selects the search text; it used to jump to the editor's find.
 - **Drop a name where you point.** A name you drag from a sidebar into a query or a notebook cell
   goes in at the pointer. It used to go in at the cursor.
+- **Ids come with names.** After `customer_id =`, IntelliSense shows the name of the customer beside
+  each id. Type a name to find its id. This works for a column with a foreign key to a table that has
+  a name-like column, on SQL Server, PostgreSQL, SQLite, and DuckDB. To turn it off, clear **Show
+  names beside foreign-key values** in the editor settings.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21

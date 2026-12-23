@@ -64,6 +64,20 @@ reopens with the values.
 first 10,000 rows isn't offered. That is the price of never scanning a big table because someone
 typed `=`. The tooltip on the setting says so.
 
+**Names for foreign keys (w-1e90, built 2026-12-23).** When the column has a single-column foreign
+key, each value shows the name of the row it refers to: `2  Bob`. Typing a name, or a word in it,
+finds its id; columns that match what you typed come first, because `= na` may be the start of a
+column.
+
+- **Which column is the name** (`name_column`): a text column called `name`, then the table's own
+  name plus `name` (`customer_name`), a full or display name, a title, label, or caption, any other
+  `…name`, a description, and a code. If none fits, the values stay plain. Cobalt doesn't guess with
+  another text column.
+- **Cost.** The same query as the values, plus one lookup by key per value, so at most 100 rows of the
+  other table. DuckDB has no index to look up in and may read the table.
+- **Failure.** If the names can't be read (no permission on the other table), the values load alone.
+- **Limits.** Composite keys, views, and columns with no declared foreign key have no names.
+
 ## C. Parameter strip
 
 When the script uses parameters it doesn't define, a strip under the toolbar shows one input for
@@ -98,6 +112,7 @@ has an `expected` field to fill in, and it maps one-to-one onto a `completion.rs
 |---|---|---|
 | `editor.completion_joins` | on | Joins after JOIN and conditions after ON |
 | `editor.completion_values` | on | Values, and the sample queries behind them |
+| `editor.completion_fk_names` | on | The names beside foreign-key values, and reading the other table |
 | `editor.alias_style` | `initials` | (style only) |
 | `editor.alias_on_table_insert` | off | (adds aliases to plain table picks) |
 | `editor.parameter_strip` | on | The strip, and the binding at run time |

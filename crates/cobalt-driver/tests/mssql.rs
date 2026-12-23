@@ -675,3 +675,20 @@ async fn t15_login_failure_and_dropped_stream() {
     assert!(!is_showplan_result(&sets[0].0));
     assert_eq!(sets[0].2, 2);
 }
+
+/// The names behind a foreign key's values, for completion.
+#[tokio::test]
+async fn t16_named_values() {
+    require_server!();
+    let mut conn = connect().await;
+    let cat = conn.load_catalog("cobalt_test", true).await.unwrap();
+    let orders = cat.find(Some("shop"), "orders").unwrap().clone();
+    let fk = cat.foreign_keys.iter().find(|f| f.table == "orders" && f.schema == "shop").expect("the foreign key");
+    let names = NameLookup { object: cat.find(Some(&fk.ref_schema), &fk.ref_table).unwrap().clone(), id_column: fk.ref_columns[0].clone(), name_column: "name".into() };
+    let got = conn.sample_named_values(&orders, "customer_id", &names, 3, 10_000).await.unwrap();
+    assert_eq!(got, vec![("1".into(), Some("Ann".into())), ("2".into(), Some("Bob".into())), ("3".into(), Some("Cy".into()))]);
+    // a table that can't be read is an error, and the connection still works
+    let gone = NameLookup { object: ObjectRef { name: "nope".into(), ..names.object.clone() }, ..names };
+    assert!(conn.sample_named_values(&orders, "customer_id", &gone, 3, 10_000).await.is_err());
+    assert_eq!(conn.sample_values(&orders, "customer_id", 100, 10_000).await.unwrap().len(), 5);
+}

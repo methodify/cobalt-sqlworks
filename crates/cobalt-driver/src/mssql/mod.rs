@@ -333,6 +333,11 @@ impl Connection for MssqlConnection {
         catalog::distinct_values(self, obj, column, limit, Some(scan)).await
     }
 
+    async fn sample_named_values(&mut self, obj: &ObjectRef, column: &str, names: &NameLookup, limit: usize, scan: usize) -> Result<Vec<NamedValue>> {
+        self.settle().await?;
+        catalog::sample_named_values(self, obj, column, names, limit, scan).await
+    }
+
     async fn script(&mut self, obj: &ObjectRef, kind: ScriptKind) -> Result<String> {
         self.settle().await?;
         script::script(self, obj, kind).await

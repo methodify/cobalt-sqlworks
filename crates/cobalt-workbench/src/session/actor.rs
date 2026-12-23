@@ -575,7 +575,23 @@ async fn serve(conn: &mut dyn Connection, kind: MetadataRequest) -> Result<Metad
         MetadataRequest::Script { obj, kind } => MetadataResponse::Script(conn.script(&obj, kind).await?),
         MetadataRequest::TableStats { obj } => MetadataResponse::TableStats(conn.table_stats(&obj).await?),
         MetadataRequest::DistinctValues { obj, column, limit } => MetadataResponse::Values(conn.distinct_values(&obj, &column, limit).await?),
-        MetadataRequest::SampleValues { obj, column, limit, scan } => MetadataResponse::Values(conn.sample_values(&obj, &column, limit, scan).await?),
+        MetadataRequest::SampleValues { obj, column, names, limit, scan } => {
+            let named = match &names {
+                Some(n) => match conn.sample_named_values(&obj, &column, n, limit, scan).await {
+                    Ok(v) => Some(v),
+                    // the other table may be out of reach (permissions): the values alone, then
+                    Err(e) => {
+                        tracing::debug!(error = %e, column, "no names for the column's values");
+                        None
+                    }
+                },
+                None => None,
+            };
+            MetadataResponse::NamedValues(match named {
+                Some(v) => v,
+                None => conn.sample_values(&obj, &column, limit, scan).await?.into_iter().map(|v| (v, None)).collect(),
+            })
+        }
         MetadataRequest::TableLinks { obj } => {
             let outgoing = conn.list_keys(&obj).await?.into_iter().filter(|k| k.kind == KeyKind::ForeignKey).collect();
             let incoming = conn.list_referencing(&obj).await.unwrap_or_default();

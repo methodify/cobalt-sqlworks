@@ -517,6 +517,11 @@ impl Connection for SqliteConnection {
         let (t, c) = (obj.name.clone(), column.to_string());
         self.query_rows(format!("SELECT DISTINCT CAST({c} AS TEXT) FROM (SELECT {c} FROM {t} LIMIT {}) WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}", scan.max(1), limit.max(1), c = q(&c), t = q(&t)), |r| r.get::<_, String>(0)).await
     }
+
+    async fn sample_named_values(&mut self, obj: &ObjectRef, column: &str, names: &NameLookup, limit: usize, scan: usize) -> Result<Vec<NamedValue>> {
+        let sql = format!("SELECT CAST(d.k AS TEXT), (SELECT substr(CAST(r.{n} AS TEXT), 1, 200) FROM {r} r WHERE r.{id} = d.k LIMIT 1) FROM (SELECT DISTINCT {c} AS k FROM (SELECT {c} FROM {t} LIMIT {}) s WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}) d ORDER BY d.k", scan.max(1), limit.max(1), c = q(column), t = q(&obj.name), r = q(&names.object.name), id = q(&names.id_column), n = q(&names.name_column));
+        self.query_rows(sql, |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))).await
+    }
 }
 
 #[cfg(test)]

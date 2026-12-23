@@ -234,6 +234,18 @@ pub struct CatalogForeignKey {
     pub ref_columns: Vec<String>,
 }
 
+/// Where the name behind a foreign-key value is: `name_column` of the row of `object` whose
+/// `id_column` is the value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameLookup {
+    pub object: ObjectRef,
+    pub id_column: String,
+    pub name_column: String,
+}
+
+/// A column's value as text, with the name of the row it refers to when there is one.
+pub type NamedValue = (String, Option<String>);
+
 impl CatalogForeignKey {
     /// Foreign keys from a table's `list_keys` (engines that list them per table).
     pub fn from_keys(table: &ObjectRef, keys: &[KeyInfo]) -> Vec<Self> {

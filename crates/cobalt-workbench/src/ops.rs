@@ -1072,7 +1072,7 @@ pub fn completion_values(state: &mut AppState, cx: &Ctx) {
         }
         t.editor.values_loading.insert(vc.key.clone());
         let key = vc.key.clone();
-        let req = MetadataRequest::SampleValues { obj: vc.object, column: vc.column, limit: COMPLETION_VALUES, scan: COMPLETION_VALUES_SCAN };
+        let req = MetadataRequest::SampleValues { obj: vc.object, column: vc.column, names: vc.names, limit: COMPLETION_VALUES, scan: COMPLETION_VALUES_SCAN };
         if request_meta(state, cx, profile, req, MetaPurpose::CompletionValues { tab, key: key.clone() }).is_none() {
             // not connected for metadata yet: forget the ask; the next keystroke asks again
             if let Some(t) = state.tab_mut(tab) {

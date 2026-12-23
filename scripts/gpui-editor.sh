@@ -183,6 +183,31 @@ check "Each batch's time is in the gutter" "$(times)" "batch times: line 1 N, li
 key '{"key":"End"}'; typ " "
 check "An edit takes the times away" "$(times)" ""
 
+# ---- a foreign key's values come with the names of the rows they refer to
+# label:detail of the first suggestions offered, through the saved test case
+list() {
+  rm -f "$reports"/*.json
+  A command --args '{"id":"editor.save_completion_report"}' >/dev/null; sleep 0.7
+  python -c 'import glob,json,sys; d=json.load(open(glob.glob(sys.argv[1]+"/*.json")[0],encoding="utf-8")); print(", ".join(i["label"] + " " + (i["detail"] or "") for i in d["items"][:5]))' "$reports" | tr -d '\r'
+}
+key '{"key":"N","ctrl":true}'
+A connect --args '{"profile":"local","database":"cobalt_test"}' >/dev/null
+for i in $(seq 40); do
+  [ "$(tab 'd["dialog"]')" = password ] && typ "$pw" && key '{"key":"Enter"}'
+  [ "$(tab 't["catalog_objects"] or 0')" != 0 ] && break; sleep 0.5
+done
+typ "select * from shop.orders where customer_id ="; key '{"key":"Escape"}'; typ " "; sleep 1.5
+check "customer_id = offers ids with names" "$(list)" "1 Ann, 2 Bob, 3 Cy, 4 Dee, 5 Eve"
+key '{"key":"ArrowDown"}'; key '{"key":"Tab"}'
+check "A pick inserts the id" "$(text)" "select * from shop.orders where customer_id = 2"
+key '{"key":"Backspace"}'; typ "dee"; sleep 0.8; key '{"key":"Tab"}'
+check "Typing a name finds its id" "$(text)" "select * from shop.orders where customer_id = 4"
+A settings --args '{"set":{"editor.completion_fk_names":false}}' >/dev/null; sleep 0.6
+key '{"key":"Backspace"}'; key '{"key":"Backspace"}'; typ " "; sleep 1.5
+check "The switch leaves the ids alone" "$(list | cut -d, -f1)" "1 customer_id value"
+A settings --args '{"set":{"editor.completion_fk_names":true}}' >/dev/null; sleep 0.4
+key '{"key":"Escape"}'
+
 # ---- settings that reach an open editor
 set_text() { A set_query --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.4; }
 setting() { A settings --args "{\"set\":{$1}}" >/dev/null; sleep 0.6; }

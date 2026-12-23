@@ -108,6 +108,9 @@ pub struct EditorSettings {
     pub completion_joins: bool,
     /// Suggest a column's values after `col =` / `col IN (` (reads a sample of the table).
     pub completion_values: bool,
+    /// Show the referenced row's name beside each value of a foreign-key column (reads the
+    /// referenced table by its key).
+    pub completion_fk_names: bool,
     /// How suggested joins alias tables: `initials`, `first_letter` or `none`.
     pub alias_style: String,
     /// A table picked from the suggestions after FROM / JOIN gets an alias too.
@@ -140,6 +143,7 @@ impl Default for EditorSettings {
             completion_on_type: true,
             completion_joins: true,
             completion_values: true,
+            completion_fk_names: true,
             alias_style: "initials".into(),
             alias_on_table_insert: false,
             parameter_strip: true,

@@ -712,6 +712,7 @@ impl P<'_, '_> {
         let indent = self.num("format-indent", "indent", 50., |s| &mut s.editor.format_indent);
         let blanks = self.num("format-blank-lines", "blank lines between statements", 50., |s| &mut s.editor.format_blank_lines);
         let apply = self.d.editor.view_directives_apply;
+        let values = self.d.editor.completion_values;
         v_flex()
             .gap_2()
             .child(section("Editor", self.cx))
@@ -724,6 +725,7 @@ impl P<'_, '_> {
             .child(self.check("uppercase-complete", "Uppercase keywords on completion", |s| &mut s.editor.uppercase_keywords_on_complete))
             .child(self.check("joins", "Suggest joins from foreign keys", |s| &mut s.editor.completion_joins).tooltip("After JOIN, offer whole joins (Customers c ON c.Id = o.CustomerId) to tables a foreign key links to the ones already in the query; after ON, offer the condition."))
             .child(self.check("values", "Suggest a column's values", |s| &mut s.editor.completion_values).tooltip("After col =, col IN ( or inside a quote, offer the column's values. Reads up to 100 distinct values from the first 10,000 rows of the table over the metadata connection, once per column."))
+            .child(div().pl_4().child(self.check("fk-names", "Show names beside foreign-key values", |s| &mut s.editor.completion_fk_names).disabled(!values).tooltip("For a column with a foreign key, such as customer_id, show the name of the row each value refers to. Type a name to find its id. Looks up at most 100 rows of the other table by key, once per column.")))
             .child(self.row("Aliases in suggested joins").child(alias).child(self.check("alias-insert", "Alias tables picked after FROM / JOIN too", |s| &mut s.editor.alias_on_table_insert)))
             .child(self.check("parameter-strip", "Ask for parameter values before running", |s| &mut s.editor.parameter_strip).tooltip("When the script uses @name (T-SQL, not declared in its batch), :name or ? placeholders, a strip above the editor takes a value for each. On run, T-SQL gets a DECLARE on the batch's first line; other engines get the value in place. Empty means NULL."))
             .child(self.check("directives-apply", "Apply -- cobalt view directives when a script runs", |s| &mut s.editor.view_directives_apply).tooltip("A comment such as -- cobalt chart bar x=Region y=Sales above a statement charts its result; pivot, format and layout lines work the same way."))

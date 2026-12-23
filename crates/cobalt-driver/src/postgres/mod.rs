@@ -1059,6 +1059,13 @@ impl Connection for PostgresConnection {
         let rows = self.rows(&format!("SELECT DISTINCT {c}::text FROM (SELECT {c} FROM {t} LIMIT {}) s WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}", scan.max(1), limit.max(1), c = q(column), t = qualified(obj))).await?;
         Ok(rows.into_iter().map(|r| cell(&r, 0)).collect())
     }
+
+    async fn sample_named_values(&mut self, obj: &ObjectRef, column: &str, names: &NameLookup, limit: usize, scan: usize) -> Result<Vec<NamedValue>> {
+        let sql = format!("SELECT CAST(d.k AS text), (SELECT left(r.{n}::text, 200) FROM {r} r WHERE r.{id} = d.k LIMIT 1) FROM (SELECT DISTINCT {c} AS k FROM (SELECT {c} FROM {t} LIMIT {}) s WHERE {c} IS NOT NULL ORDER BY 1 LIMIT {}) d ORDER BY d.k", scan.max(1), limit.max(1), c = q(column), t = qualified(obj), r = qualified(&names.object), id = q(&names.id_column), n = q(&names.name_column));
+        let rows = self.rows(&sql).await?;
+        // a missing name comes back as the empty text
+        Ok(rows.into_iter().map(|r| (cell(&r, 0), Some(cell(&r, 1)).filter(|n| !n.is_empty()))).collect())
+    }
 }
 
 /// The PostgreSQL type a column of this SQL type is declared with (Save as table, Import).

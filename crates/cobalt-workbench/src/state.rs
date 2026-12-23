@@ -2681,7 +2681,7 @@ impl AppState {
                     t.editor.values_loading.remove(&key);
                     // a failure caches nothing-to-offer, so the column isn't asked for again
                     let v = match result {
-                        Ok(R::Values(v)) => v,
+                        Ok(R::NamedValues(v)) => v,
                         Err(e) => {
                             tracing::debug!(error = %e, key, "completion values failed");
                             Vec::new()

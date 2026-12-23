@@ -61,6 +61,8 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
   db `cobalt_test` from `tests/seed_postgres.sql`; `docker run -d --name cobalt-postgres -p 5433:5432 -e POSTGRES_PASSWORD=… -e POSTGRES_DB=cobalt_test postgres:16-alpine`
   then `docker exec -i cobalt-postgres psql -U postgres -d cobalt_test < tests/seed_postgres.sql`).
   Driver tests: `COBALT_TEST_POSTGRES=1 cargo test -p cobalt-driver --test postgres -- --test-threads=1`.
+- File databases: `cargo test -p cobalt-driver --test files`; set `COBALT_TEST_DUCKDB` to the app's data folder
+  (it holds the DuckDB library) to include DuckDB.
 - Linux: `docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target-linux rust:1.100-bookworm
   bash -c "apt-get update && apt-get install -y pkg-config libssl-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
   libx11-dev libxcb1-dev libgl1-mesa-dev libfontconfig1-dev libdbus-1-dev cmake clang && cargo build --release -p cobalt-gpui"`.

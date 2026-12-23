@@ -63,5 +63,15 @@ IF OBJECT_ID('dbo.child') IS NOT NULL DROP TABLE dbo.child;
 CREATE TABLE dbo.child (id int IDENTITY PRIMARY KEY, big_id int NOT NULL CONSTRAINT FK_child_big FOREIGN KEY REFERENCES dbo.big(id), qty int NOT NULL CONSTRAINT CK_qty CHECK (qty > 0), CONSTRAINT UQ_child UNIQUE (big_id, qty));
 CREATE INDEX IX_child_qty ON dbo.child(qty) INCLUDE (big_id);
 GO
+-- customers and their orders, as in seed_postgres.sql: a foreign key to a table with names
+IF SCHEMA_ID('shop') IS NULL EXEC('CREATE SCHEMA shop');
+GO
+IF OBJECT_ID('shop.orders') IS NOT NULL DROP TABLE shop.orders;
+IF OBJECT_ID('shop.customers') IS NOT NULL DROP TABLE shop.customers;
+CREATE TABLE shop.customers (id int NOT NULL PRIMARY KEY, name nvarchar(50) NOT NULL, email varchar(80) NULL, city nvarchar(40) NULL);
+INSERT INTO shop.customers VALUES (1, N'Ann', 'ann@example.com', N'Boise'), (2, N'Bob', 'bob@example.com', N'Reno'), (3, N'Cy', 'cy@example.com', N'Boise'), (4, N'Dee', 'dee@example.com', N'Tucson'), (5, N'Eve', 'eve@example.com', N'Boise');
+CREATE TABLE shop.orders (id int IDENTITY PRIMARY KEY, customer_id int NOT NULL CONSTRAINT FK_orders_customers REFERENCES shop.customers (id), amount decimal(10, 2) NOT NULL, created datetime2(0) NOT NULL);
+INSERT INTO shop.orders (customer_id, amount, created) SELECT TOP (200) id % 5 + 1, amount % 500, created FROM dbo.big ORDER BY id;
+GO
 SELECT 'seeded' AS status, (SELECT COUNT(*) FROM dbo.big) AS big_rows;
 GO

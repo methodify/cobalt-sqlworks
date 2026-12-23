@@ -163,6 +163,13 @@ pub trait Connection: Send {
         let _ = scan;
         self.distinct_values(obj, column, limit).await
     }
+
+    /// [`Connection::sample_values`] with the name of the row each value refers to, found by key,
+    /// so at most `limit` rows of the other table are looked up.
+    async fn sample_named_values(&mut self, obj: &ObjectRef, column: &str, names: &NameLookup, limit: usize, scan: usize) -> Result<Vec<NamedValue>> {
+        let _ = (obj, column, names, limit, scan);
+        Err(DriverError::Unsupported("sample_named_values"))
+    }
     /// Row count and reserved size of a table. May be unsupported on an engine.
     async fn table_stats(&mut self, obj: &ObjectRef) -> Result<TableStats> {
         let _ = obj;
