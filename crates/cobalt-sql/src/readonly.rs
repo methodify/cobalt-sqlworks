@@ -212,6 +212,98 @@ fn other(w: &Words, from: usize, to: usize, dialect: Dialect) -> Option<usize> {
         .map(|i| w.at(i))
 }
 
+// ------------------------------------------------------------------- what an agent may run
+
+/// Reserved words of T-SQL that begin or belong to a statement other than a query. `FETCH` is left
+/// out: a query ends in `OFFSET … FETCH`.
+const TSQL_STATEMENTS: &[&str] = &[
+    "COMMIT", "ROLLBACK", "SAVE", "BEGIN", "DECLARE", "SET", "USE", "IF", "WHILE", "GOTO", "RETURN", "WAITFOR", "PRINT", "RAISERROR", "REVERT", "SETUSER", "OPEN", "CLOSE", "DEALLOCATE", "READTEXT", "BREAK", "CONTINUE", "BULK",
+    // hold others up
+    "TABLOCKX", "XLOCK", "UPDLOCK",
+];
+/// The words of the other engines that write from inside a query, or end the transaction around it.
+const STATEMENTS: &[&str] = &["INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "CREATE", "DROP", "ALTER", "TRUNCATE", "COMMIT", "ROLLBACK", "CALL", "ATTACH", "PRAGMA", "COPY"];
+
+/// Functions, by the start of their name, that reach files or other servers, run SQL from a string,
+/// or have an effect that a transaction doesn't undo.
+fn outside(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::TSql => &["OPENROWSET", "OPENQUERY", "OPENDATASOURCE", "FN_XE_FILE_TARGET_READ_FILE", "FN_TRACE_GETTABLE", "FN_GET_AUDIT_FILE", "DM_OS_FILE_EXISTS", "DM_OS_ENUMERATE_FILESYSTEM", "AI_GENERATE"],
+        Dialect::Postgres => &[
+            "NEXTVAL", "SETVAL", "SET_CONFIG", "DBLINK", "LO_", "LOREAD", "LOWRITE", "QUERY_TO_XML", "CURSOR_TO_XML", "PG_READ_", "PG_LS_", "PG_STAT_FILE", "PG_SLEEP", "PG_ADVISORY", "PG_TRY_ADVISORY", "PG_NOTIFY", "PG_TERMINATE",
+            "PG_CANCEL", "PG_RELOAD", "PG_ROTATE", "PG_SWITCH", "PG_CREATE", "PG_DROP", "PG_COPY", "PG_LOGICAL", "PG_REPLICATION", "PG_PROMOTE", "PG_WAL_REPLAY", "PG_STAT_RESET", "PG_BACKUP", "PG_START", "PG_STOP", "PG_IMPORT", "PG_FILE",
+        ],
+        Dialect::Sqlite => &["LOAD_EXTENSION", "READFILE", "WRITEFILE", "EDIT", "FTS3_TOKENIZER"],
+        Dialect::DuckDb => &["READ_", "GLOB", "PARQUET_", "SNIFF_CSV", "QUERY", "GETENV", "NEXTVAL", "WHICH_SECRET", "DUCKDB_SECRETS"],
+        _ => &[],
+    }
+}
+
+/// Whether a coding agent may run `script`: one query that reads, and nothing else. Says why not.
+///
+/// This is stricter than [`first_write`], which asks a person: what it doesn't know, it refuses. It
+/// is one of two layers. The other is a transaction that is rolled back, or that the server or the
+/// file keeps read-only (`docs/design/mcp_server.md`).
+pub fn agent_may_run(script: &str, dialect: Dialect) -> Result<(), String> {
+    if matches!(dialect, Dialect::Spark | Dialect::Local | Dialect::Dax) {
+        return Err("Agents can't query this kind of connection.".into());
+    }
+    let w = Words::new(script, dialect);
+    let mut len = w.len();
+    while len > 0 && w.is(len - 1, ";") {
+        len -= 1;
+    }
+    if (0..len).any(|i| w.is(i, ";")) || (dialect == Dialect::TSql && split_batches(script).iter().any(|b| b.sql.trim() != script.trim())) {
+        return Err("Send one statement at a time.".into());
+    }
+    let first = (0..len).find(|i| !w.is(*i, "("));
+    if !first.is_some_and(|i| w.any(i, &["SELECT", "WITH"])) {
+        return Err("Only a query that starts with SELECT or WITH can run.".into());
+    }
+    let refuse = |i: usize| Err(format!("{} can't be part of a query that only reads.", w.tokens[i].0.text(script)));
+    // `..` and `...` can be one token
+    let dots_at = |i: usize| Some(w.word(i)).filter(|x| x.bytes().all(|b| b == b'.')).map_or(0, str::len);
+    for i in 0..len {
+        let after_dot = i > 0 && dots_at(i - 1) > 0;
+        let word = w.word(i);
+        let writes = if dialect == Dialect::TSql {
+            // reserved, so never a name, wherever they are; a join hint is the one exception
+            (TSQL_WRITES.contains(&word) && !(word == "MERGE" && w.any(i + 1, &["JOIN", "UNION"]))) || TSQL_STATEMENTS.contains(&word) || TSQL_PAIRS.iter().any(|(a, b)| word == *a && w.is(i + 1, b))
+        } else {
+            STATEMENTS.contains(&word) && !after_dot
+        };
+        if writes {
+            return refuse(i);
+        }
+        // a function can be quoted
+        if w.is(i + 1, "(") {
+            let name = w.tokens[i].1.trim_matches(['[', ']', '"', '`']);
+            if outside(dialect).iter().any(|f| name.starts_with(f)) || (dialect == Dialect::DuckDb && (name.ends_with("_SCAN") || name.ends_with("_QUERY"))) {
+                return refuse(i);
+            }
+        }
+        match dialect {
+            // `server.database.schema.table`, where the parts between can be empty
+            Dialect::TSql if !after_dot && w.is_name(i) => {
+                let (mut j, mut dots) = (i + 1, 0);
+                while j < len && (dots_at(j) > 0 || (dots_at(j - 1) > 0 && w.is_name(j))) {
+                    dots += dots_at(j);
+                    j += 1;
+                }
+                if dots > 2 {
+                    return Err("A name with four parts can reach another server. Use an alias, or at most three parts.".into());
+                }
+            }
+            // a name spelled with escapes says something else than it reads
+            Dialect::Postgres if word == "U" && w.is(i + 1, "&") && matches!(w.kind(i + 2), Some(TokenKind::QuotedIdentifier)) => return Err("Write names without U& escapes.".into()),
+            // a file as a table
+            Dialect::DuckDb if w.any(i, &["FROM", "JOIN"]) && w.kind(i + 1) == Some(TokenKind::String) => return Err("A file can't be read here, only the database's tables.".into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +369,51 @@ mod tests {
         runs(Dialect::Sqlite, &["SELECT 1", "PRAGMA table_info(t)", "EXPLAIN QUERY PLAN DELETE FROM t", "SELECT replace(a, 'x', 'y') FROM t"]);
         asks(Dialect::DuckDb, &["COPY t TO 'x.csv'", "CREATE TABLE t AS SELECT 1", "INSERT INTO t VALUES (1)", "INSTALL httpfs", "EXPORT DATABASE 'x'"]);
         runs(Dialect::DuckDb, &["FROM t", "SUMMARIZE t", "SELECT [1, 2][1]", "DESCRIBE t"]);
+    }
+
+    #[test]
+    fn an_agent_reads() {
+        for (dialect, scripts) in [
+            (Dialect::TSql, &[
+                "SELECT 1", "select 1;", "WITH c AS (SELECT 1 a) SELECT * FROM c;", "(SELECT 1 a) UNION (SELECT 2)", "-- why\nSELECT 'DROP TABLE t; DELETE', [delete], \"update\" FROM [insert].[into]",
+                "SELECT TOP 5 * FROM db.dbo.t WITH (NOLOCK) ORDER BY 1", "SELECT * FROM t ORDER BY a OFFSET 5 ROWS FETCH NEXT 5 ROWS ONLY", "SELECT CASE WHEN a = 1 THEN 2 END FROM a INNER MERGE JOIN b ON 1 = 1 OPTION (MERGE JOIN, HASH JOIN)",
+                "SELECT dbo.t.a FROM db..t", "SELECT last_update, is_deleted FROM t", "SELECT * FROM t CROSS APPLY OPENJSON(t.j)", "SELECT a.b.value('(/x)[1]', 'int') FROM a", "SELECT 1.5, .5, t.a FROM t",
+            ][..]),
+            (Dialect::Postgres, &["SELECT t.update, 'delete' FROM t", "WITH c AS (SELECT 1) SELECT * FROM c", "SELECT $$ DROP TABLE t; $$", "SELECT E'\\'; DROP TABLE t --'", "SELECT count(*) FROM pg_stat_activity", "SELECT u & 1 FROM t"][..]),
+            (Dialect::Sqlite, &["SELECT replace(a, 'x', 'y') FROM t", "SELECT `drop` FROM t"][..]),
+            (Dialect::DuckDb, &["SELECT [1, 2][1] FROM t", "SELECT 'x.csv', a FROM t"][..]),
+        ] {
+            for s in scripts {
+                assert_eq!(agent_may_run(s, dialect), Ok(()), "{dialect:?}: {s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_agent_does_nothing_else() {
+        for (dialect, scripts) in [
+            (Dialect::TSql, &[
+                "", ";", "-- nothing", "DELETE FROM t", "SELECT 1; SELECT 2", "SELECT 1; DROP TABLE t", "SELECT 1\nGO\nDROP TABLE t", "SELECT 1\nGO", "SELECT 1\nGO 5", "SELECT 1 DELETE\nFROM t", "SELECT 1DELETE FROM t", "SELECT 1 EXEC sp_who", "SELECT 1 EXEC('x')", "SELECT 1 COMMIT",
+                "SELECT 1 COMMIT DROP TABLE t", "SELECT 1 ROLLBACK", "SELECT 1 BEGIN TRAN", "SELECT 1 SET IMPLICIT_TRANSACTIONS OFF", "SELECT 1 USE master", "SELECT 1 IF 1 = 1 PRINT 'x'", "SELECT 1 WAITFOR DELAY '1:00'", "SELECT * INTO x FROM t", "SELECT * INTO #x FROM t",
+                "SELECT 1 a INTO [copy]", "WITH c AS (SELECT 1 a) DELETE FROM c", "WITH c AS (SELECT 1 a) MERGE t USING c ON 1 = 1 WHEN MATCHED THEN DELETE;", "SELECT NEXT VALUE FOR s", "SELECT * FROM OPENROWSET('x', 'y', 'z')", "SELECT * FROM OPENROWSET(BULK 'c:\\x', SINGLE_CLOB) a",
+                "SELECT * FROM OPENQUERY(srv, 'DELETE t')", "SELECT * FROM srv.db.dbo.t", "SELECT * FROM srv...t", "SELECT * FROM [srv].[db].[dbo].[t]", "SELECT * FROM srv . db . dbo . t", "SELECT * FROM sys.fn_trace_gettable('x', 1)", "SELECT * FROM sys.[fn_xe_file_target_read_file]('x', null, null, null)",
+                "SELECT * FROM t WITH (TABLOCKX)", "sp_who", "dbo.p", "DECLARE @a int; SELECT @a", "DISABLE TRIGGER a ON t", "SELECT 1 a DISABLE TRIGGER x ON t", "/* SELECT */ DROP TABLE t", "/* /* */ SELECT 1 */ DROP TABLE t", "SELECT 'it''s' DROP TABLE t", "-- a\rDROP TABLE t", "SELECT 1 KILL 55",
+                "SELECT 1 SHUTDOWN", "SELECT 1 BACKUP DATABASE d TO DISK = 'x'", "SELECT 1 REVERT", "SELECT 1 DBCC CHECKDB",
+            ][..]),
+            (Dialect::Postgres, &[
+                "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", "SELECT * INTO x FROM t", "SELECT 1; COMMIT; DROP TABLE t", "SELECT * FROM t FOR UPDATE", "SELECT pg_sleep(100)", "SELECT \"pg_sleep\"(100)", "SELECT pg_catalog.pg_read_file('x')", "SELECT U&\"\\0070g_sleep\"(100)",
+                "SELECT dblink_exec('x', 'y')", "SELECT query_to_xml('DELETE FROM t', true, true, '')", "SELECT set_config('transaction_read_only', 'off', false)", "SELECT nextval('s')", "SELECT lo_unlink(1)", "TABLE t", "EXPLAIN ANALYZE DELETE FROM t", "SELECT E'\\''; DROP TABLE t --'",
+                "SELECT $a$ ; $a$; DROP TABLE t", "DO $$ BEGIN END $$",
+            ][..]),
+            (Dialect::Sqlite, &["PRAGMA user_version = 5", "SELECT load_extension('x')", "WITH c AS (SELECT 1) REPLACE INTO t SELECT * FROM c", "ATTACH 'x' AS y", "SELECT writefile('x', 'y')"][..]),
+            (Dialect::DuckDb, &["SELECT * FROM 'x.csv'", "SELECT * FROM read_csv('x')", "SELECT * FROM t JOIN 'x.parquet' ON true", "SELECT * FROM postgres_query('x', 'DROP TABLE t')", "SELECT * FROM query('x')", "SELECT getenv('HOME')", "FROM t", "COPY t TO 'x'"][..]),
+            (Dialect::Local, &["SELECT 1"][..]),
+        ] {
+            for s in scripts {
+                assert!(agent_may_run(s, dialect).is_err(), "{dialect:?}: {s:?}");
+            }
+        }
+        assert_eq!(agent_may_run("SELECT 1 a Into x", Dialect::TSql).unwrap_err(), "Into can't be part of a query that only reads.");
     }
 
     #[test]

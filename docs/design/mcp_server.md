@@ -1,6 +1,6 @@
 # MCP server: coding agents query through Cobalt
 
-*Status: proposed 2026-12-23 (w-a852). Nothing is built. Section 9 lists what needs a decision.*
+*Status: agreed 2026-12-23 (w-a852). Built so far: the checker, `cobalt_sql::readonly::agent_may_run`.*
 
 A coding agent such as Claude Code can list the connections you allow, look at their tables, and run
 read-only queries. It never sees a password. When it wants to change data, it proposes a script,
@@ -78,10 +78,9 @@ A cut result says so, and by which limit.
 
 ## 5. What "read-only" means
 
-**The read-only guard isn't strict enough for this.** It looks for words such as `delete` followed by
-a space. It misses `SELECT … INTO`, a `DELETE` with a line break after it, and a procedure called
-without `EXEC`. It was made to catch your slips, not to hold a program back. It should be fixed too,
-with the same checker.
+**The read-only guard isn't strict enough for this.** It asks a person, so it lets through what
+only looks harmless, such as a temporary table or a `COMMIT`. Agents get a stricter check that
+refuses what it doesn't know.
 
 Agent queries get two layers:
 
@@ -95,7 +94,7 @@ Agent queries get two layers:
 | Engine | Barrier |
 |---|---|
 | PostgreSQL | A `READ ONLY` transaction. The server refuses writes. |
-| SQLite, DuckDB | The file is opened read-only |
+| SQLite, DuckDB | The file is opened read-only. DuckDB also gets `enable_external_access = false`, because its queries can read other files. |
 | SQL Server, Azure SQL, Fabric | A transaction that is always rolled back |
 
 SQL Server has no read-only transaction, and there the check carries most of the weight. In a test, a
@@ -115,7 +114,8 @@ and offers **Run** and **Dismiss**. Nothing runs until you choose.
 
 - You can edit the script first. The agent is told that you did, and gets the text that ran.
 - On a connection with the read-only guard, the guard asks as it always does.
-- The agent learns the rows affected or the error, but not the results.
+- The agent learns the rows affected or the error. To also give it the rows a script returns, turn on
+  **Settings > Agents > Return a proposal's rows**. It is off by default.
 - The tab doesn't take the focus. A notification says it arrived. At most five can wait at a time.
 - There is no "always allow".
 
@@ -136,7 +136,7 @@ can't stop an agent from following them. The limits above are what hold in that 
 - The rules live in the app, not in `cobalt mcp`, so a different client on the pipe meets them too.
 - The checker goes in `cobalt-sql`, with a test for every way around it that we can think of.
 
-Order: the checker, and the guard's fix; the pipe, settings, and connection switch; the reading
+Order: the checker; the pipe, settings, and connection switch; the reading
 tools; proposals; then a test with Claude Code against the Docker databases.
 
 **Not in the first version:** Spark and DAX, local tables, exports, and choosing which schemas an
@@ -144,9 +144,9 @@ agent sees.
 
 ## 9. Decisions
 
-1. **Connections.** Opt in one at a time (recommended), or offer all of them once the server is on?
-2. **Proposals.** Should the agent get only the outcome (recommended), or also the rows a proposed
-   script returned?
-3. **Sign-ins.** Is it right that an agent can never cause a sign-in prompt (recommended)? The cost
-   is that you sometimes have to connect in Cobalt first.
-4. **Limits.** Are 200 rows and 30 seconds good defaults for your team?
+The founder decided on 2026-12-23:
+
+1. **Connections** are allowed one at a time.
+2. **Proposals** give the agent the outcome only. A setting, off by default, also returns the rows.
+3. **Sign-ins.** An agent can never cause a sign-in prompt.
+4. **Limits.** 200 rows and 30 seconds are the defaults, and the limits are settings.
