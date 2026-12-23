@@ -172,3 +172,52 @@ axis and the column's display name as the axis title.
 - The screenshot path captures what is on screen: a chart partly scrolled out of view would be
   clipped — the capture scrolls it into view first, or temporarily maximizes the set for the
   frame.
+
+## 8. Saved charts (proposed 2026-12-23, w-06c5; not built)
+
+The gap table asks for "a chart library", which could mean charts you save and reopen, or more
+kinds of chart. In SQLly it means the first:
+[version 0.94.0](https://sqlly.app/changelog/v0-94-0) added a *saved chart library* that "stores
+the chart layout together with its query, connection, and database". Opening a chart runs its query
+again. Its result grid has the same seven kinds as ours.
+
+**What Cobalt already has.** SQLly's library also feeds a dashboard, and ours works without one:
+
+| You want to | Today |
+|---|---|
+| Get a chart back with its script | The `-- cobalt chart` line in the file |
+| Watch a chart, refreshed on a clock | **Pin to dashboard…**, and a dashboard file you can share |
+| Find a chart by name, without knowing which file it is in | Nothing |
+
+Only the last row is missing, so the proposal is small.
+
+**What we would build**
+
+- **Save chart…** in the chart strip asks for a name. It stores the query of that result, the
+  chart's settings, the connection, and the database. It stores no rows.
+- **Saved charts…** in the View menu and the command palette opens a list you can search, with the
+  name, the connection, and the date. Its actions are **Open**, **Pin to dashboard…**, **Rename**,
+  and **Delete**.
+- **Open** puts the query in a new tab on its connection, with its `-- cobalt chart` line. If the
+  query is a single `SELECT` without `INTO`, it runs and the chart appears. Anything else waits for you to press
+  F5, so opening a chart never changes data.
+- If the connection is gone from your library, the tab opens disconnected and says which one it
+  needs.
+
+Saved charts live in Cobalt's own database, next to history. To share a chart, share its script or
+a dashboard. The switch is **Settings › Advanced › Features › Saved charts**, on by default.
+
+**Not proposed: more chart kinds.** SQLly's notebooks offer about ten more, including heatmap,
+waterfall, funnel, treemap, and box plot. Each one needs its own drawing, settings, and SVG export,
+and you said that you chart rarely (D002). Name one that you miss and it becomes its own item.
+
+**Checks.** Unit tests for storing, renaming, and deleting, and for a query that isn't a single
+`SELECT`. A UI script saves a chart, restarts Cobalt, opens the chart from the list, and pins it. No
+part needs a live Fabric connection.
+
+**Decision.** Choose one:
+
+1. **Build saved charts as above** (recommended if you or your team go back to the same charts).
+2. **Decline it.** The directive and dashboards cover most of the need; record it in
+   `docs/rejected_scope.md`.
+3. **Add chart kinds instead**, and name which ones.
