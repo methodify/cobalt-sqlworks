@@ -258,6 +258,10 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
                 ops::import_connections(state, cx, &p);
             }
         }
+        Command::ImportLocalFile => match idx.filter(|i| state.tabs[*i].local.as_ref().is_some_and(|l| l.file.is_some())) {
+            Some(i) => crate::localq::import_file_into_connection(state, cx, i),
+            None => cx.toast(ToastKind::Info, "Open a data file as a local table first: this imports that tab's file."),
+        },
         Command::ImportFile => {
             if let Some(i) = idx {
                 ops::open_import_dialog(state, cx, i, None);

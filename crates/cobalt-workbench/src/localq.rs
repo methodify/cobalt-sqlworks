@@ -113,7 +113,23 @@ pub fn open_diff_dialog(state: &mut AppState, cx: &Ctx, a: Option<String>) {
     state.dialog = crate::state::Dialog::DiffSetup { a, b, keys, compare: Vec::new() };
 }
 
-/// Count the classes of a finished Diff run once (the toolbar shows them).
+/// The class a Diff grid's view is filtered to (`None`: every row).
+fn shown_class(view: &cobalt_results::ViewSpec, change_column: usize) -> Option<String> {
+    view.filters.iter().find_map(|f| match &f.op {
+        cobalt_results::FilterOp::Equals(c) if f.column == change_column => Some(c.clone()),
+        _ => None,
+    })
+}
+
+/// `view` showing one class of the diff, or every class; its sort and other filters stay.
+fn with_class(mut view: cobalt_results::ViewSpec, change_column: usize, class: Option<String>) -> cobalt_results::ViewSpec {
+    view.filters.retain(|f| f.column != change_column);
+    view.filters.extend(class.map(|c| cobalt_results::ColumnFilter { column: change_column, op: cobalt_results::FilterOp::Equals(c) }));
+    view
+}
+
+/// Count the classes of a finished Diff run once (the toolbar shows them), and follow the class
+/// the grid shows (a new run, or the grid's own filters, can change it).
 pub fn update_diff_counts(state: &mut AppState, idx: usize) {
     let fmt = state.formatter.clone();
     let Some(t) = state.tabs.get_mut(idx) else { return };
@@ -122,13 +138,14 @@ pub fn update_diff_counts(state: &mut AppState, idx: usize) {
         return;
     }
     let run_id = run.id.0;
-    let Some(rs) = run.result_sets.first().map(|v| Arc::clone(&v.rs)) else { return };
-    let Some(l) = t.local.as_mut() else { return };
-    let Some(d) = l.diff.as_mut() else { return };
+    let Some((rs, view)) = run.result_sets.first().map(|v| (Arc::clone(&v.rs), &v.grid.view)) else { return };
+    let Some(d) = t.local.as_mut().and_then(|l| l.diff.as_mut()) else { return };
+    let col = rs.columns.iter().position(|c| c.name == cobalt_local::diff::CHANGE_COLUMN);
+    d.class = col.and_then(|c| shown_class(view, c));
     if d.counts.as_ref().map(|c| c.0 == run_id).unwrap_or(false) {
         return;
     }
-    let Some(col) = rs.columns.iter().position(|c| c.name == cobalt_local::diff::CHANGE_COLUMN) else { return };
+    let Some(col) = col else { return };
     let mut counts: std::collections::BTreeMap<String, u64> = Default::default();
     for chunk in 0..rs.chunk_count() {
         if let Some(texts) = rs.column_texts(chunk, col, &fmt) {
@@ -149,8 +166,9 @@ pub fn update_diff_counts(state: &mut AppState, idx: usize) {
 
 /// Show one class of the diff (a filter on `__change`), or every row.
 pub fn diff_class_filter(state: &mut AppState, cx: &Ctx, idx: usize, class: Option<String>) {
-    let Some(col) = state.tabs.get(idx).and_then(|t| t.run.as_ref()).and_then(|r| r.result_sets.first()).and_then(|v| v.rs.columns.iter().position(|c| c.name == cobalt_local::diff::CHANGE_COLUMN)) else { return };
-    let spec = cobalt_results::ViewSpec { filters: class.iter().map(|c| cobalt_results::ColumnFilter { column: col, op: cobalt_results::FilterOp::Equals(c.clone()) }).collect(), sort: Vec::new(), any_groups: Vec::new() };
+    let Some(v) = state.tabs.get(idx).and_then(|t| t.run.as_ref()).and_then(|r| r.result_sets.first()) else { return };
+    let Some(col) = v.rs.columns.iter().position(|c| c.name == cobalt_local::diff::CHANGE_COLUMN) else { return };
+    let spec = with_class(v.grid.view.clone(), col, class.clone());
     ops::apply_view(state, cx, idx, 0, spec);
     if let Some(d) = state.tabs.get_mut(idx).and_then(|t| t.local.as_mut()).and_then(|l| l.diff.as_mut()) {
         d.class = class;
@@ -335,20 +353,35 @@ pub fn open_file_table(state: &mut AppState, cx: &Ctx, path: &std::path::Path) -
     Ok(i)
 }
 
-/// Import the tab's file into a connection: the Import dialog on the active connected tab, or
-/// on a new query tab.
+/// Whether the Import dialog reads this file: delimited text, Parquet, or Arrow.
+pub fn importable(path: &std::path::Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    !path.is_dir() && !matches!(ext.as_str(), "json" | "jsonl" | "ndjson")
+}
+
+/// Import the tab's file into a connection: the Import dialog on a connected query tab, or on a
+/// new one, once it is connected.
 pub fn import_file_into_connection(state: &mut AppState, cx: &Ctx, idx: usize) {
     let Some(path) = state.tabs.get(idx).and_then(|t| t.local.as_ref()).and_then(|l| l.file.clone()) else { return };
     let target = state.tabs.iter().position(|t| t.conn.is_connected() && t.notebook.is_none() && t.dashboard.is_none() && t.explore.is_none() && t.spark.is_none() && t.tabular.is_none() && t.local.is_none());
-    let target = match target {
-        Some(i) => i,
-        None => {
-            let (profile, db) = state.tabs.iter().find_map(|t| t.profile.as_ref().map(|p| (Some(p.id), t.conn.database().map(str::to_string)))).unwrap_or((None, None));
-            ops::new_query_tab(state, cx, profile, db, None, false)
-        }
-    };
+    if !importable(&path) {
+        cx.toast(ToastKind::Info, "Import reads delimited text, Parquet, and Arrow files. Save this tab's results as one of those, then import that file.");
+        return;
+    }
+    if let Some(target) = target {
+        state.active_tab = Some(target);
+        ops::open_import_dialog(state, cx, target, Some(path));
+        return;
+    }
+    let (profile, db) = state.tabs.iter().find_map(|t| t.profile.as_ref().map(|p| (Some(p.id), t.conn.database().map(str::to_string)))).unwrap_or((None, None));
+    let target = ops::new_query_tab(state, cx, profile, db, None, false);
     state.active_tab = Some(target);
-    ops::open_import_dialog(state, cx, target, Some(path));
+    // the dialog opens once the tab is connected
+    state.tabs[target].pending_import = true;
+    state.tabs[target].pending_import_file = Some(path);
+    if profile.is_none() {
+        state.dialog = crate::state::Dialog::ChangeConnection { tab_index: target };
+    }
 }
 
 /// Persist a result set or a local table as `scratch.<name>` (Parquet in the app data folder),
@@ -871,6 +904,24 @@ pub fn local_forget_prompt(name: &str, info: Option<&cobalt_local::TableInfo>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_diff_class_keeps_the_other_filters() {
+        use cobalt_results::{ColumnFilter, FilterOp, ViewSpec};
+        let other = ColumnFilter { column: 3, op: FilterOp::Equals("x".into()) };
+        let v = with_class(ViewSpec { filters: vec![other.clone()], ..Default::default() }, 0, Some("added".into()));
+        assert_eq!(shown_class(&v, 0).as_deref(), Some("added"));
+        let v = with_class(v, 0, Some("removed".into()));
+        assert_eq!((v.filters.len(), shown_class(&v, 0).as_deref()), (2, Some("removed")));
+        let v = with_class(v, 0, None);
+        assert_eq!((v.filters, shown_class(&ViewSpec::default(), 0)), (vec![other], None));
+    }
+
+    #[test]
+    fn import_leaves_json_alone() {
+        assert!(importable(std::path::Path::new("a.csv")) && importable(std::path::Path::new("a.parquet")));
+        assert!(!importable(std::path::Path::new("a.JSONL")) && !importable(&std::env::temp_dir()));
+    }
 
     #[test]
     fn names_follow_titles() {

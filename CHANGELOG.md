@@ -63,6 +63,15 @@
   cell you're in, or the selected one. A name you insert from a sidebar goes there too.
 - **Typing `%%pyspark` keeps your place.** When a cell's first line changed its language, the cell
   lost the cursor and its undo history.
+- **Filter a diff by kind again.** A diff's toolbar shows which tables it compares and the key, with
+  a button and a count for added, removed, changed, and unchanged rows. A filter keeps the grid's
+  sort and other column filters. In a narrow group, the buttons become one menu.
+- **Import a local file into a connection again.** A tab opened on a data file shows the file's name
+  and **Import into a connection…**. With nothing connected, Cobalt connects first and then opens
+  the import on that file. The button is off for JSON files and Delta folders, which Import can't
+  read.
+- **See your local tables from the toolbar.** Point to **Local** on a local tab to list the tables
+  with their rows and columns, and what the last run rewrote in your SQL.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21

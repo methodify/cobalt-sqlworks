@@ -2386,7 +2386,8 @@ pub fn handle_followups(state: &mut AppState, cx: &Ctx, followups: Vec<Followup>
                             run(state, cx, idx, mode);
                         }
                         if std::mem::take(&mut state.tabs[idx].pending_import) {
-                            open_import_dialog(state, cx, idx, None);
+                            let file = state.tabs[idx].pending_import_file.take();
+                            open_import_dialog(state, cx, idx, file);
                         }
                     }
                 }

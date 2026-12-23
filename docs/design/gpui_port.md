@@ -229,7 +229,10 @@ Recorded here as they are made, with the reason.
     editor or a cell, never the hidden editor a notebook tab also has. Before, **Ctrl+/** or
     **Format** in a notebook changed that hidden text. A code cell doesn't follow the word wrap
     setting, because its height comes from its line count. `scripts/gpui-notebook.sh` checks it.
-  - Local tabs lost the diff chips and Import into a connection (w-f8de).
+  - Local tabs lost the diff chips, the file's name, Import into a connection, and the hover that
+    lists the tables (w-f8de). Back since 2026-12-23. In a narrow group the notes shrink to icons,
+    the chips become one menu, and Import moves into **⋯**. The chip shown as selected comes from
+    the grid's own filters, so it is right after a new run. `scripts/gpui-local.sh` checks it.
   - The completion report (w-1c92), and small losses such as tooltips (w-dd1d).
   - Tab to accept a completion was a port loss too; it came back on 2026-12-22.
 

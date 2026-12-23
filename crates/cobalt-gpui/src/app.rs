@@ -365,6 +365,11 @@ impl CobaltView {
             self.command(c, window, cx);
         }
         self.finish_kernel_restart(cx);
+        for i in 0..self.wb.state.tabs.len() {
+            if self.wb.state.tabs[i].local.as_ref().is_some_and(|l| l.diff.is_some()) {
+                cobalt_workbench::localq::update_diff_counts(&mut self.wb.state, i);
+            }
+        }
         self.sync_tabs(window, cx);
         // a dialog that closed leaves the keyboard on a handle nothing draws: give it to the editor
         let dialog_open = !matches!(self.wb.state.dialog, Dialog::None);
@@ -1391,6 +1396,135 @@ impl CobaltView {
             .into_any_element()
     }
 
+    /// A Local tab's toolbar segment: the engine's tables, Est. plan, a diff's sides and class
+    /// filter, a file's name and its import.
+    fn local_tools(&self, i: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use crate::kit::{icon, ph};
+        use gpui_kit::component::{menu::PopupMenuItem, Selectable as _};
+        let theme = cx.theme().clone();
+        let t = &self.wb.state.tabs[i];
+        let Some(l) = &t.local else { return Vec::new() };
+        let (tab, running) = (t.id, t.is_running());
+        let sep = || div().w(px(1.)).h(px(18.)).bg(theme.border).into_any_element();
+        let tables = self.wb.local.tables();
+        let n = tables.len();
+        let mut tip = format!("Local query engine (DataFusion {}): SQL over the local tables, in-process.\n", cobalt_local::ENGINE_VERSION);
+        if tables.is_empty() {
+            tip.push_str("No local tables yet: run a query in any tab and its result becomes one.");
+        } else {
+            tip.push_str("Tables:");
+            for t in tables.iter().take(20) {
+                tip.push_str(&format!("\n  {}  ({} rows, {} columns)", t.name, t.rows, t.columns.len()));
+            }
+            if n > 20 {
+                tip.push_str(&format!("\n  and {} more", n - 20));
+            }
+        }
+        if !l.notes.is_empty() {
+            tip.push_str(&format!("\n\nLast run rewrote: {}", l.notes.join("; ")));
+        }
+        let mut out = vec![
+            self.tool("tab-local", ph::LIGHTNING, format!("Local · {n} table{}", if n == 1 { "" } else { "s" }), tip, true, Command::ShowLocal, cx),
+            self.tool("est-plan", ph::TREE_STRUCTURE, "Est. plan", "The engine's logical and physical plan of the statement (Ctrl+L)", !running, Command::EstimatedPlan, cx),
+        ];
+        if let Some(d) = &l.diff {
+            out.push(sep());
+            let text = format!("{} was · {} now · key {}", d.spec.a, d.spec.b, d.spec.keys.join(", "));
+            let tip = format!("{text}\n\nRows only in {b} are added, rows only in {a} are removed. Rows in both are changed when a compared column differs: the cell shows {b}'s value, and <column>__was shows {a}'s.", a = d.spec.a, b = d.spec.b);
+            out.push(self.toolbar_note("diff-sides", ph::ARROWS_LEFT_RIGHT, text, tip, cx));
+            // the class filter: a chip per class, or one menu in a narrow toolbar
+            let mut classes: Vec<(Option<String>, String)> = vec![(None, "All".into())];
+            for (class, n) in d.counts.iter().flat_map(|c| c.1.iter()) {
+                classes.push((Some(class.clone()), format!("{} {class}", fmt_count(*n))));
+            }
+            let shown = classes.iter().find(|(c, _)| *c == d.class).map(|(_, l)| l.clone()).unwrap_or_else(|| "All".into());
+            let chips = {
+                let mut b = self.toolbar_build.borrow_mut();
+                let all: f32 = classes.iter().map(|(_, l)| toolbar_text_w(l) + 20.0).sum();
+                b.chips = (all - toolbar_text_w(&shown) - 40.0).max(1.0);
+                toolbar_step_at(ToolbarStep::Chips) >= b.level
+            };
+            let color = |class: Option<&str>| match class {
+                Some("added") => theme.success,
+                Some("removed") => theme.danger,
+                Some("changed") => theme.warning,
+                Some(_) => theme.muted_foreground,
+                None => theme.foreground,
+            };
+            let set = move |v: &mut Self, class: Option<String>, cx: &mut Context<Self>| {
+                if let Some(i) = v.wb.state.tabs.iter().position(|t| t.id == tab) {
+                    v.op(|s, c| cobalt_workbench::localq::diff_class_filter(s, c, i, class), cx);
+                }
+            };
+            if chips {
+                for (n, (class, label)) in classes.into_iter().enumerate() {
+                    out.push(
+                        Button::new(("diff-class", n))
+                            .small()
+                            .ghost()
+                            .selected(class == d.class)
+                            .accessibility_label(format!("diff filter {}", class.as_deref().unwrap_or("all")))
+                            .child(div().text_color(color(class.as_deref())).child(label))
+                            .on_click(cx.listener(move |v, _, _, cx| set(v, class.clone(), cx)))
+                            .into_any_element(),
+                    );
+                }
+            } else {
+                let (weak, now) = (cx.entity().downgrade(), d.class.clone());
+                out.push(
+                    Button::new("diff-class-menu")
+                        .small()
+                        .outline()
+                        .accessibility_label(format!("diff filter: {shown}"))
+                        .tooltip("Show one kind of difference")
+                        .child(h_flex().gap_1().child(div().text_color(color(d.class.as_deref())).child(shown)).child(icon(ph::CARET_DOWN)))
+                        .on_click(crate::kit::invoke_opens)
+                        .dropdown_menu(move |mut menu, _, _| {
+                            for (class, label) in &classes {
+                                let (w, c) = (weak.clone(), class.clone());
+                                menu = menu.item(PopupMenuItem::new(label.clone()).checked(*class == now).on_click(move |_, _, cx| {
+                                    let _ = w.update(cx, |v, cx| set(v, c.clone(), cx));
+                                }));
+                            }
+                            menu
+                        })
+                        .into_any_element(),
+                );
+            }
+        }
+        if let Some(file) = &l.file {
+            out.push(sep());
+            let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            out.push(self.toolbar_note("local-file", ph::FILE, name, format!("{}\nRead on every scan; the table stays while this tab is open.", file.display()), cx));
+            let can = cobalt_workbench::localq::importable(file);
+            let tip = if can { "Load this file into a table on a server (the Import dialog on a connected tab)" } else { "Import reads delimited text, Parquet, and Arrow files. Save the results as one of those, then import that file." };
+            out.push(self.tool("import-file", ph::UPLOAD_SIMPLE, "Import into a connection…", tip, !running && can, Command::ImportLocalFile, cx));
+        }
+        out
+    }
+
+    /// Text on the toolbar about the tab: a glyph and words, only the glyph in a narrow toolbar
+    /// (the tooltip and the accessible name keep the words).
+    fn toolbar_note(&self, id: &'static str, glyph: &'static str, text: String, tip: String, cx: &Context<Self>) -> AnyElement {
+        let mut b = self.toolbar_build.borrow_mut();
+        b.base += 1.0;
+        b.info += toolbar_text_w(&text) + 4.0;
+        let words = toolbar_step_at(ToolbarStep::Info) >= b.level;
+        h_flex()
+            .id(id)
+            .role(Role::Group)
+            .aria_label(text.clone())
+            .test_support()
+            .gap_1()
+            .px_1()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(crate::kit::icon(glyph))
+            .when(words, |e| e.child(div().whitespace_nowrap().child(text)))
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .into_any_element()
+    }
+
     /// The editor toolbar: run, cancel, run to file; the connection and database; plans, parse,
     /// format; execution options and the results toggle on the right.
     fn render_toolbar(&mut self, i: usize, spark_chips: Vec<AnyElement>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1419,10 +1553,7 @@ impl CobaltView {
         if let Some(tt) = &t.tabular {
             bar = bar.child(self.tool("tab-model", ph::CUBE, tt.target.model().to_string(), format!("Semantic model {} in {}\nClick to query another model", tt.target.model(), tt.target.host_label()), true, Command::ChangeConnection, cx));
         } else if t.local.is_some() {
-            let n = self.wb.local.tables().len();
-            bar = bar
-                .child(self.tool("tab-local", ph::LIGHTNING, format!("Local · {n} table{}", if n == 1 { "" } else { "s" }), "Local query engine: SQL over the local tables, in-process", true, Command::ShowLocal, cx))
-                .child(self.tool("est-plan", ph::TREE_STRUCTURE, "Est. plan", "The engine's logical and physical plan of the statement (Ctrl+L)", !running, Command::EstimatedPlan, cx));
+            bar = bar.children(self.local_tools(i, cx));
         } else if t.spark.is_none() {
             match &t.conn {
                 ConnState::Connected { engine, spid, .. } => {
@@ -2421,10 +2552,10 @@ fn ratio_key(ratios: &[f32]) -> String {
 
 /// The editor toolbar's labels in the order a narrow toolbar drops them (the button, its
 /// tooltip and its accessible name stay); the rest (Run, the connection) go last.
-const TOOLBAR_DROP: [&str; 8] = ["change-connection", "run-to-file", "disconnect", "parse", "format", "est-plan", "actual-plan", "cancel"];
+const TOOLBAR_DROP: [&str; 9] = ["change-connection", "run-to-file", "disconnect", "parse", "format", "est-plan", "actual-plan", "cancel", "import-file"];
 
 /// What a narrow editor toolbar can move into its ⋯ menu, first to last.
-const TOOLBAR_MORE: [&str; 10] = ["format", "parse", "actual-plan", "est-plan", "run-to-file", "disconnect", "change-connection", "cancel", "exec-options", "toggle-results"];
+const TOOLBAR_MORE: [&str; 11] = ["format", "parse", "actual-plan", "est-plan", "run-to-file", "disconnect", "change-connection", "cancel", "exec-options", "toggle-results", "import-file"];
 
 /// One thing a narrow toolbar gives up: a label rank (TOOLBAR_DROP's index; its length is every
 /// other label) or a tool moved into ⋯ (TOOLBAR_MORE's index).
@@ -2432,16 +2563,20 @@ const TOOLBAR_MORE: [&str; 10] = ["format", "parse", "actual-plan", "est-plan", 
 enum ToolbarStep {
     Label(usize),
     Move(usize),
+    /// The words of a Local tab's notes (`toolbar_note`): what a diff compares, the file's name.
+    Info,
+    /// A diff's class chips, which become one menu.
+    Chips,
     Database,
 }
 
-/// The order a narrow toolbar gives things up: the secondary labels, then the secondary tools
+/// The order a narrow toolbar gives things up: the secondary labels and a Local tab's notes, then the secondary tools
 /// into ⋯, then the Run and connection labels, then Cancel and the right-hand buttons, then
 /// the database picker's name. Level
 /// `n` has the first `n` steps taken.
 const TOOLBAR_STEPS: [ToolbarStep; TOOLBAR_LEVELS] = {
     use ToolbarStep::*;
-    [Label(0), Label(1), Label(2), Label(3), Label(4), Label(5), Label(6), Label(7), Move(0), Move(1), Move(2), Move(3), Move(4), Move(5), Move(6), Label(8), Move(7), Move(8), Move(9), Database]
+    [Label(0), Label(1), Label(2), Label(3), Label(4), Label(5), Label(6), Info, Label(7), Label(8), Chips, Move(0), Move(1), Move(2), Move(3), Move(4), Move(5), Move(6), Move(10), Label(9), Move(7), Move(8), Move(9), Database]
 };
 
 /// Where a step comes in TOOLBAR_STEPS: it is taken at every level above this.
@@ -2464,11 +2599,14 @@ struct ToolbarBuild {
     labels: [f32; LABEL_LEVELS],
     movable: [bool; TOOLBAR_MORE.len()],
     db_label: f32,
+    /// The width of the notes' words, and what a diff's chips take beyond their menu.
+    info: f32,
+    chips: f32,
     moved: Vec<(SharedString, bool, Command)>,
 }
 
 /// Toolbar levels: nothing given up (0) to every step taken.
-const TOOLBAR_LEVELS: usize = LABEL_LEVELS + TOOLBAR_MORE.len() + 1;
+const TOOLBAR_LEVELS: usize = LABEL_LEVELS + TOOLBAR_MORE.len() + 3;
 
 impl ToolbarBuild {
     /// What the toolbar holds (a change forgets the widths measured for it), and for each level
@@ -2481,13 +2619,17 @@ impl ToolbarBuild {
             w.to_bits().hash(&mut h);
         }
         self.movable.hash(&mut h);
-        self.db_label.to_bits().hash(&mut h);
+        for w in [self.db_label, self.info, self.chips] {
+            w.to_bits().hash(&mut h);
+        }
         let mut gains = [None; TOOLBAR_LEVELS];
         for (k, g) in gains.iter_mut().enumerate() {
             *g = match TOOLBAR_STEPS[k] {
                 ToolbarStep::Label(r) => (self.labels[r] > 0.0).then_some(self.labels[r]),
                 // a tool back from ⋯ (the first one also takes the ⋯ button away)
                 ToolbarStep::Move(m) => self.movable[m].then_some(if m == 0 { 0.0 } else { TOOL_W }),
+                ToolbarStep::Info => (self.info > 0.0).then_some(self.info),
+                ToolbarStep::Chips => (self.chips > 0.0).then_some(self.chips),
                 ToolbarStep::Database => (self.db_label > 0.0).then_some(self.db_label),
             };
         }

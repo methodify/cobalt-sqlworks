@@ -281,6 +281,8 @@ pub struct EditorTab {
     pub pending_export: Option<Box<crate::ops::ExportJob>>,
     /// Open the Import Data dialog once this tab's connection is up (tree: "Import data from file…").
     pub pending_import: bool,
+    /// The file `pending_import` opens the dialog on (none: ask for one).
+    pub pending_import_file: Option<PathBuf>,
     /// Run this text instead of the editor's on the next run (Edit Data's save script, then the query again).
     pub script_override: Option<String>,
     /// An Edit Data save is running: the results it came from, to restore on failure.
@@ -723,6 +725,7 @@ impl EditorTab {
             last_run_mode: None,
             pending_export: None,
             pending_import: false,
+            pending_import_file: None,
             script_override: None,
             edit_resume: None,
             edit_reopen: None,
@@ -2209,6 +2212,7 @@ impl AppState {
                         // not replay a run that was meant for the old database
                         t.pending_run = None;
                         t.pending_import = false;
+                        t.pending_import_file = None;
                         t.conn = ConnState::Connecting;
                         let db = database.unwrap_or_default();
                         let target = default_db.clone().unwrap_or_else(|| "the server default".into());
