@@ -48,11 +48,13 @@ pub struct FeatureSettings {
     /// Browse Azure for a SQL database, and offer a firewall rule when a server refuses this
     /// computer's address.
     pub azure_discovery: bool,
+    /// Help → Send feedback: a picture of the window to mark up, and a note.
+    pub feedback: bool,
 }
 
 impl Default for FeatureSettings {
     fn default() -> Self {
-        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true, ssh_tunnels: true, azure_discovery: true }
+        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true, ssh_tunnels: true, azure_discovery: true, feedback: true }
     }
 }
 

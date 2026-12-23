@@ -27,13 +27,13 @@ lane() { # slot, then groups of scripts; a group shares one copy
     for _ in $(seq 20); do alive "$pid" || break; sleep 0.3; done
   done
 }
-lane a editor messages plan &
+lane a editor messages plan feedback &
 lane b "keys pointer dialogs ssh azure" &
 lane c results local notebook guard settings &
 wait
 
 bad=0
-for s in keys pointer dialogs ssh azure editor notebook local guard settings results messages plan; do
+for s in keys pointer dialogs ssh azure editor notebook local guard settings results messages plan feedback; do
   log="$logs/$s.log"
   grep "^FAIL" "$log"
   echo "$s: $(grep -c '^ok' "$log") ok, $(tail -1 "$log")"

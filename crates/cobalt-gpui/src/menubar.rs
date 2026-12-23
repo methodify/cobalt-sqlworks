@@ -102,7 +102,11 @@ impl CobaltView {
                 Some(ShowSettings),
             ],
         );
-        let help = menu("menu-help", "Help", vec![Some(Welcome), Some(Changelog), Some(KeyboardShortcuts), Some(CheckForUpdates), Some(About)]);
+        let mut help = vec![Some(Welcome), Some(Changelog), Some(KeyboardShortcuts), Some(SendFeedback), Some(CheckForUpdates), Some(About)];
+        if !self.wb.settings.features.feedback {
+            help.retain(|c| *c != Some(SendFeedback));
+        }
+        let help = menu("menu-help", "Help", help);
         let spark = self.spark_menu(&w);
         let palette_keys = crate::keymap::shortcut_text(&self.wb.settings, Palette);
         let search = Button::new("search-commands")

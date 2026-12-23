@@ -806,6 +806,7 @@ impl CobaltView {
             Command::PlanZoomIn => return crate::plan::zoom_active(self, 1.2, cx),
             Command::PlanZoomOut => return crate::plan::zoom_active(self, 1.0 / 1.2, cx),
             Command::PlanZoomFit => return crate::plan::zoom_active(self, 0.0, cx),
+            Command::SendFeedback => return crate::overlays::feedback::open(self, window, cx),
             // the find bar needs the keyboard too, so the shown set's is opened here
             Command::FindInResults => {
                 if let Some((i, set)) = self.active_index().and_then(|i| Some((i, self.tabs.get(&self.wb.state.tabs[i].id)?.shown?))) {

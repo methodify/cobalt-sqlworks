@@ -623,7 +623,8 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         | Command::SaveCompletionReport
         | Command::UppercaseKeywords
         | Command::FocusEditorOrResults
-        | Command::FormatDocument => return Dispatched::Front(cmd),
+        | Command::FormatDocument
+        | Command::SendFeedback => return Dispatched::Front(cmd),
     }
     Dispatched::Done
 }

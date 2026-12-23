@@ -280,7 +280,7 @@ fn items(state: &AppState, settings: &cobalt_core::Settings, query: &str) -> Vec
             }
         }
     } else {
-        for c in COMMANDS {
+        for c in COMMANDS.iter().filter(|c| c.cmd != Command::SendFeedback || settings.features.feedback) {
             let text = format!("{}: {}", c.category.label(), c.label);
             if let Some(s) = fuzzy_score(query, &text) {
                 items.push((s, Item::Command(c.cmd), text, crate::keymap::shortcut_text(settings, c.cmd)));

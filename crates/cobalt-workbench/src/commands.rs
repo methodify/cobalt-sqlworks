@@ -157,6 +157,8 @@ pub enum Command {
     Changelog,
     CheckForUpdates,
     KeyboardShortcuts,
+    /// Help → Send feedback: a picture of the window to mark up, and a note.
+    SendFeedback,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -336,6 +338,7 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::About, id: "help.about", label: "About Cobalt SQL Works", category: Category::Help, default_key: None },
     CommandInfo { cmd: Command::Changelog, id: "help.changelog", label: "What's New (Changelog)", category: Category::Help, default_key: None },
     CommandInfo { cmd: Command::KeyboardShortcuts, id: "help.shortcuts", label: "Keyboard Shortcuts", category: Category::Help, default_key: None },
+    CommandInfo { cmd: Command::SendFeedback, id: "help.feedback", label: "Send Feedback…", category: Category::Help, default_key: None },
 ];
 
 pub fn info(cmd: Command) -> &'static CommandInfo {

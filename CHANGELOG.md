@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Send feedback with a picture.** Choose **Help > Send Feedback** for a picture of the Cobalt
+  window. Draw on it, put a box around something, or cover private data with **Redact**, and add a
+  note. Then copy or save the picture, and copy the note with your Cobalt version under it. Cobalt
+  sends nothing. What you redact is removed from the picture you copy or save. On Linux and macOS,
+  take the picture with your system's tool and choose **Open picture**. To remove the command, clear
+  **Send feedback** in **Settings > Advanced > Features**.
 - **Tab accepts a completion.** When the completion list is open, **Tab** inserts the highlighted
   suggestion, as **Enter** does. With no list open, **Tab** indents as before. To indent while the
   list is open, press **Escape** first.

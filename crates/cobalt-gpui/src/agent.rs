@@ -238,6 +238,20 @@ impl CobaltView {
                             }
                         }
                     }
+                    // {path}: a PNG file as the feedback window's picture, without the file dialog
+                    "feedback_open" => match args.as_ref().and_then(|a| a.get("path")).and_then(|p| p.as_str()) {
+                        None => ActionResult::BadArgs("path is required".into()),
+                        Some(p) => {
+                            crate::overlays::feedback::read(self, p.into(), cx);
+                            ActionResult::ok()
+                        }
+                    },
+                    // {path}: the feedback window's picture with its marks, without the file dialog
+                    "feedback_save" => match args.as_ref().and_then(|a| a.get("path")).and_then(|p| p.as_str()) {
+                        None => ActionResult::BadArgs("path is required".into()),
+                        Some(p) if crate::overlays::feedback::write(self, p.into(), cx) => ActionResult::ok(),
+                        Some(_) => ActionResult::Rejected("no feedback picture".into()),
+                    },
                     "screenshot" | "paste" | "focus" | "complete" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
                     "password" => {
                         // the masked box hides its value from UI Automation, so agents answer here

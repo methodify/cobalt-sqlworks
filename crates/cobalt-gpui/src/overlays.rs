@@ -8,6 +8,7 @@
 //! scale (the theme's base font size, which sets the rem size) and key bindings changed in
 //! Settings › Keyboard.
 
+pub(crate) mod feedback;
 mod palette;
 mod settings;
 mod windows;
@@ -25,6 +26,7 @@ use gpui_kit::*;
 /// Widget state kept between frames.
 #[derive(Default)]
 pub struct State {
+    feedback: feedback::State,
     palette: palette::State,
     settings: settings::State,
     windows: windows::State,
@@ -74,6 +76,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     follow_settings(v, window, cx);
     let mut out = Vec::new();
     out.extend(windows::render(v, window, cx));
+    out.extend(feedback::render(v, window, cx));
     if let Some(el) = settings::render(v, window, cx) {
         out.push(el);
     }
