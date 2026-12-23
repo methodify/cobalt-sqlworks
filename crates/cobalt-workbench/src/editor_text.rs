@@ -20,6 +20,42 @@ pub fn completion_options(e: &cobalt_core::EditorSettings) -> cobalt_sql::Comple
 /// Where completion test cases go (`<data dir>/completion-reports`); set by the app at start-up.
 pub static REPORT_DIR: RwLock<Option<std::path::PathBuf>> = RwLock::new(None);
 
+/// A completion list as it was offered, for a test case the user saves when it was wrong.
+#[derive(Clone, Debug, Default)]
+pub struct CompletionReport {
+    pub syntax: Syntax,
+    pub database: Option<String>,
+    pub text: String,
+    /// The caret and the replaced span, in bytes of `text`.
+    pub cursor: usize,
+    pub replace: (usize, usize),
+    /// Label, inserted text, detail.
+    pub items: Vec<(String, String, Option<String>)>,
+}
+
+impl CompletionReport {
+    /// Write the report as JSON into `dir`; it maps onto a `completion.rs` unit test, with
+    /// `expected` left to fill in. Returns the file.
+    pub fn save(&self, dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+        let items: Vec<serde_json::Value> = self.items.iter().map(|(label, insert, detail)| serde_json::json!({"label": label, "insert": insert, "detail": detail})).collect();
+        let dialect = if self.syntax == Syntax::Dax { "Dax".to_string() } else { format!("{:?}", self.syntax.dialect()) };
+        let doc = serde_json::json!({
+            "cobalt": crate::update::CURRENT_VERSION,
+            "dialect": dialect,
+            "database": self.database,
+            "text": self.text,
+            "cursor": self.cursor,
+            "replace": [self.replace.0, self.replace.1],
+            "items": items,
+            "expected": "describe what you expected here",
+        });
+        std::fs::create_dir_all(dir)?;
+        let path = dir.join(format!("completion-{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")));
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap_or_default())?;
+        Ok(path)
+    }
+}
+
 /// What the editor is editing: decides highlighting, completion and statement tracking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Syntax {
@@ -104,5 +140,24 @@ impl EditorTab {
         } else {
             Syntax::Sql
         }
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn a_completion_report_is_a_json_test_case() {
+        let dir = std::env::temp_dir().join(format!("cobalt-report-{}", std::process::id()));
+        let r = CompletionReport { syntax: Syntax::Postgres, database: Some("shop".into()), text: "select é, cus".into(), cursor: 14, replace: (11, 14), items: vec![("customers".into(), "customers".into(), None)] };
+        let path = r.save(&dir).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(doc["text"], "select é, cus");
+        assert_eq!((doc["cursor"].as_u64(), doc["replace"][0].as_u64()), (Some(14), Some(11)));
+        assert_eq!(doc["items"][0]["label"], "customers");
+        assert_eq!(doc["database"], "shop");
+        assert!(doc["expected"].is_string());
     }
 }

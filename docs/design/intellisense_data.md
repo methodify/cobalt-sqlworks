@@ -84,6 +84,9 @@ that Edit Data generates is left as it is. Setting: **Ask for parameter values b
 
 ## D. Report a wrong suggestion
 
+*In the GPUI app this is a command, **Edit > Wrong Suggestions? Save a Test Case**, because
+gpui-component's list has no footer. It saves the last list offered, which has closed by then.*
+
 At the foot of the completion list, **Wrong suggestions? Save a test case** writes the text, the
 cursor, the dialect, the database, and the offered items as JSON to
 `<data dir>/completion-reports/`, and a toast shows the path. Nothing is sent anywhere. The file

@@ -609,6 +609,7 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         | Command::ToggleLineComment
         | Command::ToggleBlockComment
         | Command::TriggerCompletion
+        | Command::SaveCompletionReport
         | Command::UppercaseKeywords
         | Command::FocusEditorOrResults
         | Command::FormatDocument => return Dispatched::Front(cmd),

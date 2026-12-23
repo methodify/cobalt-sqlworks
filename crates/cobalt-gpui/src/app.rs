@@ -832,6 +832,7 @@ impl CobaltView {
             }
             // the editor's own keys do these while it has focus
             Command::TriggerCompletion => crate::completion::trigger(self, window, cx),
+            Command::SaveCompletionReport => crate::completion::save_report(self),
             Command::ToggleLineComment => {
                 let marker = if self.wb.state.tabs[i].syntax() == cobalt_workbench::editor_text::Syntax::Python { "#" } else { "--" };
                 self.edit_active(window, cx, |text, cursors| cobalt_workbench::editor_core::toggle_line_comment(text, cursors, marker));

@@ -95,6 +95,7 @@ pub enum Command {
     ToggleLineComment,
     ToggleBlockComment,
     TriggerCompletion,
+    SaveCompletionReport,
     UppercaseKeywords,
     // results
     ToggleResults,
@@ -276,6 +277,7 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::ToggleLineComment, id: "editor.toggle_comment", label: "Toggle Line Comment", category: Category::Editor, default_key: Some("Ctrl+Slash") },
     CommandInfo { cmd: Command::ToggleBlockComment, id: "editor.toggle_block_comment", label: "Toggle Block Comment", category: Category::Editor, default_key: Some("Shift+Alt+A") },
     CommandInfo { cmd: Command::TriggerCompletion, id: "editor.complete", label: "Trigger Suggest", category: Category::Editor, default_key: Some("Ctrl+Space") },
+    CommandInfo { cmd: Command::SaveCompletionReport, id: "editor.save_completion_report", label: "Wrong Suggestions? Save a Test Case", category: Category::Editor, default_key: None },
     CommandInfo { cmd: Command::UppercaseKeywords, id: "editor.uppercase_keywords", label: "Uppercase Keywords", category: Category::Editor, default_key: None },
     CommandInfo { cmd: Command::ToggleResults, id: "results.toggle", label: "Toggle Query Results", category: Category::Results, default_key: Some("Ctrl+Shift+R") },
     CommandInfo { cmd: Command::FocusEditorOrResults, id: "results.focus_toggle", label: "Toggle Focus Between Query and Results", category: Category::Results, default_key: Some("Ctrl+Shift+F") },

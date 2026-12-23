@@ -128,5 +128,13 @@ check "Tab with no list open indents" "$(text)" "x|    y"
 key '{"key":"A","ctrl":true}'; key '{"key":"Tab"}'
 check "Tab on a selection indents its lines" "$(text)" "    x|        y"
 
+# a wrong list can be saved as a test case, after the list itself has closed
+reports=target/uia-home/data/completion-reports
+rm -rf "$reports"
+key '{"key":"N","ctrl":true}'
+typ "sele"; sleep 1; key '{"key":"Escape"}'
+A command --args '{"id":"editor.save_completion_report"}' >/dev/null; sleep 0.7
+check "The last suggestions are saved as a test case" "$(python -c 'import glob,json,sys; d=[json.load(open(f,encoding="utf-8")) for f in glob.glob(sys.argv[1]+"/*.json")]; print(len(d), d[0]["text"], d[0]["cursor"], any(i["label"]=="SELECT" for i in d[0]["items"]))' "$reports")" "1 sele 4 True"
+
 echo "$fails failed"
 exit $((fails > 0))

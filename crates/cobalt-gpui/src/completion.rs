@@ -12,7 +12,7 @@
 use crate::app::CobaltView;
 use cobalt_core::TabId;
 use cobalt_sql::completion::{CompletionKind, ValueColumn};
-use cobalt_workbench::editor_text::{Syntax, COMPLETION_OPTIONS, USER_SNIPPETS};
+use cobalt_workbench::editor_text::{CompletionReport, Syntax, COMPLETION_OPTIONS, USER_SNIPPETS};
 use gpui_kit::component::input::{CompletionProvider, EditorState, Rope, RopeExt};
 use gpui_kit::*;
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit, CompletionTriggerKind, TextEdit};
@@ -65,6 +65,8 @@ struct TabData {
     /// The next request is the reopen after values came: open only for joins / values.
     data_only_next: bool,
     snippets: Vec<SnippetCandidate>,
+    /// The last list offered (or an empty one asked for with Ctrl+Space), for `save_report`.
+    last_list: Option<CompletionReport>,
 }
 
 #[derive(Default)]
@@ -97,6 +99,24 @@ pub fn trigger(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltV
     let id = v.wb.state.tabs[i].id;
     let Some(ed) = v.completion_ui.editors.get(&id).and_then(|w| w.upgrade()) else { return };
     ed.update(cx, |s, cx| s.show_completions(window, cx));
+}
+
+/// `Command::SaveCompletionReport`: write the active tab's last list to a JSON test case and say
+/// where. gpui-component's list has no footer for this, and opening a menu or the palette closes
+/// the list, so the provider keeps the last one.
+pub fn save_report(v: &mut CobaltView) {
+    use cobalt_workbench::state::ToastKind;
+    let last = v.active_index().and_then(|i| v.completion_ui.shared.borrow().tabs.get(&v.wb.state.tabs[i].id)?.last_list.clone());
+    let dir = cobalt_workbench::editor_text::REPORT_DIR.read().ok().and_then(|d| d.clone());
+    let toast = match (last, dir) {
+        (None, _) => (ToastKind::Info, "No suggestions to save yet: open the list where it goes wrong, then run this again.".to_string()),
+        (_, None) => (ToastKind::Error, "No folder for test cases.".to_string()),
+        (Some(r), Some(dir)) => match r.save(&dir) {
+            Ok(path) => (ToastKind::Success, format!("Saved a completion test case to {}", path.display())),
+            Err(e) => (ToastKind::Error, format!("Could not save the test case: {e}")),
+        },
+    };
+    v.add_toasts(vec![toast]);
 }
 
 /// Once per pump: copy what completion needs (catalogs, databases, dialect, snippets, options)
@@ -259,7 +279,18 @@ impl CompletionProvider for Provider {
         }
         let prefix_len = c.replace_end.saturating_sub(c.replace_start);
         let data = c.items.first().is_some_and(|i| matches!(i.kind, CompletionKind::Join | CompletionKind::Value | CompletionKind::Directive));
-        if c.items.is_empty() || (!force && prefix_len == 0 && !data) || (data_only && !data) {
+        let offered = !(c.items.is_empty() || (!force && prefix_len == 0 && !data) || (data_only && !data));
+        if offered || trigger.trigger_kind == CompletionTriggerKind::INVOKED && !data_only {
+            d.last_list = Some(CompletionReport {
+                syntax: d.syntax,
+                database: d.catalog.as_ref().map(|c| c.database.clone()),
+                text: text.clone(),
+                cursor,
+                replace: (c.replace_start, c.replace_end),
+                items: c.items.iter().map(|i| (i.label.clone(), i.insert.clone(), i.detail.clone())).collect(),
+            });
+        }
+        if !offered {
             return empty();
         }
         let range = lsp_types::Range { start: rope.offset_to_position(c.replace_start), end: rope.offset_to_position(c.replace_end) };

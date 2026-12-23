@@ -5,6 +5,10 @@
 - **Tab accepts a completion.** When the completion list is open, **Tab** inserts the highlighted
   suggestion, as **Enter** does. With no list open, **Tab** indents as before. To indent while the
   list is open, press **Escape** first.
+- **Report wrong suggestions again.** When the completion list offers the wrong things, choose
+  **Edit > Wrong Suggestions? Save a Test Case** (also in the command palette). Cobalt saves the
+  last list, with your query text and the cursor position, as a JSON file in its data folder.
+  Nothing is sent anywhere. The GPUI version had lost this.
 
 ## 0.19.3 — 2026-12-21
 

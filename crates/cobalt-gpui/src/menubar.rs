@@ -63,7 +63,7 @@ impl CobaltView {
         let edit = menu(
             "menu-edit",
             "Edit",
-            vec![Some(Find), Some(Replace), Some(GoToLine), None, Some(ToggleLineComment), Some(ToggleBlockComment), Some(UppercaseKeywords), Some(FormatDocument), None, Some(TriggerCompletion)],
+            vec![Some(Find), Some(Replace), Some(GoToLine), None, Some(ToggleLineComment), Some(ToggleBlockComment), Some(UppercaseKeywords), Some(FormatDocument), None, Some(TriggerCompletion), Some(SaveCompletionReport)],
         );
         let query = menu(
             "menu-query",
