@@ -23,8 +23,9 @@ in the plan viewer, the **Messages** tab, and notebooks.
   and lists every step, with its SQL and a label: safe, can fail, drops, or loses data. Cobalt drops
   nothing unless you turn on **Drop what only the database has**. Nothing changes until you choose
   **Publish**. **Open script** gives you the script to read or run yourself. If a step fails, Cobalt
-  undoes the whole publish, except where the preview says it can't. To hide the commands, clear
-  **Dacpacs** in **Settings > Advanced > Features**.
+  undoes the whole publish, except where the preview says it can't. Microsoft's SqlPackage opens the
+  files Cobalt writes, and Cobalt opens SqlPackage's. To hide the commands, clear **Dacpacs** in
+  **Settings > Advanced > Features**.
 
 ### Connections and sign-in
 
