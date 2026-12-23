@@ -2,3 +2,4 @@
 *.png binary
 *.sqlplan text eol=lf
 *.bin binary
+*.bcp binary

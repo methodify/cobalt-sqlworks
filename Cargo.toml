@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/cobalt-core",
     "crates/cobalt-local",
+    "crates/cobalt-bacpac",
     "crates/cobalt-driver",
     "crates/cobalt-sqlite",
     "crates/cobalt-duckdb",
@@ -50,6 +51,7 @@ cobalt-fabric = { path = "crates/cobalt-fabric" }
 cobalt-tabular = { path = "crates/cobalt-tabular" }
 cobalt-plan = { path = "crates/cobalt-plan" }
 cobalt-schema = { path = "crates/cobalt-schema" }
+cobalt-bacpac = { path = "crates/cobalt-bacpac" }
 cobalt-notebook = { path = "crates/cobalt-notebook" }
 cobalt-runtime = { path = "crates/cobalt-runtime" }
 cobalt-workbench = { path = "crates/cobalt-workbench" }

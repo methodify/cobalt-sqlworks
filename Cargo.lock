@@ -1641,6 +1641,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cobalt-bacpac"
+version = "0.19.3"
+dependencies = [
+ "arrow",
+ "async-trait",
+ "cobalt-core",
+ "cobalt-schema",
+ "datafusion",
+ "flate2",
+ "futures-util",
+ "parquet",
+ "thiserror 2.0.20",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "cobalt-core"
 version = "0.19.3"
 dependencies = [
@@ -1660,6 +1677,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "chrono",
+ "cobalt-bacpac",
  "cobalt-core",
  "cobalt-duckdb",
  "cobalt-schema",

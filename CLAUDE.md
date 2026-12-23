@@ -26,6 +26,7 @@ crates/cobalt-results   Arrow chunk store: spill, display cache, sort/filter vie
 crates/cobalt-sql       T-SQL lexer, batches/statements, completion, format, snippets
 crates/cobalt-plan      showplan XML -> model, layout, icons (fixtures from real SQL Server)
 crates/cobalt-schema    one model of a SQL Server schema, read from a dacpac's model.xml or from the catalog; writes dacpacs and plans a publish (docs/design/dacpac.md)
+crates/cobalt-bacpac    reads the rows of a bacpac into Arrow (docs/research/bacpac_spike.md); the app does not use it yet
 crates/cobalt-store     SQLite: connection library, history (FTS5), tab snapshots, settings TOML, ADS import
 crates/cobalt-auth      Entra PKCE loopback / device code / az CLI / service principal, keyring
 crates/cobalt-export    CSV/TSV/JSON/JSONL/XML/Markdown/Excel/Parquet/Arrow; cobalt-export-delta = delta-rs

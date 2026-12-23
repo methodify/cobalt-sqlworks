@@ -1,0 +1,24 @@
+[package]
+name = "cobalt-bacpac"
+description = "Reads the rows of a bacpac in place, as Arrow batches"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+cobalt-core.workspace = true
+cobalt-schema.workspace = true
+arrow.workspace = true
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+thiserror.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+datafusion = "53"
+futures-util.workspace = true
+parquet.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
