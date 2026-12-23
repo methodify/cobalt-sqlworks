@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Query a bacpac without importing it.** Open or drop a `.bacpac`, and it becomes a read-only
+  connection in the **Servers** tree. Queries read the rows from the file, and tables join as they
+  would in a database. The SQL is the local engine's, which accepts common T-SQL such as `TOP`,
+  `[brackets]`, and `WITH (NOLOCK)`. Two differences matter: comparing text is case-sensitive, and
+  views and procedures can be read but not run. To test a file, right-click it and choose **Check
+  file**: Cobalt reads every row and writes a report with sizes, speeds, and problems, and no names
+  or data, so you can share it. To use a table beside your other local tables, choose **Query
+  locally**. To turn this off, clear **Bacpac files** in **Settings > Advanced > Features**.
+- **More T-SQL in local queries.** `N'text'` and lock hints such as `WITH (NOLOCK)` now work in a
+  Local tab, and so does a column name with capital letters, with or without quotes.
 - **Extract and publish dacpacs.** In the **Servers** tree, right-click a database on SQL Server 2016
   or later, Azure SQL, or SQL database in Fabric. **Extract dacpac** writes the database's schema to a
   file, and tells you what the file leaves out. **Publish dacpac** compares a file with the database

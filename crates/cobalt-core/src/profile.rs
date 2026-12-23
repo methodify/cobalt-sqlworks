@@ -15,12 +15,14 @@ pub enum EngineFamily {
     DuckDb,
     /// A PostgreSQL server over the network (`server`, `port`, `database`, SQL login).
     Postgres,
+    /// A bacpac file, read in place; `server` is the path.
+    Bacpac,
 }
 
 impl EngineFamily {
     /// The engine lives in a file (`server` is its path).
     pub fn is_file(self) -> bool {
-        matches!(self, EngineFamily::Sqlite | EngineFamily::DuckDb)
+        matches!(self, EngineFamily::Sqlite | EngineFamily::DuckDb | EngineFamily::Bacpac)
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -28,16 +30,17 @@ impl EngineFamily {
             EngineFamily::Sqlite => "SQLite",
             EngineFamily::DuckDb => "DuckDB",
             EngineFamily::Postgres => "PostgreSQL",
+            EngineFamily::Bacpac => "Bacpac",
         }
     }
     /// Identifiers are quoted with `"double quotes"` (not `[brackets]`).
     pub fn double_quotes(self) -> bool {
-        matches!(self, EngineFamily::Sqlite | EngineFamily::DuckDb | EngineFamily::Postgres)
+        matches!(self, EngineFamily::Sqlite | EngineFamily::DuckDb | EngineFamily::Postgres | EngineFamily::Bacpac)
     }
     /// The default schema new tables land in when none is given.
     pub fn default_schema(self) -> &'static str {
         match self {
-            EngineFamily::Tds => "dbo",
+            EngineFamily::Tds | EngineFamily::Bacpac => "dbo",
             EngineFamily::Postgres => "public",
             EngineFamily::Sqlite | EngineFamily::DuckDb => "",
         }
@@ -105,6 +108,13 @@ impl ConnectionProfile {
     pub fn duckdb(path: impl Into<String>) -> Self {
         let mut p = Self::new(path, AuthMethod::None);
         p.engine = EngineFamily::DuckDb;
+        p
+    }
+
+    /// A connection to a bacpac file, read in place.
+    pub fn bacpac(path: impl Into<String>) -> Self {
+        let mut p = Self::new(path, AuthMethod::None);
+        p.engine = EngineFamily::Bacpac;
         p
     }
 

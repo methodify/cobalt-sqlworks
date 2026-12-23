@@ -927,6 +927,7 @@ fn import_keeps_the_engine() {
     let profiles = [
         ConnectionProfile::sqlite("C:/data/a.sqlite"),
         ConnectionProfile::duckdb("C:/data/b.duckdb"),
+        ConnectionProfile::bacpac("C:/data/c.bacpac"),
         ConnectionProfile::postgres("localhost", None, "postgres"),
     ];
     for p in &profiles {

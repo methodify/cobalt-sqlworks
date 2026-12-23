@@ -1,6 +1,7 @@
 //! T-SQL sugar for the local engine: the handful of habits a SQL Server person brings to a
 //! PostgreSQL-flavoured dialect, rewritten before the engine sees the text and reported back
 //! so nothing is silent. Deliberately small: `[name]` → `"name"`, `SELECT TOP (n)` → `LIMIT n`,
+//! `N'text'` → `'text'`, `WITH (NOLOCK)` → nothing,
 //! `ISNULL(` → `COALESCE(`, `GETDATE()` / `SYSDATETIME()` → `now()`, `LEN(` → `length(`.
 //! Everything inside string literals and comments is left alone.
 
@@ -14,12 +15,17 @@ pub fn rewrite(statement: &str) -> (String, Vec<String>) {
 /// becomes that name, quoted.
 pub fn rewrite_with(statement: &str, known: &[String]) -> (String, Vec<String>) {
     let mut notes = Vec::new();
-    let text = brackets(statement, &mut notes);
+    let text = unicode_literals(statement);
+    let text = hints(&text, &mut notes);
+    let text = brackets(&text, &mut notes);
     let text = functions(&text, &mut notes);
     let text = top(&text, &mut notes);
     let text = names(&text, known, &mut notes);
     (text, notes)
 }
+
+/// How the note about a name in another case ends.
+pub(crate) const ANY_CASE: &str = "(names are case-insensitive)";
 
 /// Words the name pass leaves alone even when a column is called the same.
 const RESERVED: &[&str] = &[
@@ -27,56 +33,55 @@ const RESERVED: &[&str] = &[
 ];
 
 fn names(text: &str, known: &[String], notes: &mut Vec<String>) -> String {
-    let known: Vec<&String> = known.iter().filter(|n| n.chars().any(|c| c.is_ascii_uppercase())).collect();
-    if known.is_empty() {
+    let known: Vec<(&String, String)> = known.iter().map(|n| (n, n.to_lowercase())).collect();
+    if known.iter().all(|(n, l)| *n == l) {
         return text.to_string();
     }
+    let find = |word: &str| {
+        let lower = word.to_lowercase();
+        let mut m = known.iter().filter(|(_, l)| *l == lower).map(|(k, _)| *k);
+        let first = m.next()?;
+        match m.next() {
+            None => Some(first),
+            Some(second) => [first, second].into_iter().chain(m).find(|k| *k == word),
+        }
+    };
+    let quoted = |k: &str| format!("\"{}\"", k.replace('"', "\"\""));
     let mut out = String::with_capacity(text.len());
     for (is_code, seg) in segments(text) {
         if !is_code {
-            out.push_str(&seg);
+            let inner = seg.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map(|s| s.replace("\"\"", "\""));
+            match inner.as_ref().and_then(|w| find(w)).filter(|k| Some(*k) != inner.as_ref()) {
+                Some(k) => {
+                    notes.push(format!("{seg} → \"{k}\" {ANY_CASE}"));
+                    out.push_str(&quoted(k));
+                }
+                None => out.push_str(&seg),
+            }
             continue;
         }
-        let b = seg.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
-            let c = b[i];
-            if c.is_ascii_alphabetic() || c == b'_' {
-                let start = i;
-                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
-                    i += 1;
-                }
-                let word = &seg[start..i];
-                let next = seg[i..].trim_start().chars().next();
-                let lower = word.to_ascii_lowercase();
-                let hit = if next == Some('(') || RESERVED.contains(&lower.as_str()) || known.iter().any(|k| *k == word) {
-                    None
-                } else {
-                    let mut m = known.iter().filter(|k| k.eq_ignore_ascii_case(word));
-                    match (m.next(), m.next()) {
-                        (Some(k), None) => Some(k),
-                        _ => None,
+        let mut rest = seg.as_str();
+        while let Some(c) = rest.chars().next() {
+            let end = |f: fn(char) -> bool| rest.find(|c| !f(c)).unwrap_or(rest.len());
+            if c.is_alphabetic() || c == '_' {
+                let (word, after) = rest.split_at(end(|c| c.is_alphanumeric() || "_$#@".contains(c)));
+                // after a dot, `Date` is a name and not the type
+                let keyword = !out.trim_end().ends_with('.') && RESERVED.contains(&word.to_ascii_lowercase().as_str());
+                match find(word).filter(|_| !keyword && !after.trim_start().starts_with('(')) {
+                    // the engine reads a bare name in lower case
+                    Some(k) if k != word => {
+                        out.push_str(&quoted(k));
+                        notes.push(format!("{word} → \"{k}\" {ANY_CASE}"));
                     }
-                };
-                match hit {
-                    Some(k) => {
-                        out.push('"');
-                        out.push_str(&k.replace('"', "\"\""));
-                        out.push('"');
-                        notes.push(format!("{word} → \"{k}\" (names are case-insensitive)"));
-                    }
-                    None => out.push_str(word),
+                    Some(k) if k.to_lowercase() != *k => out.push_str(&quoted(k)),
+                    _ => out.push_str(word),
                 }
-            } else if c.is_ascii_digit() {
-                // a number (digits, dots, exponents): copied through, never a name
-                let start = i;
-                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'.') {
-                    i += 1;
-                }
-                out.push_str(&seg[start..i]);
+                rest = after;
             } else {
-                out.push(c as char);
-                i += 1;
+                // a number (digits, dots, exponents) is never a name
+                let n = if c.is_ascii_digit() { end(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') } else { c.len_utf8() };
+                out.push_str(&rest[..n]);
+                rest = &rest[n..];
             }
         }
     }
@@ -139,6 +144,52 @@ fn segments(text: &str) -> Vec<(bool, String)> {
     }
     flush(&mut code, &mut out);
     out
+}
+
+/// `N'text'` is `'text'` here: all text is Unicode.
+fn unicode_literals(text: &str) -> String {
+    let mut segs = segments(text);
+    for i in 1..segs.len() {
+        if segs[i].0 || !segs[i].1.starts_with('\'') || !segs[i - 1].0 {
+            continue;
+        }
+        let before = &mut segs[i - 1].1;
+        if before.ends_with(['N', 'n']) && !before[..before.len() - 1].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+            before.pop();
+        }
+    }
+    rebuild(segs)
+}
+
+/// `WITH (NOLOCK)` and the other hints about locks go: nothing here takes a lock.
+fn hints(text: &str, notes: &mut Vec<String>) -> String {
+    const HINTS: &[&str] = &["nolock", "readuncommitted", "readcommitted", "readpast", "rowlock", "paglock", "tablock", "tablockx", "updlock", "xlock", "holdlock", "serializable", "repeatableread", "snapshot", "nowait"];
+    let mut n = 0;
+    let segs = segments(text)
+        .into_iter()
+        .map(|(code, mut s)| {
+            let mut from = 0;
+            while code {
+                let lower = s.to_ascii_lowercase();
+                let Some(open) = lower[from..].find('(').map(|p| p + from) else { break };
+                let Some(close) = lower[open..].find(')').map(|p| p + open) else { break };
+                from = open + 1;
+                if !lower[open + 1..close].split(',').all(|h| HINTS.contains(&h.trim())) {
+                    continue;
+                }
+                let before = lower[..open].trim_end();
+                let start = before.strip_suffix("with").filter(|b| !b.ends_with(|c: char| c.is_alphanumeric() || c == '_')).map_or(open, str::len);
+                s.replace_range(start..close + 1, "");
+                from = start;
+                n += 1;
+            }
+            (code, s)
+        })
+        .collect();
+    if n > 0 {
+        notes.push(format!("lock hints removed ({n})"));
+    }
+    rebuild(segs)
 }
 
 fn rebuild(segs: Vec<(bool, String)>) -> String {
@@ -320,13 +371,20 @@ mod tests {
     fn names_are_case_insensitive() {
         let known = vec!["countryOrRegion".to_string(), "holidayName".to_string(), "lower".to_string()];
         let (t, n) = rewrite_with("SELECT countryorregion, COUNT(*) FROM publicholidays WHERE HolidayName = 'x' AND date > '2020-01-01' GROUP BY CountryOrRegion, countryOrRegion", &known);
-        assert_eq!(t, "SELECT \"countryOrRegion\", COUNT(*) FROM publicholidays WHERE \"holidayName\" = 'x' AND date > '2020-01-01' GROUP BY \"countryOrRegion\", countryOrRegion");
+        assert_eq!(t, "SELECT \"countryOrRegion\", COUNT(*) FROM publicholidays WHERE \"holidayName\" = 'x' AND date > '2020-01-01' GROUP BY \"countryOrRegion\", \"countryOrRegion\"");
         assert_eq!(n.len(), 3);
         // a function call, a literal and a comment stay
         let (t, _) = rewrite_with("SELECT holidayname('a') -- countryorregion
 , 'countryorregion', 12.5e3", &known);
         assert_eq!(t, "SELECT holidayname('a') -- countryorregion
 , 'countryorregion', 12.5e3");
+    }
+
+    #[test]
+    fn names_of_a_server() {
+        let known: Vec<String> = ["Date", "OrderID", "OrderId", "Größe", "Amount"].map(str::to_string).into();
+        let sql = |s| rewrite_with(s, &known).0;
+        assert_eq!(sql("SELECT o.date, CAST(o . Date AS Date), OrderID, orderid, größe, [amount], 'ü', ü FROM o"), "SELECT o.\"Date\", CAST(o . \"Date\" AS Date), \"OrderID\", orderid, \"Größe\", \"Amount\", 'ü', ü FROM o");
     }
 
     #[test]
@@ -346,6 +404,13 @@ mod tests {
         let (s, n) = rewrite("SELECT TOP 3 x FROM t LIMIT 2");
         assert_eq!(s, "SELECT x FROM t LIMIT 2");
         assert_eq!(n, vec!["TOP 3 removed (the statement has a LIMIT)"]);
+    }
+
+    #[test]
+    fn lock_hints_and_unicode_literals() {
+        let (s, n) = rewrite("SELECT * FROM a WITH (NOLOCK) JOIN b (nolock, readpast) ON a.x = b.x WHERE t = N'don''t' AND ion='(nolock)' AND f(x) > 1 -- WITH (NOLOCK)");
+        assert_eq!(s, "SELECT * FROM a  JOIN b  ON a.x = b.x WHERE t = 'don''t' AND ion='(nolock)' AND f(x) > 1 -- WITH (NOLOCK)");
+        assert_eq!(n, ["lock hints removed (2)"]);
     }
 
     #[test]

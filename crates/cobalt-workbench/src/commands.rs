@@ -312,7 +312,7 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::OpenCellViewer, id: "results.cell_viewer", label: "Open Cell in Viewer", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::ClearFilters, id: "results.clear_filters", label: "Clear All Filters and Sorts", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::OpenPlanFile, id: "plan.open", label: "Open Execution Plan File…", category: Category::Plan, default_key: None },
-    CommandInfo { cmd: Command::OpenSqliteDatabase, id: "file.open_sqlite", label: "Open Database File… (SQLite, DuckDB)", category: Category::File, default_key: None },
+    CommandInfo { cmd: Command::OpenSqliteDatabase, id: "file.open_sqlite", label: "Open Database File… (SQLite, DuckDB, Bacpac)", category: Category::File, default_key: None },
     CommandInfo { cmd: Command::NewSqliteDatabase, id: "file.new_sqlite", label: "New SQLite Database…", category: Category::File, default_key: None },
     CommandInfo { cmd: Command::NewDuckDbDatabase, id: "file.new_duckdb", label: "New DuckDB Database…", category: Category::File, default_key: None },
     CommandInfo { cmd: Command::SavePlanFile, id: "plan.save", label: "Save Execution Plan As…", category: Category::Plan, default_key: None },

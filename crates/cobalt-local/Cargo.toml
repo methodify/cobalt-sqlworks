@@ -13,6 +13,11 @@ cobalt-core = { path = "../cobalt-core" }
 cobalt-results = { path = "../cobalt-results" }
 cobalt-sqlite = { path = "../cobalt-sqlite" }
 cobalt-duckdb = { path = "../cobalt-duckdb" }
+cobalt-bacpac.workspace = true
+cobalt-driver.workspace = true
+cobalt-schema.workspace = true
+cobalt-sql.workspace = true
+chrono.workspace = true
 datafusion = "53"
 arrow.workspace = true
 tokio.workspace = true
@@ -20,7 +25,12 @@ futures-util.workspace = true
 async-trait.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 deltalake = { workspace = true, features = ["datafusion"] }
 url = "2"
+
+[dev-dependencies]
+zip.workspace = true
+tempfile.workspace = true

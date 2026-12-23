@@ -405,6 +405,7 @@ fn database(state: &AppState, p: &ConnectionProfile, db: &DatabaseInfo, engine: 
         EngineFamily::Sqlite => EngineKind::Sqlite.capabilities(),
         EngineFamily::DuckDb => EngineKind::DuckDb.capabilities(),
         EngineFamily::Postgres => EngineKind::Postgres.capabilities(),
+        EngineFamily::Bacpac => EngineKind::Bacpac.capabilities(),
         EngineFamily::Tds => EngineKind::SqlServer.capabilities(),
     });
     let gbs = group_by_schema && caps.schemas;

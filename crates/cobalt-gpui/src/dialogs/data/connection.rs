@@ -11,7 +11,7 @@ use crate::kit::{self, ph};
 use cobalt_core::{ApplicationIntent, AuthMethod, Color, Encrypt, SshAuth};
 use cobalt_workbench::state::{ConnState, ConnectPurpose, ConnectionDialog};
 
-const ENGINE_LABELS: [&str; 4] = ["SQL Server, Azure SQL, Fabric", "SQLite database file", "DuckDB database file", "PostgreSQL"];
+const ENGINE_LABELS: [&str; 5] = ["SQL Server, Azure SQL, Fabric", "SQLite database file", "DuckDB database file", "PostgreSQL", "Bacpac file (read-only)"];
 const ENCRYPT: [(Encrypt, &str); 3] = [(Encrypt::Strict, "Strict (TDS 8)"), (Encrypt::Mandatory, "Mandatory"), (Encrypt::Optional, "Optional")];
 const INTENT: [(ApplicationIntent, &str); 2] = [(ApplicationIntent::ReadWrite, "ReadWrite"), (ApplicationIntent::ReadOnly, "ReadOnly")];
 
@@ -24,7 +24,7 @@ fn edit(v: &mut CobaltView, f: impl FnOnce(&mut ConnectionDialog)) {
 /// The engine picked from the list (as the egui combo's click handler).
 fn set_engine(d: &mut ConnectionDialog, i: usize) {
     d.engine_index = i;
-    if i == 1 || i == 2 {
+    if matches!(i, 1 | 2 | 4) {
         d.auth_index = 7;
     } else if i == 3 {
         d.auth_index = 0;
@@ -76,15 +76,18 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     ui.open(format!("conn:{:?}", d.profile.id));
 
     // ---- the text boxes (only the visible ones), synced with the dialog ----
-    let file_db = d.engine_index == 1 || d.engine_index == 2;
-    let duck = d.engine_index == 2;
+    let file_db = matches!(d.engine_index, 1 | 2 | 4);
     let postgres = d.engine_index == 3;
     let networked = d.engine_index == 0 || postgres;
     if postgres {
         d.auth_index = 0;
     }
     let server_ph = if file_db {
-        if duck { "C:\\path\\to\\file.duckdb" } else { "C:\\path\\to\\file.sqlite" }
+        match d.engine_index {
+            2 => "C:\\path\\to\\file.duckdb",
+            4 => "C:\\path\\to\\file.bacpac",
+            _ => "C:\\path\\to\\file.sqlite",
+        }
     } else if postgres {
         "host or host:port"
     } else {
@@ -160,7 +163,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let mut form = v_flex().w(px(450.)).gap_1();
     form = form.child(row(
         "Engine",
-        combo("conn-engine", "Engine", ENGINE_LABELS[d.engine_index.min(3)], ENGINE_LABELS.iter().enumerate().map(|(i, l)| (l.to_string(), i == d.engine_index)).collect(), 300., |v, i, _, _| edit(v, |d| set_engine(d, i)), cx),
+        combo("conn-engine", "Engine", ENGINE_LABELS[d.engine_index.min(4)], ENGINE_LABELS.iter().enumerate().map(|(i, l)| (l.to_string(), i == d.engine_index)).collect(), 300., |v, i, _, _| edit(v, |d| set_engine(d, i)), cx),
     ));
     if file_db {
         form = form.child(row(
@@ -169,7 +172,8 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                 pick_path(cx, false, |v, p| edit(v, |d| d.profile.server = p.to_string_lossy().to_string()));
             }, cx)),
         ));
-        form = form.child(row(
+        let writes = d.engine_index != 4;
+        form = form.when(writes, |form| form.child(row(
             "",
             h_flex()
                 .gap_4()
@@ -183,8 +187,8 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                         d.profile.options.create_if_missing = c;
                     }
                 }, cx)),
-        ));
-        let text = ops::file_database_note(duck, &duck_root);
+        )));
+        let text = ops::file_database_note(d.engine_index, &duck_root);
         form = form.child(note(text, cx));
     }
     if networked {

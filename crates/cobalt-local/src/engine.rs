@@ -38,6 +38,8 @@ pub enum TableSource {
     Sqlite { path: PathBuf, table: String },
     /// A table or view in a DuckDB database file, read through DuckDB on every scan.
     DuckDb { path: PathBuf, table: String },
+    /// A table of a bacpac (`schema.name`), read from the file on every scan.
+    Bacpac { path: PathBuf, table: String },
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -395,6 +397,29 @@ impl Engine {
         Ok(info)
     }
 
+    /// Register a table of a bacpac as a local table, read from the file on every scan (projected
+    /// columns only). It also becomes `_`.
+    pub async fn register_bacpac(&self, name: &str, path: &Path, schema: &str, table: &str) -> Result<TableInfo, String> {
+        let p = path.to_path_buf();
+        let file = tokio::task::spawn_blocking(move || crate::bacpac::Mounted::open(&p)).await.map_err(|e| e.to_string())??;
+        let i = file.find(schema, table).ok_or_else(|| format!("{schema}.{table}: no such table in {}", path.display()))?;
+        if let Some(p) = &file.file.tables[i].problem {
+            return Err(format!("Cobalt can't read the rows of {schema}.{table}: {p}"));
+        }
+        let _ = self.ctx.deregister_table(name);
+        let provider = Arc::new(file.table(i));
+        self.ctx.register_table(name, provider.clone()).map_err(|e| e.to_string())?;
+        let _ = self.ctx.deregister_table(LATEST);
+        let _ = self.ctx.register_table(LATEST, provider);
+        let info = TableInfo { name: name.to_string(), source: TableSource::Bacpac { path: path.to_path_buf(), table: format!("{schema}.{table}") }, columns: file.columns(i), rows: 0, rows_known: false, live: false, memory_bytes: None, file_bytes: Some(file.file.tables[i].size()) };
+        let mut r = self.registry.lock();
+        r.tables.insert(name.to_string(), Entry { info: info.clone(), rs: None });
+        r.latest = Some(name.to_string());
+        drop(r);
+        self.bump();
+        Ok(info)
+    }
+
     /// Register a file as a table: Parquet, CSV / TSV / delimited text (header and delimiter
     /// sniffed), JSON lines, Arrow IPC, or a Delta folder (through delta-rs). It also becomes `_`.
     pub async fn register_file(&self, name: &str, path: &Path) -> Result<TableInfo, String> {
@@ -640,7 +665,7 @@ fn sniff_delimiter(path: &Path) -> Option<u8> {
 }
 
 /// DataFusion's error text without the enum wrapper.
-fn friendly(e: String) -> String {
+pub(crate) fn friendly(e: String) -> String {
     let e = e.trim();
     for prefix in ["Error during planning: ", "SQL error: ", "Schema error: ", "Execution error: ", "Arrow error: ", "External error: "] {
         if let Some(rest) = e.strip_prefix(prefix) {

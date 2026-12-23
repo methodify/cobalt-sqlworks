@@ -11,6 +11,7 @@
 //! - `.ipynb`, a Fabric `notebook-content.py`: a notebook; any other `.py`: a PySpark notebook
 //!   with the file as its first cell.
 //! - `.cobalt-dash.json`, `.cobalt-explore.json`: a dashboard, an Explore.
+//! - A `.bacpac`: a read-only connection to the file.
 //! - `.csv .tsv .txt .parquet .arrow .feather .ipc .xlsx .jsonl` and JSON arrays: the Import
 //!   dialog on the active tab's connection.
 //! - A Cobalt connections export (`cobalt-connections.json`): Import connections; an Azure
@@ -63,6 +64,8 @@ pub enum DropAction {
     SqliteDb,
     /// A DuckDB database file (by header): a connection.
     DuckDb,
+    /// A bacpac: a read-only connection.
+    Bacpac,
     Connections,
     AdsSettings,
     DeltaFolder,
@@ -86,6 +89,7 @@ impl DropAction {
             DropAction::LocalTable => "Open as a local table (query it here; Import into a connection from the tab)".into(),
             DropAction::SqliteDb => "Open as a SQLite database (a connection in the Servers tree)".into(),
             DropAction::DuckDb => "Open as a DuckDB database (a connection in the Servers tree)".into(),
+            DropAction::Bacpac => "Open the bacpac read-only (a connection in the Servers tree; nothing is imported)".into(),
             DropAction::Connections => "Import the connections".into(),
             DropAction::AdsSettings => "Import connections from Azure Data Studio settings".into(),
             DropAction::DeltaFolder => "Open the Delta table as a local table".into(),
@@ -147,6 +151,7 @@ pub fn classify_shallow(path: &Path) -> DropAction {
         "py" => return if path.file_name().map(|n| n.eq_ignore_ascii_case("notebook-content.py")).unwrap_or(false) { DropAction::Notebook } else { DropAction::PythonNotebook },
         e if DATA_EXTS.contains(&e) => return DropAction::LocalTable,
         e if BOOK_EXTS.contains(&e) => return DropAction::Import,
+        "bacpac" if cobalt_local::bacpac::is_bacpac_file(path) => return DropAction::Bacpac,
         "sqlite" | "sqlite3" | "db" | "db3" | "duckdb" | "ddb" => {}
         _ => return DropAction::Unsupported,
     }
@@ -189,6 +194,9 @@ pub fn classify(path: &Path) -> DropAction {
     }
     if cobalt_driver::sqlite::is_sqlite_file(path) {
         return DropAction::SqliteDb;
+    }
+    if cobalt_local::bacpac::is_bacpac_file(path) {
+        return DropAction::Bacpac;
     }
     let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
     match ext.as_str() {
@@ -337,7 +345,7 @@ pub fn drop_files(state: &mut AppState, cx: &Ctx, paths: &[PathBuf]) -> usize {
             DropAction::Dashboard => crate::dashboard::open_path(state, cx, path.clone()),
             DropAction::Explore => crate::exploreq::open_path(state, cx, path).is_some(),
             DropAction::SqliteDb => crate::ops::open_sqlite_database(state, cx, path, false).is_some(),
-            DropAction::DuckDb => crate::ops::open_file_database(state, cx, path, false, Some(cobalt_core::EngineFamily::DuckDb)).is_some(),
+            DropAction::DuckDb | DropAction::Bacpac => crate::ops::open_file_database(state, cx, path, false, Some(cobalt_core::EngineFamily::DuckDb)).is_some(),
             DropAction::LocalTable => match crate::localq::open_file_table(state, cx, path) {
                 Ok(_) => true,
                 Err(e) => {

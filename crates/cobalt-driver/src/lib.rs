@@ -279,6 +279,8 @@ pub struct MultiDriver {
     pub sqlite: std::sync::Arc<dyn Driver>,
     pub duckdb: std::sync::Arc<dyn Driver>,
     pub postgres: std::sync::Arc<dyn Driver>,
+    /// `cobalt_local::bacpac`: it needs the local engine.
+    pub bacpac: std::sync::Arc<dyn Driver>,
     /// Reads the keychain, for the SSH password or passphrase a profile refers to.
     pub secrets: SecretLookup,
 }
@@ -306,6 +308,7 @@ impl Driver for MultiDriver {
             cobalt_core::EngineFamily::Sqlite => self.sqlite.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::DuckDb => self.duckdb.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::Postgres => self.postgres.connect(profile, creds, role).await,
+            cobalt_core::EngineFamily::Bacpac => self.bacpac.connect(profile, creds, role).await,
         }
     }
 }

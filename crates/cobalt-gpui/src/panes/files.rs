@@ -131,7 +131,7 @@ fn dir_children(fs: &mut FilesState, theme: &Theme, dir: &Path, depth: usize, fi
                 }
             }
             FileKind::Drop(DropAction::Import) => menu.push(Menu::item("Import into a table…", act({ let p = p.clone(); move || FilesAction::Import(p.clone()) })).tip("The import dialog on the active connection: a new table or an existing one")),
-            FileKind::Drop(DropAction::SqliteDb | DropAction::DuckDb) => menu.push(Menu::item("Open as a connection", open(false)).tip("A connection in the Servers tree and a query tab on it")),
+            FileKind::Drop(DropAction::SqliteDb | DropAction::DuckDb | DropAction::Bacpac) => menu.push(Menu::item("Open as a connection", open(false)).tip("A connection in the Servers tree and a query tab on it")),
             FileKind::Drop(DropAction::Notebook) => menu.push(Menu::item("Open the notebook", open(false))),
             FileKind::Drop(DropAction::PythonNotebook) => menu.push(Menu::item("Open as a PySpark notebook", open(false)).tip("One cell holding the file")),
             FileKind::Drop(DropAction::Plan) => menu.push(Menu::item("Open the plan", open(false))),
@@ -167,6 +167,7 @@ fn open_hint(kind: &FileKind) -> &'static str {
         FileKind::Drop(DropAction::DeltaFolder) => "Click: the Delta table as a local table in a Local tab.",
         FileKind::Drop(DropAction::SqliteDb) => "Click: a SQLite connection in the Servers tree and a query tab on it.",
         FileKind::Drop(DropAction::DuckDb) => "Click: a DuckDB connection in the Servers tree and a query tab on it.",
+        FileKind::Drop(DropAction::Bacpac) => "Click: a read-only connection in the Servers tree and a query tab on it. Nothing is imported.",
         FileKind::Drop(DropAction::Notebook) => "Click: the notebook editor.",
         FileKind::Drop(DropAction::PythonNotebook) => "Click: a PySpark notebook with the file as one cell.",
         FileKind::Drop(DropAction::Plan) => "Click: the plan viewer.",

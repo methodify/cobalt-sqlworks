@@ -9,10 +9,12 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+chrono.workspace = true
 cobalt-core.workspace = true
 cobalt-schema.workspace = true
 arrow.workspace = true
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+serde_json.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 

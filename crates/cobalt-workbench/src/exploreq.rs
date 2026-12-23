@@ -89,8 +89,9 @@ pub fn catalog_from_columns(name: &str, cols: &[ColumnInfo]) -> ModelCatalog {
     ModelCatalog { name: name.to_string(), description: None, tables: vec![Table { name: name.to_string(), hidden: false, storage_mode: None, description: None, expression: None, columns, measures: Vec::new(), hierarchies: Vec::new() }], relationships: Vec::new(), calculation_groups: Vec::new(), expressions_hidden: false }
 }
 
+/// DuckDB, or a bacpac, whose SQL is close to DuckDB's.
 fn state_engine_is_duckdb(p: &Option<cobalt_core::ConnectionProfile>) -> bool {
-    p.as_ref().map(|p| p.engine == cobalt_core::EngineFamily::DuckDb).unwrap_or(false)
+    p.as_ref().map(|p| matches!(p.engine, cobalt_core::EngineFamily::DuckDb | cobalt_core::EngineFamily::Bacpac)).unwrap_or(false)
 }
 
 fn bracket(s: &str) -> String {

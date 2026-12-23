@@ -23,7 +23,7 @@ fn icon_of(t: &TableInfo) -> &'static str {
         }
         TableSource::Scratch { .. } => ph::ARCHIVE,
         TableSource::OneLake { .. } => ph::CLOUD,
-        TableSource::Sqlite { .. } | TableSource::DuckDb { .. } => ph::FILE_SQL,
+        TableSource::Sqlite { .. } | TableSource::DuckDb { .. } | TableSource::Bacpac { .. } => ph::FILE_SQL,
         TableSource::Statement => ph::CODE,
     }
 }

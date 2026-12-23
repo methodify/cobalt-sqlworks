@@ -12,6 +12,11 @@ const DAYS_0001_TO_1970: i64 = 719_162;
 const DAYS_1900_TO_1970: i64 = 25_567;
 /// A row that is longer makes the buffer grow.
 const BUFFER: usize = 1 << 18;
+/// A batch ends after so many bytes of rows, however few rows that is: rows of a wide table are
+/// large, and every thread has a few batches at a time.
+const BATCH: u64 = 4 << 20;
+/// How many rows show which layout the file has.
+const PROBE: usize = 1000;
 
 pub struct PartReader<R> {
     from: R,
@@ -22,6 +27,7 @@ pub struct PartReader<R> {
     before: u64,
     done: bool,
     columns: Vec<DataColumn>,
+    probed: bool,
     wanted: Vec<Option<usize>>,
     schema: SchemaRef,
     rows: usize,
@@ -45,11 +51,19 @@ impl<R: Read> PartReader<R> {
             Some(p) => Arc::new(table.schema.project(p)?),
             None => table.schema.clone(),
         };
-        Ok(PartReader { from, buf: vec![0; BUFFER], start: 0, end: 0, before: 0, done: false, columns: table.columns.clone(), wanted, schema, rows: rows.max(1) })
+        Ok(PartReader { from, buf: vec![0; BUFFER], start: 0, end: 0, before: 0, done: false, columns: table.columns.clone(), probed: false, wanted, schema, rows: rows.max(1) })
     }
 
     pub fn schema(&self) -> &SchemaRef {
         &self.schema
+    }
+
+    /// How the first rows turned out to be written: whether `rowversion` columns are in the data, and
+    /// whether `char` that takes no NULL has a length before it. `None` where nothing shows it.
+    pub fn found(&self) -> (Option<bool>, Option<bool>) {
+        let of = |f: fn(&DataColumn) -> bool| self.columns.iter().find(|c| self.probed && f(c)).map(|c| c.layout);
+        let char = of(|c| matches!(c.sql_type, SqlType::Char { .. }) && !c.nullable);
+        (of(|c| c.sql_type == SqlType::Timestamp).map(|l| l != Layout::Missing), char.map(|l| l == Layout::Prefixed(2)))
     }
 
     fn fill(&mut self) -> Result<()> {
@@ -72,6 +86,71 @@ impl<R: Read> PartReader<R> {
         Ok(())
     }
 
+    /// Two things about the format depend on what wrote the file, and `model.xml` doesn't say:
+    /// whether `rowversion` columns are in the data, and whether `char` that takes no NULL has a
+    /// length before it. The first rows make sense only one way.
+    fn probe(&mut self) {
+        self.probed = true;
+        let version = self.columns.iter().any(|c| c.sql_type == SqlType::Timestamp);
+        let char = self.columns.iter().any(|c| matches!((&c.sql_type, c.layout), (SqlType::Char { .. }, Layout::Fixed(_))));
+        if !version && !char {
+            return;
+        }
+        let mut best: Option<(usize, Vec<DataColumn>)> = None;
+        for no_version in [false, true] {
+            for prefix in [false, true] {
+                if no_version && !version || prefix && !char {
+                    continue;
+                }
+                let mut columns = self.columns.clone();
+                for c in &mut columns {
+                    match (&c.sql_type, c.layout) {
+                        (SqlType::Timestamp, _) if no_version => c.layout = Layout::Missing,
+                        (SqlType::Char { .. }, Layout::Fixed(_)) if prefix => c.layout = Layout::Prefixed(2),
+                        _ => {}
+                    }
+                }
+                let (rows, sound) = self.sound(&columns);
+                if sound {
+                    self.columns = columns;
+                    return;
+                }
+                if best.as_ref().is_none_or(|b| rows > b.0) {
+                    best = Some((rows, columns));
+                }
+            }
+        }
+        self.columns = best.unwrap().1;
+    }
+
+    /// How many of the first rows can be read this way, and whether nothing was wrong with them.
+    fn sound(&self, columns: &[DataColumn]) -> (usize, bool) {
+        let buf = &self.buf[..self.end];
+        let mut at = vec![None; columns.len()];
+        let mut p = self.start;
+        for n in 0..PROBE {
+            if p == self.end {
+                return (n, true);
+            }
+            match row(columns, buf, p, &mut at) {
+                Ok(next) => {
+                    let odd = columns.iter().zip(&at).any(|(c, v)| match (v, &c.sql_type) {
+                        (None, _) => !c.nullable && c.layout != Layout::Missing,
+                        (Some((a, _)), SqlType::Decimal { scale, .. } | SqlType::Numeric { scale, .. }) => buf[a + 1] != *scale || buf[a + 2] > 1,
+                        _ => false,
+                    });
+                    if odd {
+                        return (n, false);
+                    }
+                    p = next;
+                }
+                Err(Stop::More) => return (n, !self.done),
+                Err(Stop::Bad(..)) => return (n, false),
+            }
+        }
+        (PROBE, true)
+    }
+
     /// The next batch, or `None` after the last row. The batch of a projection of no columns still
     /// has its number of rows.
     pub fn next_batch(&mut self) -> Result<Option<RecordBatch>> {
@@ -79,12 +158,16 @@ impl<R: Read> PartReader<R> {
         // where each value of a row is; a row goes in when all of it is there
         let mut at: Vec<Option<(usize, usize)>> = vec![None; self.columns.len()];
         let mut n = 0;
-        while n < self.rows {
+        let from = self.before + self.start as u64;
+        while n < self.rows && self.before + self.start as u64 - from < BATCH {
             if self.start == self.end {
                 if self.done {
                     break;
                 }
                 self.fill()?;
+                if !self.probed {
+                    self.probe();
+                }
                 continue;
             }
             match row(&self.columns, &self.buf[..self.end], self.start, &mut at) {
@@ -92,15 +175,15 @@ impl<R: Read> PartReader<R> {
                     for (c, w) in self.wanted.iter().enumerate() {
                         if let Some(w) = w {
                             let ok = out[*w].push(at[c].map(|(a, b)| &self.buf[a..b]));
-                            ok.map_err(|what| Error::Row { column: self.columns[c].name.clone(), what, at: self.before + self.start as u64 })?;
+                            ok.map_err(|what| Error::Row { column: self.columns[c].name.clone(), of: self.columns[c].sql_type.clone(), what, at: self.before + self.start as u64 })?;
                         }
                     }
                     self.start = next;
                     n += 1;
                 }
                 Err(Stop::More) if !self.done => self.fill()?,
-                Err(Stop::More) => return Err(Error::Row { column: self.columns[0].name.clone(), what: "the last row is cut off", at: self.before + self.start as u64 }),
-                Err(Stop::Bad(c, what)) => return Err(Error::Row { column: self.columns[c].name.clone(), what, at: self.before + self.start as u64 }),
+                Err(Stop::More) => return Err(Error::Row { column: self.columns[0].name.clone(), of: self.columns[0].sql_type.clone(), what: "the last row is cut off", at: self.before + self.start as u64 }),
+                Err(Stop::Bad(c, what)) => return Err(Error::Row { column: self.columns[c].name.clone(), of: self.columns[c].sql_type.clone(), what, at: self.before + self.start as u64 }),
             }
         }
         if n == 0 {
@@ -137,11 +220,15 @@ fn row(columns: &[DataColumn], buf: &[u8], start: usize, at: &mut [Option<(usize
                     at[i] = None;
                     continue;
                 };
-                // no value of SQL Server's is longer: the row was misread before this
-                if n > i32::MAX as u64 {
+                let l = c.lengths;
+                if n > l.max as u64 || n < l.min as u64 || l.even && n % 2 != 0 {
                     return Err(Stop::Bad(i, "a length that can't be"));
                 }
                 n as usize
+            }
+            Layout::Missing => {
+                at[i] = None;
+                continue;
             }
             Layout::Variant => {
                 let b = buf.get(p..p + 4).ok_or(Stop::More)?;
@@ -188,8 +275,6 @@ enum Builder {
     Offset(TimestampMicrosecondBuilder),
     Wide(StringBuilder, String),
     WideLarge(LargeStringBuilder, String),
-    Text(StringBuilder),
-    TextLarge(LargeStringBuilder),
     Bytes(BinaryBuilder),
     BytesLarge(LargeBinaryBuilder),
     Guid(StringBuilder),
@@ -219,12 +304,30 @@ fn wide(b: &[u8], to: &mut String) {
     }
 }
 
-/// Text that isn't UTF-16. No bacpac at hand has any, so its code page is assumed.
+/// Text of one byte a character, which only a `sql_variant` has here. Its code page is assumed to
+/// be the Western one.
 fn narrow(b: &[u8]) -> std::borrow::Cow<'_, str> {
     match std::str::from_utf8(b) {
         Ok(s) => s.into(),
         Err(_) => b.iter().map(|x| *x as char).collect::<String>().into(),
     }
+}
+
+/// In ten-thousandths; the high half comes first.
+fn money(b: &[u8]) -> Result<i128, &'static str> {
+    let b: [u8; 8] = array(b)?;
+    Ok(((i32::from_le_bytes(b[..4].try_into().unwrap()) as i64) << 32 | u32::from_le_bytes(b[4..].try_into().unwrap()) as i64) as i128)
+}
+
+/// `datetime` and `smalldatetime`, in milliseconds since 1970.
+fn datetime(b: &[u8]) -> Result<i64, &'static str> {
+    if b.len() == 4 {
+        let (d, m) = (u16::from_le_bytes([b[0], b[1]]) as i64, u16::from_le_bytes([b[2], b[3]]) as i64);
+        return Ok((d - DAYS_1900_TO_1970) * 86_400_000 + m * 60_000);
+    }
+    let b: [u8; 8] = array(b)?;
+    let (d, t) = (i32::from_le_bytes(b[..4].try_into().unwrap()) as i64, u32::from_le_bytes(b[4..].try_into().unwrap()) as i64);
+    Ok((d - DAYS_1900_TO_1970) * 86_400_000 + (t * 10 + 1) / 3)
 }
 
 fn decimal(b: &[u8]) -> Result<(u8, i128), &'static str> {
@@ -258,10 +361,8 @@ impl Builder {
             S::DateTime | S::SmallDateTime => Builder::DateTime(TimestampMillisecondBuilder::with_capacity(rows)),
             S::DateTime2 { .. } => Builder::DateTime2(TimestampMicrosecondBuilder::with_capacity(rows)),
             S::DateTimeOffset { .. } => Builder::Offset(TimestampMicrosecondBuilder::with_capacity(rows).with_data_type(t.arrow_type())),
-            S::NChar { .. } | S::NVarChar { len: Some(_) } => Builder::Wide(StringBuilder::new(), String::new()),
-            S::NVarChar { len: None } | S::NText | S::Xml => Builder::WideLarge(LargeStringBuilder::new(), String::new()),
-            S::Char { .. } | S::VarChar { len: Some(_) } => Builder::Text(StringBuilder::new()),
-            S::VarChar { len: None } | S::Text => Builder::TextLarge(LargeStringBuilder::new()),
+            S::Char { .. } | S::VarChar { len: Some(_) } | S::NChar { .. } | S::NVarChar { len: Some(_) } => Builder::Wide(StringBuilder::new(), String::new()),
+            S::VarChar { len: None } | S::Text | S::NVarChar { len: None } | S::NText | S::Xml => Builder::WideLarge(LargeStringBuilder::new(), String::new()),
             S::UniqueIdentifier => Builder::Guid(StringBuilder::new()),
             S::SqlVariant => Builder::Variant(StringBuilder::new()),
             S::Binary { .. } | S::VarBinary { len: Some(_) } | S::Timestamp => Builder::Bytes(BinaryBuilder::new()),
@@ -296,21 +397,11 @@ impl Builder {
             Builder::Money(b) => put!(b, |x| match x.len() {
                 4 => i32::from_le_bytes(array(x)?) as i128,
                 // the high half comes first
-                _ => {
-                    let x: [u8; 8] = array(x)?;
-                    ((i32::from_le_bytes(x[..4].try_into().unwrap()) as i64) << 32 | u32::from_le_bytes(x[4..].try_into().unwrap()) as i64) as i128
-                }
+                _ => money(x)?,
             }),
             Builder::Date(b) => put!(b, |x| days(&array::<3>(x)?) as i32),
             Builder::Time(b) => put!(b, |x| ticks(&array::<5>(x)?) * 100),
-            Builder::DateTime(b) => put!(b, |x| if x.len() == 4 {
-                let (d, m) = (u16::from_le_bytes([x[0], x[1]]) as i64, u16::from_le_bytes([x[2], x[3]]) as i64);
-                (d - DAYS_1900_TO_1970) * 86_400_000 + m * 60_000
-            } else {
-                let x: [u8; 8] = array(x)?;
-                let (d, t) = (i32::from_le_bytes(x[..4].try_into().unwrap()) as i64, u32::from_le_bytes(x[4..].try_into().unwrap()) as i64);
-                (d - DAYS_1900_TO_1970) * 86_400_000 + (t * 10 + 1) / 3
-            }),
+            Builder::DateTime(b) => put!(b, |x| datetime(x)?),
             // the offset is minutes, and the time before it is UTC
             Builder::DateTime2(b) => put!(b, |x| {
                 let x: [u8; 8] = array(x)?;
@@ -328,8 +419,6 @@ impl Builder {
                 wide(x, s);
                 s.as_str()
             }),
-            Builder::Text(b) => put!(b, |x| narrow(x)),
-            Builder::TextLarge(b) => put!(b, |x| narrow(x)),
             Builder::Bytes(b) => put!(b, |x| x),
             Builder::BytesLarge(b) => put!(b, |x| x),
             Builder::Guid(b) => put!(b, |x| guid(x)?),
@@ -352,12 +441,22 @@ impl Builder {
             Builder::Time(mut b) => Arc::new(b.finish()),
             Builder::DateTime(mut b) => Arc::new(b.finish()),
             Builder::DateTime2(mut b) | Builder::Offset(mut b) => Arc::new(b.finish()),
-            Builder::Wide(mut b, _) | Builder::Text(mut b) | Builder::Guid(mut b) | Builder::Variant(mut b) => Arc::new(b.finish()),
-            Builder::WideLarge(mut b, _) | Builder::TextLarge(mut b) => Arc::new(b.finish()),
+            Builder::Wide(mut b, _) | Builder::Guid(mut b) | Builder::Variant(mut b) => Arc::new(b.finish()),
+            Builder::WideLarge(mut b, _) => Arc::new(b.finish()),
             Builder::Bytes(mut b) => Arc::new(b.finish()),
             Builder::BytesLarge(mut b) => Arc::new(b.finish()),
         }
     }
+}
+
+fn moment(micros: i64, format: &str) -> String {
+    chrono::DateTime::from_timestamp_micros(micros).map(|t| t.format(format).to_string()).unwrap_or_default()
+}
+
+fn scaled(n: i128, scale: usize) -> String {
+    let digits = format!("{:0>1$}", n.unsigned_abs(), scale + 1);
+    let (whole, part) = digits.split_at(digits.len() - scale);
+    format!("{}{whole}{}{part}", if n < 0 { "-" } else { "" }, if scale > 0 { "." } else { "" })
 }
 
 /// The type's TDS number, how many bytes say more about it, those bytes, then the value.
@@ -379,7 +478,28 @@ fn variant(b: &[u8]) -> Result<String, &'static str> {
             s
         }
         0xa7 | 0xaf => narrow(v).into_owned(),
-        // the rest are left as their bytes: enough for a spike, not for a feature
+        0x28 => moment(days(&array::<3>(v)?) * 86_400_000_000, "%Y-%m-%d"),
+        0x29 => moment(ticks(&array::<5>(v)?) / 10, "%H:%M:%S%.f"),
+        0x2a => {
+            let v: [u8; 8] = array(v)?;
+            moment(days(&v[5..]) * 86_400_000_000 + ticks(&v) / 10, "%Y-%m-%d %H:%M:%S%.f")
+        }
+        0x2b => {
+            let v: [u8; 10] = array(v)?;
+            let offset = i16::from_le_bytes([v[8], v[9]]) as i64;
+            let local = days(&v[5..]) * 86_400_000_000 + ticks(&v) / 10 + offset * 60_000_000;
+            format!("{} {}{:02}:{:02}", moment(local, "%Y-%m-%d %H:%M:%S%.f"), if offset < 0 { '-' } else { '+' }, offset.abs() / 60, offset.abs() % 60)
+        }
+        0x3a | 0x3d => moment(datetime(v)? * 1000, "%Y-%m-%d %H:%M:%S%.f"),
+        0x3c => scaled(money(v)?, 4),
+        0x7a => scaled(i32::from_le_bytes(array(v)?) as i128, 4),
+        // the scale is the second byte about the type; the value starts with its sign
+        0x6a | 0x6c => {
+            let v: [u8; 17] = array(v)?;
+            let n = u128::from_le_bytes(v[1..].try_into().unwrap()) as i128;
+            scaled(if v[0] == 1 { n } else { -n }, *b.get(3).ok_or(bad)? as usize)
+        }
+        0xa5 | 0xad => format!("0x{}", v.iter().map(|x| format!("{x:02X}")).collect::<String>()),
         _ => format!("0x{kind:02X}:{}", v.iter().map(|x| format!("{x:02X}")).collect::<String>()),
     })
 }

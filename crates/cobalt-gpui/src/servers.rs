@@ -208,7 +208,7 @@ pub fn render(v: &mut CobaltView, _window: &mut Window, cx: &mut Context<CobaltV
                     cx.notify();
                 })))
                 .child(tool("new-group", ph::FOLDER_PLUS, "New server group", "New server group").on_click(cx.listener(|v, _, window, cx| v.tree_actions(vec![TreeAction::NewGroup], window, cx))))
-                .child(tool("open-sqlite", ph::FILE_SQL, "open sqlite database", "Open a database file (SQLite or DuckDB) as a connection…").on_click(cx.listener(|v, _, window, cx| v.tree_actions(vec![TreeAction::OpenSqlite], window, cx))))
+                .child(tool("open-sqlite", ph::FILE_SQL, "open sqlite database", "Open a database file (SQLite, DuckDB, or a bacpac) as a connection…").on_click(cx.listener(|v, _, window, cx| v.tree_actions(vec![TreeAction::OpenSqlite], window, cx))))
                 .child(tool("new-connection", ph::PLUS, "New connection", "New connection (Ctrl+Shift+N)").on_click(cx.listener(|v, _, window, cx| v.tree_actions(vec![TreeAction::NewConnection { group: None }], window, cx)))),
         );
     v_flex()

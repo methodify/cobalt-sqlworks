@@ -474,11 +474,15 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
             ActionResult::ok()
         }
         "add_profile" => {
-            // engine: "sqlite" | "duckdb" with a `path` makes a file connection (read_only?, create?)
+            // engine: "sqlite" | "duckdb" | "bacpac" with a `path` makes a file connection (read_only?, create?)
             let engine = arg_str(args, "engine");
-            if matches!(engine.as_deref(), Some("sqlite") | Some("duckdb")) {
+            if matches!(engine.as_deref(), Some("sqlite" | "duckdb" | "bacpac")) {
                 let Some(path) = arg_str(args, "path").or_else(|| arg_str(args, "server")) else { return ActionResult::BadArgs("path is required".into()) };
-                let mut p = if engine.as_deref() == Some("duckdb") { ConnectionProfile::duckdb(path) } else { ConnectionProfile::sqlite(path) };
+                let mut p = match engine.as_deref() {
+                    Some("duckdb") => ConnectionProfile::duckdb(path),
+                    Some("bacpac") => ConnectionProfile::bacpac(path),
+                    _ => ConnectionProfile::sqlite(path),
+                };
                 p.name = arg_str(args, "name");
                 p.options.read_only = args.and_then(|a| a.get("read_only")).and_then(|v| v.as_bool()).unwrap_or(false);
                 p.options.create_if_missing = args.and_then(|a| a.get("create")).and_then(|v| v.as_bool()).unwrap_or(false);

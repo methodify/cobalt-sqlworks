@@ -124,6 +124,8 @@ pub enum TreeAction {
     CopyToDuckDb { profile: ProfileId, obj: ObjectRef },
     /// A table of a SQLite file connection as a local table, with a Local tab over it.
     LocalQuerySqlite { profile: ProfileId, obj: ObjectRef },
+    /// Read every row of a bacpac, for a report.
+    CheckBacpac(ProfileId),
     /// Edit Data: a query over the table with its key, the grid editable.
     EditData { profile: ProfileId, obj: ObjectRef },
     /// Delete and recreate the built-in scratch database.
@@ -293,6 +295,7 @@ impl FileKind {
                 DropAction::LocalTable => crate::drop::data_label(&ext),
                 DropAction::SqliteDb => "SQLite database",
                 DropAction::DuckDb => "DuckDB database",
+                DropAction::Bacpac => "bacpac",
                 DropAction::Connections => "connections",
                 DropAction::AdsSettings => "ADS settings",
                 DropAction::DeltaFolder => "Delta table",
@@ -315,7 +318,7 @@ impl FileKind {
                 DropAction::Explore => icons::ROWS,
                 DropAction::Import => icons::MICROSOFT_EXCEL_LOGO,
                 DropAction::LocalTable => icons::TABLE,
-                DropAction::SqliteDb | DropAction::DuckDb => icons::DATABASE,
+                DropAction::SqliteDb | DropAction::DuckDb | DropAction::Bacpac => icons::DATABASE,
                 DropAction::Connections | DropAction::AdsSettings => icons::PLUGS,
                 DropAction::DeltaFolder => icons::FOLDER_OPEN,
                 DropAction::Folder => icons::FOLDER_SIMPLE,

@@ -1,6 +1,6 @@
 # Spike: read and mount a bacpac
 
-*Measured 2026-12-23 (w-24a1), for Slate 8. The code is `crates/cobalt-bacpac`; nothing in the app uses it yet.*
+*Measured 2026-12-23 (w-24a1), for Slate 8. The code is `crates/cobalt-bacpac`. The app uses it since w-ff11: see `docs/design/bacpac.md`.*
 
 ## Answer
 
@@ -25,14 +25,14 @@ Columnstore indexes, partitions, and memory-optimized tables appear only in `mod
 
 ## Encoding
 
-Taken from the format files that `bcp -n` writes for a table of every type, then checked against the bacpacs.
+Taken from the format files that `bcp` writes for a table of every type, then checked against the bacpacs. The rows are "Unicode native" (`bcp -N`): all text is UTF-16, including `char` and `varchar`, so code pages don't matter.
 
 | Type | Length before the value | Value |
 |---|---|---|
 | Integers, `float`, `real`, `money`, dates and times, `NOT NULL` | none | fixed size |
 | The same, nullable | 1 byte, `0xFF` is NULL | fixed size |
 | `bit`, `decimal`, `numeric`, `uniqueidentifier` | 1 byte, always | `decimal` is 19 bytes: precision, scale, sign, 16 bytes little-endian |
-| `char(n) NOT NULL` | none | n bytes |
+| `char(n) NOT NULL` | none | n characters, 2n bytes |
 | `char(n)` nullable, `varchar(n)`, `nchar`, `nvarchar(n)`, `binary`, `varbinary(n)`, `rowversion` | 2 bytes | |
 | `text`, `ntext`, `image` | 4 bytes | |
 | `(max)` types, `xml`, `geography`, `geometry`, `hierarchyid` | 8 bytes | spatial values are SQL Server's own bytes |
@@ -40,6 +40,7 @@ Taken from the format files that `bcp -n` writes for a table of every type, then
 
 - `date` is 3 bytes, `time` 5, `datetime2` 8, and `datetimeoffset` 10 (UTC and an offset in minutes). Times are always in units of 100 ns, whatever the column's scale.
 - `money` has its high half first.
+- Text inside a `sql_variant` is an exception: `varchar` there keeps its code page.
 - `bcp` gives the wrong length for a `time`, `datetime2`, or `datetimeoffset` inside a `sql_variant` when the scale is below 7. The reader uses the real size.
 
 ## Is it correct?
@@ -130,8 +131,9 @@ This is an extrapolation, not a measurement. At the 200-column table's rates and
 
 ## Not known
 
-- How a bacpac stores `char` and `varchar` text in code pages other than UTF-8. No sample has any, and `bcp` on Linux converts the text. This matters for European and Asian databases, so test it before release.
-- Whether `rowversion` columns are in the data, and how DacFx writes `sql_variant`. The tests cover only what `bcp` writes.
+- How a real bacpac holds `char` and `varchar`. No Microsoft sample has any. That they are UTF-16 comes from an open source reader ([bac-tract](https://github.com/gsiems/bac-tract)) and from what `bcp -N` writes. The same reader has seen `char NOT NULL` with a length before it, so Cobalt tries both.
+- Whether `rowversion` columns are in the data. Cobalt tries both here too.
+- How DacFx writes `sql_variant`. The tests cover only what `bcp` writes.
 - `json`, `vector`, sparse columns, column sets, and other CLR types.
 - A real D365 file: its parts, its model, and its total size.
 

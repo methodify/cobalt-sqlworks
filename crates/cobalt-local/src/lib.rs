@@ -2,6 +2,7 @@
 //! tabs (`provider`), files and Delta folders (slice B), scratch and lakehouse tables (slice D).
 //! Design: `docs/design/local_query.md`.
 
+pub mod bacpac;
 pub mod diff;
 pub mod engine;
 pub mod explore;

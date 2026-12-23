@@ -315,6 +315,27 @@ pub fn open_duckdb_table(state: &mut AppState, cx: &Ctx, path: &std::path::Path,
     Ok(i)
 }
 
+/// A table of a bacpac as a local table (read from the file on every scan), with a Local tab over
+/// it. Returns the tab index.
+pub fn open_bacpac_table(state: &mut AppState, cx: &Ctx, path: &std::path::Path, obj: &cobalt_core::ObjectRef) -> Result<usize, String> {
+    let table = format!("{}.{}", obj.schema, obj.name);
+    let existing = cx.local.tables().into_iter().find(|t| matches!(&t.source, TableSource::Bacpac { path: p, table: t } if p == path && *t == table)).map(|t| t.name);
+    let name = existing.unwrap_or_else(|| {
+        let base = Some(cobalt_local::sanitize_name(&obj.name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "table".into());
+        std::iter::once(base.clone()).chain((2..).map(|n| format!("{base}_{n}"))).find(|n| !cx.local.has_table(n)).unwrap_or(base)
+    });
+    let engine = Arc::clone(cx.local);
+    let (p, n, o) = (path.to_path_buf(), name.clone(), obj.clone());
+    cx.session.handle().block_on(async move { engine.register_bacpac(&n, &p, &o.schema, &o.name).await })?;
+    let i = new_tab(state, cx, Some(format!("SELECT *\nFROM {}\nLIMIT 1000", quote(&name))));
+    state.tabs[i].title = format!("{} · local", obj.name);
+    state.tabs[i].custom_title = true;
+    state.active_tab = Some(i);
+    refresh_all_catalogs(state, cx);
+    run(state, cx, i, RunMode::All);
+    Ok(i)
+}
+
 /// A file (Parquet, CSV, JSON lines, Arrow) or a Delta folder as a local table, with a Local
 /// tab over it (`SELECT * FROM <name> LIMIT 1000`, run). Returns the tab index.
 pub fn open_file_table(state: &mut AppState, cx: &Ctx, path: &std::path::Path) -> Result<usize, String> {
@@ -806,7 +827,7 @@ pub fn local_group(t: &cobalt_local::TableInfo) -> usize {
         TableSource::File { .. } => 1,
         TableSource::Scratch { .. } => 2,
         TableSource::OneLake { .. } => 3,
-        TableSource::Sqlite { .. } | TableSource::DuckDb { .. } => 4,
+        TableSource::Sqlite { .. } | TableSource::DuckDb { .. } | TableSource::Bacpac { .. } => 4,
         TableSource::Statement => 5,
     }
 }
@@ -824,7 +845,7 @@ pub fn local_source_text(t: &cobalt_local::TableInfo) -> String {
         TableSource::File { path } => path.display().to_string(),
         TableSource::Scratch { path } => format!("scratch table, {}", path.display()),
         TableSource::OneLake { url } => url.clone(),
-        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } => format!("{table} in {}", path.display()),
+        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } | TableSource::Bacpac { path, table } => format!("{table} in {}", path.display()),
         TableSource::Statement => "made by a statement in a Local tab".to_string(),
     }
 }
@@ -857,7 +878,7 @@ pub fn local_tree_detail(t: &cobalt_local::TableInfo) -> String {
         TableSource::Statement => "made by a statement".to_string(),
         TableSource::Scratch { .. } => "scratch (kept across sessions)".to_string(),
         TableSource::OneLake { .. } => "OneLake".to_string(),
-        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } => format!("{table} in {}", file_name(path)),
+        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } | TableSource::Bacpac { path, table } => format!("{table} in {}", file_name(path)),
     };
     let rows = if t.rows_known { format!("{} rows", crate::state::fmt_count(t.rows as u64)) } else { "rows on scan".to_string() };
     format!("{rows} · {} cols · {src}{}", t.columns.len(), if t.live { " · arriving" } else { "" })
@@ -871,7 +892,7 @@ pub fn local_welcome_line(t: &cobalt_local::TableInfo) -> String {
         TableSource::Statement => "made by a statement".to_string(),
         TableSource::Scratch { .. } => "scratch, kept across sessions".to_string(),
         TableSource::OneLake { url } => format!("OneLake {url}"),
-        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } => format!("{table} in {}", path.display()),
+        TableSource::Sqlite { path, table } | TableSource::DuckDb { path, table } | TableSource::Bacpac { path, table } => format!("{table} in {}", path.display()),
     };
     let rows = if t.rows_known { format!("{} rows", crate::state::fmt_count(t.rows as u64)) } else { "rows on scan".to_string() };
     format!("{}   {rows} · {} columns · {src}", t.name, t.columns.len())
@@ -882,7 +903,7 @@ pub fn local_forget_label(t: &cobalt_local::TableInfo) -> &'static str {
     match t.source {
         TableSource::Scratch { .. } => "Delete the scratch table…",
         TableSource::Result { .. } => "Forget (the tab keeps its results)",
-        TableSource::File { .. } | TableSource::OneLake { .. } | TableSource::Sqlite { .. } | TableSource::DuckDb { .. } => "Forget (the data stays where it is)",
+        TableSource::File { .. } | TableSource::OneLake { .. } | TableSource::Sqlite { .. } | TableSource::DuckDb { .. } | TableSource::Bacpac { .. } => "Forget (the data stays where it is)",
         TableSource::Statement => "Drop",
     }
 }
@@ -895,7 +916,7 @@ pub fn local_forget_prompt(name: &str, info: Option<&cobalt_local::TableInfo>) -
         Some(TableSource::Result { title, .. }) => (forget, format!("{name} is forgotten; the tab {title} keeps its results and the table comes back the next time that tab runs.")),
         Some(TableSource::File { path }) => (forget, format!("{name} is forgotten; the file stays:\n{}", path.display())),
         Some(TableSource::OneLake { .. }) => (forget, format!("{name} is forgotten; nothing changes in the lakehouse.")),
-        Some(TableSource::Sqlite { path, table }) | Some(TableSource::DuckDb { path, table }) => (forget, format!("{name} is forgotten; {table} stays in\n{}", path.display())),
+        Some(TableSource::Sqlite { path, table }) | Some(TableSource::DuckDb { path, table }) | Some(TableSource::Bacpac { path, table }) => (forget, format!("{name} is forgotten; {table} stays in\n{}", path.display())),
         Some(TableSource::Statement) => ("Drop the table?".to_string(), format!("{name} was made by a statement and is dropped.")),
         None => (forget, format!("{name} is no longer listed.")),
     }

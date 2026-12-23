@@ -325,6 +325,7 @@ pub fn open_connection_dialog_from(state: &mut AppState, cx: &Ctx, profile: Conn
         cobalt_core::EngineFamily::Sqlite => 1,
         cobalt_core::EngineFamily::DuckDb => 2,
         cobalt_core::EngineFamily::Postgres => 3,
+        cobalt_core::EngineFamily::Bacpac => 4,
         cobalt_core::EngineFamily::Tds => 0,
     };
     let ssh = profile.options.ssh.clone().unwrap_or_default();
@@ -406,8 +407,10 @@ pub fn apply_dialog_connection_string(d: &mut ConnectionDialog) {
 
 /// The note under a file database's path in the connection dialog (DuckDB says whether its
 /// engine is installed under `local_data_dir`).
-pub fn file_database_note(duckdb: bool, local_data_dir: &std::path::Path) -> String {
-    if duckdb {
+pub fn file_database_note(engine_index: usize, local_data_dir: &std::path::Path) -> String {
+    if engine_index == 4 {
+        "Queries read the rows from the file. Nothing is imported, and the file doesn't change.".to_string()
+    } else if engine_index == 2 {
         let installed = cobalt_duckdb::is_installed(local_data_dir);
         format!(
             "No server, port or sign-in: the file is the database. {}",
@@ -439,6 +442,7 @@ fn engine_of(d: &ConnectionDialog) -> cobalt_core::EngineFamily {
         1 => cobalt_core::EngineFamily::Sqlite,
         2 => cobalt_core::EngineFamily::DuckDb,
         3 => cobalt_core::EngineFamily::Postgres,
+        4 => cobalt_core::EngineFamily::Bacpac,
         _ => cobalt_core::EngineFamily::Tds,
     }
 }
@@ -516,8 +520,12 @@ pub fn save_connection_dialog(state: &mut AppState, cx: &Ctx) -> Option<Connecti
         d.auth_index = 7;
         p.port = None;
         p.database = None;
+        let bacpac = p.engine == cobalt_core::EngineFamily::Bacpac;
+        if bacpac {
+            p.options.create_if_missing = false;
+        }
         if !p.options.create_if_missing && !std::path::Path::new(&p.server).exists() {
-            d.error = Some((format!("{} does not exist (tick Create if missing to make a new database).", p.server), None));
+            d.error = Some((format!("{} does not exist{}.", p.server, if bacpac { "" } else { " (tick Create if missing to make a new database)" }), None));
             return None;
         }
     }
@@ -726,8 +734,14 @@ pub fn open_file_database(state: &mut AppState, cx: &Ctx, path: &std::path::Path
             cobalt_core::EngineFamily::DuckDb
         } else if cobalt_driver::sqlite::is_sqlite_file(&canon) {
             cobalt_core::EngineFamily::Sqlite
+        } else if cobalt_local::bacpac::is_bacpac_file(&canon) {
+            if !cx.settings.features.bacpac {
+                cx.toast(ToastKind::Info, "Bacpac files are turned off (Settings › Advanced › Features).");
+                return None;
+            }
+            cobalt_core::EngineFamily::Bacpac
         } else {
-            cx.toast(ToastKind::Error, format!("{} is not a SQLite or DuckDB database", path.display()));
+            cx.toast(ToastKind::Error, format!("{} is not a SQLite or DuckDB database, or a bacpac", path.display()));
             return None;
         }
     } else {
@@ -737,7 +751,11 @@ pub fn open_file_database(state: &mut AppState, cx: &Ctx, path: &std::path::Path
     let id = match existing {
         Some(id) => id,
         None => {
-            let mut p = if engine == cobalt_core::EngineFamily::DuckDb { ConnectionProfile::duckdb(path_text) } else { ConnectionProfile::sqlite(path_text) };
+            let mut p = match engine {
+                cobalt_core::EngineFamily::DuckDb => ConnectionProfile::duckdb(path_text),
+                cobalt_core::EngineFamily::Bacpac => ConnectionProfile::bacpac(path_text),
+                _ => ConnectionProfile::sqlite(path_text),
+            };
             p.options.create_if_missing = create;
             if let Err(e) = cx.store.upsert_profile(&p) {
                 cx.toast(ToastKind::Error, format!("Could not save the connection: {e}"));
@@ -751,7 +769,7 @@ pub fn open_file_database(state: &mut AppState, cx: &Ctx, path: &std::path::Path
 }
 
 /// *Open SQLite database…* / *New SQLite database…*: the file picker, then `open_sqlite_database`.
-/// The file picker for a database file: any SQLite or DuckDB file to open, or a new file of
+/// The file picker for a database file: any SQLite or DuckDB file, or a bacpac, to open, or a new file of
 /// `engine` to create.
 pub fn pick_file_database(state: &mut AppState, cx: &Ctx, create: bool, engine: Option<cobalt_core::EngineFamily>) {
     let duck = engine == Some(cobalt_core::EngineFamily::DuckDb);
@@ -760,13 +778,16 @@ pub fn pick_file_database(state: &mut AppState, cx: &Ctx, create: bool, engine: 
     } else if create {
         rfd::FileDialog::new().add_filter("SQLite databases", &["sqlite", "db", "sqlite3", "db3"]).add_filter("All files", &["*"])
     } else {
-        rfd::FileDialog::new().add_filter("Database files (SQLite, DuckDB)", &["sqlite", "db", "sqlite3", "db3", "duckdb", "ddb"]).add_filter("All files", &["*"])
+        rfd::FileDialog::new().add_filter("Database files (SQLite, DuckDB, bacpac)", &["sqlite", "db", "sqlite3", "db3", "duckdb", "ddb", "bacpac"]).add_filter("All files", &["*"])
     };
     let path = if create { dialog.set_file_name(if duck { "new.duckdb" } else { "new.sqlite" }).save_file() } else { dialog.pick_file() };
     if let Some(p) = path {
         open_file_database(state, cx, &p, create, engine);
     }
 }
+
+/// What a bacpac's **Check file** runs.
+const CHECK_FILE: &str = "-- Reads every row of every table. The report on the Messages tab has no names\n-- or data from the file, so you can share it.\nCHECK FILE";
 
 /// Where the DuckDB library is installed (the app's local data folder).
 pub fn duckdb_root(cx: &Ctx) -> PathBuf {
@@ -778,8 +799,8 @@ pub fn duckdb_root(cx: &Ctx) -> PathBuf {
 pub fn quoted_object(profile: Option<&ConnectionProfile>, obj: &cobalt_core::ObjectRef) -> String {
     if profile.map(|p| p.engine.double_quotes()).unwrap_or(false) {
         let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-        let pg = profile.map(|p| p.engine == cobalt_core::EngineFamily::Postgres).unwrap_or(false);
-        if obj.schema.is_empty() || (!pg && obj.schema == "main") || profile.map(|p| !matches!(p.engine, cobalt_core::EngineFamily::DuckDb | cobalt_core::EngineFamily::Postgres)).unwrap_or(true) {
+        let pg = profile.map(|p| matches!(p.engine, cobalt_core::EngineFamily::Postgres | cobalt_core::EngineFamily::Bacpac)).unwrap_or(false);
+        if obj.schema.is_empty() || (!pg && obj.schema == "main") || profile.map(|p| p.engine == cobalt_core::EngineFamily::Sqlite).unwrap_or(true) {
             q(&obj.name)
         } else {
             format!("{}.{}", q(&obj.schema), q(&obj.name))
@@ -1375,12 +1396,20 @@ pub fn tree_action(state: &mut AppState, cx: &Ctx, action: TreeAction) {
         TreeAction::CopyToDuckDb { profile, obj } => table_to_file(state, cx, profile, &obj, "duckdb"),
         TreeAction::EditData { profile, obj } => crate::editq::open_table(state, cx, profile, &obj),
         TreeAction::LocalQuerySqlite { profile, obj } => {
-            if let Some((path, duck)) = state.library.profile(profile).map(|p| (PathBuf::from(&p.server), p.engine == cobalt_core::EngineFamily::DuckDb)) {
-                let r = if duck { crate::localq::open_duckdb_table(state, cx, &path, &obj) } else { crate::localq::open_sqlite_table(state, cx, &path, &obj.name) };
+            if let Some((path, engine)) = state.library.profile(profile).map(|p| (PathBuf::from(&p.server), p.engine)) {
+                let r = match engine {
+                    cobalt_core::EngineFamily::DuckDb => crate::localq::open_duckdb_table(state, cx, &path, &obj),
+                    cobalt_core::EngineFamily::Bacpac => crate::localq::open_bacpac_table(state, cx, &path, &obj),
+                    _ => crate::localq::open_sqlite_table(state, cx, &path, &obj.name),
+                };
                 if let Err(e) = r {
                     cx.toast(ToastKind::Error, e);
                 }
             }
+        }
+        TreeAction::CheckBacpac(id) => {
+            let i = new_query_tab(state, cx, Some(id), None, Some(("Check file".into(), CHECK_FILE.into())), true);
+            state.active_tab = Some(i);
         }
         TreeAction::ConnectServer(id) => {
             if let Some(p) = state.library.profile(id).cloned() {
@@ -1545,6 +1574,9 @@ pub fn tree_action(state: &mut AppState, cx: &Ctx, action: TreeAction) {
             let n = cx.settings.execution.select_top_n;
             let cols = state.library.servers.get(&profile).and_then(|s| s.db_nodes.get(&obj.database)).and_then(|d| d.columns.get(&obj.object_id.unwrap_or(0))).and_then(|l| l.get()).cloned();
             let file = state.library.profile(profile).map(|p| p.engine.double_quotes()).unwrap_or(false);
+            // a bacpac has no values for computed columns
+            let bacpac = state.library.profile(profile).is_some_and(|p| p.engine == cobalt_core::EngineFamily::Bacpac);
+            let cols = cols.map(|c| c.into_iter().filter(|c| !bacpac || !c.is_computed).collect::<Vec<_>>());
             let target = quoted_object(state.library.profile(profile), &obj);
             let sql = if file {
                 let qc = |c: &str| format!("\"{}\"", c.replace('"', "\"\""));
@@ -2103,10 +2135,10 @@ pub fn open_file(state: &mut AppState, cx: &Ctx, path: Option<PathBuf>) {
     let path = match path {
         Some(p) => p,
         None => match rfd::FileDialog::new()
-            .add_filter("Everything Cobalt opens", &["sql", "ipynb", "py", "sqlplan", "csv", "tsv", "txt", "parquet", "pq", "arrow", "feather", "ipc", "jsonl", "ndjson", "json", "xlsx", "xlsm", "xls", "sqlite", "db", "duckdb", "dax", "hql"])
+            .add_filter("Everything Cobalt opens", &["sql", "ipynb", "py", "sqlplan", "csv", "tsv", "txt", "parquet", "pq", "arrow", "feather", "ipc", "jsonl", "ndjson", "json", "xlsx", "xlsm", "xls", "sqlite", "db", "duckdb", "bacpac", "dax", "hql"])
             .add_filter("SQL and notebooks", &["sql", "ipynb", "py"])
             .add_filter("Data files", &["csv", "tsv", "txt", "parquet", "pq", "arrow", "feather", "ipc", "jsonl", "ndjson", "xlsx", "xlsm", "xls"])
-            .add_filter("Database files", &["sqlite", "db", "sqlite3", "db3", "duckdb", "ddb"])
+            .add_filter("Database files", &["sqlite", "db", "sqlite3", "db3", "duckdb", "ddb", "bacpac"])
             .add_filter("Execution plan", &["sqlplan"])
             .add_filter("All files", &["*"])
             .pick_file()
@@ -2224,6 +2256,7 @@ pub fn guarded_write(p: &ConnectionProfile, script: &str) -> Option<String> {
         EngineFamily::Sqlite => cobalt_sql::Dialect::Sqlite,
         EngineFamily::DuckDb => cobalt_sql::Dialect::DuckDb,
         EngineFamily::Postgres => cobalt_sql::Dialect::Postgres,
+        EngineFamily::Bacpac => cobalt_sql::Dialect::Local,
     };
     p.read_only_guard.then(|| cobalt_sql::readonly::first_write(script, dialect)).flatten()
 }

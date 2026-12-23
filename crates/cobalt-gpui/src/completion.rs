@@ -134,6 +134,7 @@ pub fn refresh(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
     let e = &v.wb.settings.editor;
     let on_type = e.completion_enabled && e.completion_on_type;
     let st = &mut v.completion_ui;
+    let local_functions = v.wb.state.local_functions.clone();
     let mut sh = st.shared.borrow_mut();
     sh.on_type = on_type;
     let mut reopen: Vec<(EditorKey, Entity<EditorState>)> = Vec::new();
@@ -163,7 +164,7 @@ pub fn refresh(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
                 d.databases = t.databases.get().map(|d| d.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
                 d.model = t.model_catalog.clone();
                 d.dax_functions = t.dax_functions.clone();
-                d.local_functions = t.local.as_ref().map(|l| l.functions.clone());
+                d.local_functions = t.local.as_ref().map(|l| l.functions.clone()).or_else(|| (syntax == Syntax::Local).then(|| local_functions.clone()));
                 d.column_values = t.editor.column_values.clone();
             }
             // the provider's ask goes to the workbench (`ops::completion_values` loads it); the values

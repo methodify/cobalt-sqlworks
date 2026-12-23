@@ -4,7 +4,7 @@
 use super::model;
 use super::tree::{Row, RowKind};
 use crate::app::CobaltView;
-use cobalt_core::ObjectKind;
+use cobalt_core::{EngineFamily, ObjectKind};
 use cobalt_driver::ScriptKind;
 use cobalt_workbench::actions::TreeAction;
 use cobalt_workbench::ops;
@@ -96,8 +96,10 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
             let mut v = vec![
                 it("New Query", TreeAction::NewQuery { profile: *profile, database: Some(database.clone()) }),
                 it("Refresh", TreeAction::RefreshDatabase { profile: *profile, database: database.clone() }),
-                it("Import data from file…", TreeAction::ImportFile { profile: *profile, database: database.clone() }),
             ];
+            if !is_bacpac(state, *profile) {
+                v.push(it("Import data from file…", TreeAction::ImportFile { profile: *profile, database: database.clone() }));
+            }
             if dacpacs && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::dacpac::supports) {
                 v.push(it("Extract dacpac…", TreeAction::ExtractDacpac { profile: *profile, database: database.clone() }));
                 v.push(it("Publish dacpac…", TreeAction::PublishDacpac { profile: *profile, database: database.clone() }));
@@ -125,17 +127,21 @@ fn server(state: &AppState, id: cobalt_core::ProfileId) -> Vec<Item> {
     let Some(p) = lib.profile(id) else { return vec![] };
     let node = lib.servers.get(&id);
     let connected = node.map(|n| n.creds.is_some()).unwrap_or(false);
+    let bacpac = p.engine == EngineFamily::Bacpac;
     let mut v = vec![it("New Query", TreeAction::NewQuery { profile: id, database: None }), it("Dashboard", TreeAction::Dashboard(id))];
     if connected {
         let show_sys = node.map(|n| n.show_system_dbs).unwrap_or(false);
         v.push(it("Disconnect", TreeAction::DisconnectServer(id)));
         v.push(it("Refresh", TreeAction::RefreshServer(id)));
         v.push(it(if show_sys { "Hide system databases" } else { "Show system databases" }, TreeAction::ToggleSystemDbs(id)));
-        if !p.is_file() {
+        if !p.is_file() || bacpac {
             v.push(it("Group objects by schema", TreeAction::ToggleGroupBySchema(id)).checked(node.map(|n| n.group_by_schema).unwrap_or(false)));
         }
     } else {
         v.push(it("Connect", TreeAction::ConnectServer(id)));
+    }
+    if bacpac {
+        v.push(it("Check file", TreeAction::CheckBacpac(id)));
     }
     v.push(Item::Sep);
     v.push(it("Edit connection…", TreeAction::EditProfile(id)));
@@ -152,24 +158,30 @@ fn server(state: &AppState, id: cobalt_core::ProfileId) -> Vec<Item> {
     v
 }
 
+fn is_bacpac(state: &AppState, profile: cobalt_core::ProfileId) -> bool {
+    state.library.profile(profile).is_some_and(|p| p.engine == EngineFamily::Bacpac)
+}
+
 fn object(state: &AppState, profile: cobalt_core::ProfileId, obj: &cobalt_core::ObjectRef) -> Vec<Item> {
     let p = state.library.profile(profile);
     let is_file = p.map(|p| p.is_file()).unwrap_or(false);
     let k = obj.kind;
-    let table_like = matches!(k, ObjectKind::Table | ObjectKind::View);
+    let bacpac = is_bacpac(state, profile);
+    // the rows of a bacpac are those of its tables
+    let table_like = k == ObjectKind::Table || k == ObjectKind::View && !bacpac;
     let mut v = Vec::new();
-    if matches!(k, ObjectKind::Table | ObjectKind::View | ObjectKind::Synonym | ObjectKind::TableFunction) {
+    if table_like || matches!(k, ObjectKind::Synonym | ObjectKind::TableFunction) && !bacpac {
         v.push(it("Select Top 1000 Rows", TreeAction::SelectTop { profile, obj: obj.clone() }));
     }
     if table_like {
         v.push(it("Explore (pivot builder, no SQL)", TreeAction::Explore { profile, obj: obj.clone() }));
     }
     v.push(it("New Query", TreeAction::NewQuery { profile, database: Some(obj.database.clone()) }));
-    if !is_file && table_like {
+    if (!is_file || bacpac) && table_like {
         v.push(it("Copy to SQLite file…", TreeAction::CopyToSqlite { profile, obj: obj.clone() }));
         v.push(it("Copy to DuckDB file…", TreeAction::CopyToDuckDb { profile, obj: obj.clone() }));
     }
-    if k == ObjectKind::Table {
+    if k == ObjectKind::Table && !bacpac {
         v.push(it("Edit Data", TreeAction::EditData { profile, obj: obj.clone() }));
     }
     if is_file && table_like {
@@ -177,6 +189,8 @@ fn object(state: &AppState, profile: cobalt_core::ProfileId, obj: &cobalt_core::
     }
     v.push(Item::Sep);
     let kinds: &[(ScriptKind, &str)] = match k {
+        ObjectKind::Table if bacpac => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Select, "SELECT")],
+        _ if bacpac => &[(ScriptKind::Create, "CREATE")],
         ObjectKind::Table => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
         ObjectKind::View => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
         ObjectKind::Procedure | ObjectKind::ScalarFunction | ObjectKind::TableFunction | ObjectKind::AggregateFunction => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Execute, "EXECUTE")],
@@ -222,6 +236,7 @@ fn tip(label: &str) -> Option<&'static str> {
         "Explore (pivot builder, no SQL)" => "Group, aggregate, filter, and pivot this table in the Explore builder; the SQL it writes runs on this connection",
         "Copy to SQLite file…" => "Take this table with you: every row into a table of a SQLite database file",
         "Copy to DuckDB file…" => "Take this table with you: every row into a table of a DuckDB database file (columnar, for analytics)",
+        "Check file" => "Read every row of every table: how long each takes, and what can't be read. The report has no names or data, so you can share it.",
         "Edit Data" => "The table in an editable grid: change cells, and add and delete rows. Nothing is written until you save.",
         "Query locally" => "Register the table with the local engine (read from the file on every scan) and open a Local tab: join it with results, files, scratch, and lakehouse tables, or Diff it against another",
         "Explore" => "A pivot-table builder on this model",

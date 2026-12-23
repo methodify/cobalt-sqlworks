@@ -48,3 +48,19 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// The script that makes a table, with its indexes and foreign keys.
+pub fn table_script(t: &Table) -> String {
+    let mut out = vec![sql::table(t)];
+    if t.memory.is_none() {
+        out.extend(t.indexes.iter().map(|i| sql::index(&t.name, i, sql::home(t))));
+    }
+    out.extend(t.xml_indexes.iter().map(|x| sql::xml_index(&t.name, x)));
+    out.extend(t.foreign_keys.iter().map(|f| format!("ALTER TABLE {} ADD {};", t.name, sql::foreign_key(f))));
+    out.join("\nGO\n") + "\n"
+}
+
+/// The script that makes a sequence.
+pub fn sequence_script(s: &Sequence) -> String {
+    sql::sequence(s) + "\n"
+}
