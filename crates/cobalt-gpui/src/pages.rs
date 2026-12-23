@@ -162,3 +162,10 @@ pub(crate) fn fmt_age(s: u64) -> String {
         format!("{} h {} min", s / 3600, (s % 3600) / 60)
     }
 }
+
+impl State {
+    /// The open notebooks' cell editors.
+    pub(crate) fn cell_editors(&self) -> Vec<Entity<gpui_kit::component::input::EditorState>> {
+        self.notebook.editors()
+    }
+}

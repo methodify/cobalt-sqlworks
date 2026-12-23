@@ -45,6 +45,13 @@
   the tab shows the last 1,000 and up to 200 earlier errors.
 - **Messages go to the right line after blank lines.** When a batch started with blank lines, its
   messages pointed that many lines too far down.
+- **The editor font size setting works again.** It applies at once to open query editors and
+  notebook cells. The GPUI version had drawn both at 13 whatever you chose, so at the default of 14
+  the text is now slightly larger.
+- **Typing a bracket or quote wraps the selection again.** Select text and type `(`, `[`, `{`, `'`,
+  `"`, or a backtick to put it in a pair, in query editors and notebook cells. The text stays
+  selected, so you can wrap it again. To turn this off, clear **Wrap the selection when typing a
+  bracket or quote** in the editor settings.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21

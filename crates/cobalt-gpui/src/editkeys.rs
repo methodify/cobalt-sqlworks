@@ -50,6 +50,8 @@ const INPUT: &str = "Input";
 pub struct State {
     /// How Ctrl+D matches, fixed by the first press from a bare caret (whole word, match case).
     ctrl_d: Option<MatchMode>,
+    /// Sees typed characters before the editor does (`watch_typing`).
+    typing: Option<Subscription>,
     /// What the last whole-line copy or cut put on the clipboard: pasting it inserts lines above.
     line_clip: Option<String>,
 }
@@ -176,6 +178,61 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
         }
         AcceptCompletion | PreviousStop | LeaveSnippet => {}
     }
+}
+
+/// Settings › Appearance › Editor font size, for the query editor and notebook cells.
+pub fn font_size(s: &cobalt_core::Settings) -> Pixels {
+    px(s.appearance.editor_font_size.clamp(9.0, 32.0) * s.appearance.ui_scale.clamp(0.5, 3.0))
+}
+
+/// Watch for a bracket or quote typed over a selection. The editor has no wrapping of its own,
+/// and it gets characters as text input, not as key bindings.
+pub fn watch_typing(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
+    if v.edit_keys.typing.is_some() {
+        return;
+    }
+    let host = cx.weak_entity();
+    v.edit_keys.typing = Some(cx.intercept_keystrokes(move |ev, window, cx| {
+        let k = &ev.keystroke;
+        // Ctrl+Alt together is AltGr, which types brackets on many keyboards
+        if k.modifiers.control != k.modifiers.alt || k.modifiers.platform {
+            return;
+        }
+        let mut chars = k.key_char.as_deref().unwrap_or_default().chars();
+        let (Some(ch), None) = (chars.next(), chars.next()) else { return };
+        if !matches!(ch, '(' | '[' | '{' | '\'' | '"' | '`') {
+            return;
+        }
+        if host.update(cx, |v, cx| surround(v, ch, window, cx)).unwrap_or(false) {
+            cx.stop_propagation();
+        }
+    }));
+}
+
+/// Wrap the selections of the editor that has the keyboard in `ch` and its partner. False when
+/// there is nothing to wrap, or Settings › Editor says not to.
+fn surround(v: &mut CobaltView, ch: char, window: &mut Window, cx: &mut Context<CobaltView>) -> bool {
+    if !v.wb.settings.editor.auto_surround {
+        return false;
+    }
+    let query = v.active_index().and_then(|i| v.tabs.get(&v.wb.state.tabs[i].id)).map(|ui| ui.editor.clone());
+    let editor = query.into_iter().chain(v.pages_ui.cell_editors()).find(|e| e.read(cx).focus_handle(cx).is_focused(window));
+    let Some(editor) = editor else { return false };
+    editor.update(cx, |e, cx| {
+        let sels = e.selections();
+        if sels.iter().all(|(r, _)| r.is_empty()) {
+            return false;
+        }
+        let old = e.value().to_string();
+        let mut text = old.clone();
+        let mut cursors = crate::app::cursors_of(&old, &sels);
+        // the editor closes brackets at a bare caret itself
+        let wrapped = core::type_pair_char(&mut text, &mut cursors, ch, core::PairPolicy { surround: true, auto_close: false });
+        if wrapped {
+            crate::app::put_edit(e, &old, &text, &cursors, window, cx);
+        }
+        wrapped
+    })
 }
 
 /// The editor settings (tab size, spaces, word wrap, closing brackets) on a new editor.

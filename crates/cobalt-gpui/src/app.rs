@@ -94,7 +94,7 @@ impl GridKey {
 /// Show set `s` in table `grid`, refreshing the table only when what it shows changed.
 /// The GPUI editor's selections (UTF-8 byte ranges, the active one first) as the workbench's
 /// cursor set (characters).
-fn cursors_of(text: &str, sels: &[(std::ops::Range<usize>, bool)]) -> cobalt_workbench::editor_core::Cursors {
+pub(crate) fn cursors_of(text: &str, sels: &[(std::ops::Range<usize>, bool)]) -> cobalt_workbench::editor_core::Cursors {
     use cobalt_workbench::editor_core::{Cursors, Sel};
     use cobalt_workbench::editor_text::byte_to_char;
     let sels: Vec<Sel> = sels
@@ -115,6 +115,18 @@ fn selections_of(text: &str, c: &cobalt_workbench::editor_core::Cursors) -> Vec<
     let one = |s: &cobalt_workbench::editor_core::Sel| (char_to_byte(text, s.min())..char_to_byte(text, s.max()), !s.is_empty() && !s.is_forward());
     let p = c.primary.min(c.sels.len().saturating_sub(1));
     c.sels.get(p).map(one).into_iter().chain(c.sels.iter().enumerate().filter(|(i, _)| *i != p).map(|(_, s)| one(s))).collect()
+}
+
+/// Turn an editor's text from `old` into `text` as one undoable replacement of the span that
+/// changed, and set its cursors.
+pub(crate) fn put_edit(e: &mut EditorState, old: &str, text: &str, cursors: &cobalt_workbench::editor_core::Cursors, window: &mut Window, cx: &mut Context<EditorState>) {
+    if text != old {
+        let (pre, suf) = changed_span(old, text);
+        e.set_selected_range(pre..old.len() - suf, cx);
+        e.replace(text[pre..text.len() - suf].to_string(), window, cx);
+    }
+    e.set_selections(selections_of(text, cursors), cx);
+    e.focus(window, cx);
 }
 
 /// The bytes `old` and `new` share at the start and at the end (on char boundaries, not
@@ -375,6 +387,7 @@ impl CobaltView {
             }
         }
         crate::completion::refresh(self, cx);
+        crate::editkeys::watch_typing(self, cx);
         if self.wb.is_live() {
             self.schedule_wake(Duration::from_millis(100), cx);
         }
@@ -469,15 +482,7 @@ impl CobaltView {
         let mut text = old.clone();
         let mut cursors = t.editor.cursors.clone();
         f(&mut text, &mut cursors);
-        ui.editor.update(cx, |e, cx| {
-            if text != old {
-                let (pre, suf) = changed_span(&old, &text);
-                e.set_selected_range(pre..old.len() - suf, cx);
-                e.replace(text[pre..text.len() - suf].to_string(), window, cx);
-            }
-            e.set_selections(selections_of(&text, &cursors), cx);
-            e.focus(window, cx);
-        });
+        ui.editor.update(cx, |e, cx| put_edit(e, &old, &text, &cursors, window, cx));
         ui.synced = text.clone();
         t.text = text;
         t.editor.cursors = cursors;
@@ -1248,7 +1253,7 @@ impl CobaltView {
             .id("editor-drop")
             .relative()
             .size_full()
-            .children(editor.map(|e| Editor::new(&e).h_full().aria_label("editor")))
+            .children(editor.map(|e| Editor::new(&e).text_size(crate::editkeys::font_size(&self.wb.settings)).h_full().aria_label("editor")))
             .children(times)
             .on_action(cx.listener(|v, a: &crate::editkeys::Ed, window, cx| crate::editkeys::run(v, a.0, window, cx)))
             // an object's name dragged from a tree lands at the caret

@@ -220,7 +220,9 @@ Recorded here as they are made, with the reason.
     fitted, and the findings step aside while you compare two plans.
   - The Messages pane lost go to line, the Statistics table, Copy all and Open folder (w-f2ac).
     Back since 2026-12-23, in `messages.rs`; `scripts/gpui-messages.sh` checks it.
-  - Editor font size and bracket wrapping are ignored (w-c72f), as was the current-statement
+  - Editor font size and bracket wrapping were ignored (w-c72f; back since 2026-12-23. The size is
+    set on the query editor and notebook cells, not in the theme, so no other text moves.
+    `appearance.ui_font_size`, which nothing read, is gone: UI scale covers it), as was the current-statement
     highlight (w-a871; it and the gutter timings came back on 2026-12-22, in `marks.rs`).
   - Notebook cells have no completion and none of `editkeys.rs` (w-0739).
   - Local tabs lost the diff chips and Import into a connection (w-f8de).

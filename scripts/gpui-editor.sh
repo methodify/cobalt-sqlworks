@@ -111,9 +111,17 @@ check "Alt+F1 runs sp_help on the selection or word" "$(tab 'len(t["run"]["resul
 # the history icon clears the earlier runs; the run in view stays
 pid=$(tr -d '\r\n' < target/uia.pid)
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
+# a click through the agent channel, not the desktop's mouse, so a locked screen does not matter
+uia_click() {
+  local cx cy
+  read -r cx cy < <(uia find "$1" | python -c 'import json,sys
+r = json.load(sys.stdin)["elements"][0]["rect"]
+print(r[0] + r[2] // 2, r[1] + r[3] // 2)' 2>/dev/null | tr -d '\r')
+  [ -n "${cy:-}" ] && A pointer --args "{\"action\":\"click\",\"x\":$cx,\"y\":$cy,\"screen\":true}" && sleep 0.3
+}
 past() { uia find "name^=run past;role=button" | python -c 'import json,sys; print(len([e for e in json.load(sys.stdin).get("elements", []) if not e["name"].endswith((" star", " forget"))]))'; }
 before=$(past)
-uia click "name=clear run history" >/dev/null; sleep 0.7
+uia_click "name=clear run history" >/dev/null; sleep 0.7
 check "Clear removes the earlier runs ($before before) and keeps the one in view" "$(past) $(tab 't["run"] is not None')" "0 True"
 
 # Tab takes the highlighted completion; with no list open it indents, as before
@@ -174,6 +182,36 @@ times() { uia find "name^=batch times" | python -c 'import json,re,sys; print(";
 check "Each batch's time is in the gutter" "$(times)" "batch times: line 1 N, line 5 N, line 7 N failed"
 key '{"key":"End"}'; typ " "
 check "An edit takes the times away" "$(times)" ""
+
+# ---- settings that reach an open editor
+set_text() { A set_query --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.4; }
+setting() { A settings --args "{\"set\":{$1}}" >/dev/null; sleep 0.6; }
+set_text "name"
+key '{"key":"A","ctrl":true}'; typ "["
+check "A bracket wraps the selection" "$(text)" "[name]"
+typ "'"
+check "The text stays selected, so a quote wraps it again" "$(text)" "['name']"
+key '{"key":"Z","ctrl":true}'
+check "One undo takes one wrap away" "$(text)" "[name]"
+key '{"key":"A","ctrl":true}'; typ ")"
+check "A closing bracket replaces the selection" "$(text)" ")"
+set_text "name"
+setting '"editor.auto_surround":false'
+key '{"key":"A","ctrl":true}'; typ "("
+check "With wrapping off, a bracket replaces the selection" "$(text | cut -c1)$(text | grep -c name)" "(0"
+setting '"editor.auto_surround":true'
+
+# the width a line of text takes, in screen pixels: a click past its end puts the caret there
+set_text "$(printf 'x%.0s' $(seq 60))"
+col_at() { # window x offset into the editor: the column a click there lands on
+  read -r x y w h < <(uia find "name=editor;role=edit" | python -c 'import json,sys; print(*json.load(sys.stdin)["elements"][0]["rect"])' | tr -d '\r')
+  A pointer --args "{\"action\":\"click\",\"x\":$((x + 400)),\"y\":$((y + 12)),\"screen\":true}" >/dev/null; sleep 0.4
+  tab 't["cursor"]'
+}
+setting '"appearance.editor_font_size":12'; small=$(col_at)
+setting '"appearance.editor_font_size":24'; large=$(col_at)
+check "The editor font size changes an open editor ($small, then $large columns)" "$(python -c 'import sys; a,b=map(int,sys.argv[1:]); print(1.6 < a / max(b, 1) < 2.6)' "$small" "$large")" "True"
+setting '"appearance.editor_font_size":14'
 
 echo "$fails failed"
 exit $((fails > 0))

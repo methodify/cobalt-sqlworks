@@ -63,7 +63,6 @@ pub struct Appearance {
     pub ui_scale: f32,
     pub editor_font_size: f32,
     pub grid_font_size: f32,
-    pub ui_font_size: f32,
     /// Append the connection's SPID to tab titles.
     pub spid_in_tab_title: bool,
     /// Show the getting-started pane next to a fresh, empty query tab.
@@ -83,7 +82,7 @@ pub struct Appearance {
 }
 impl Default for Appearance {
     fn default() -> Self {
-        Self { theme: ThemeChoice::System, ui_scale: 1.0, editor_font_size: 14.0, grid_font_size: 13.0, ui_font_size: 13.0, spid_in_tab_title: false, show_welcome: true, new_tab_at_end: false, results_side: false, preview_tabs: true, new_tab_kind: "query".into() }
+        Self { theme: ThemeChoice::System, ui_scale: 1.0, editor_font_size: 14.0, grid_font_size: 13.0, spid_in_tab_title: false, show_welcome: true, new_tab_at_end: false, results_side: false, preview_tabs: true, new_tab_kind: "query".into() }
     }
 }
 

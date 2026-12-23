@@ -936,14 +936,15 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
         if let Some(e) = editor.clone() {
             let lines = source.split('\n').count().max(if is_md { 3 } else { 2 });
             let (hl, drop_e) = (theme.drop_target, e.clone());
+            let font = crate::editkeys::font_size(&wb.settings);
             body = body.child(
                 div()
                     .id(("cell-drop", n1))
-                    .h(px(lines as f32 * 20. + 12.))
+                    .h(px((lines as f32 * f32::from(font) * 1.5).ceil() + 12.))
                     .border_1()
                     .border_color(theme.border)
                     .rounded_sm()
-                    .child(Editor::new(&e).h_full().aria_label(format!("cell {n1} editor")))
+                    .child(Editor::new(&e).text_size(font).h_full().aria_label(format!("cell {n1} editor")))
                     // a lakehouse table or Files/ path (or an object from Servers) lands at the caret
                     .drag_over::<crate::kit::DragText>(move |s, _, _, _| s.bg(hl))
                     .on_drop(move |d: &crate::kit::DragText, window, cx| {
@@ -1269,4 +1270,10 @@ fn record(view: &cobalt_workbench::state::ResultSetView, fmt: &cobalt_results::C
         )
         .children(lines.into_iter().map(|(name, value)| h_flex().gap_3().child(div().w(px(180.)).text_color(theme.muted_foreground).child(name)).child(div().flex_1().child(value))))
         .into_any_element()
+}
+
+impl NbUi {
+    pub(super) fn editors(&self) -> Vec<Entity<EditorState>> {
+        self.cells.values().map(|c| c.editor.clone()).collect()
+    }
 }
