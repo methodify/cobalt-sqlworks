@@ -247,6 +247,16 @@ pub fn run(v: &mut CobaltView, op: EdOp, window: &mut Window, cx: &mut Context<C
     }
 }
 
+/// A name dragged from a sidebar was dropped on editor `e`: it goes in at the pointer, one undo step.
+pub fn drop_text(e: &Entity<EditorState>, d: &crate::kit::DragText, window: &mut Window, cx: &mut App) {
+    e.update(cx, |e, cx| {
+        let (at, _) = e.index_for_mouse_position(window.mouse_position());
+        e.set_selected_range(at..at, cx);
+        e.insert(d.0.clone(), window, cx);
+        e.focus(window, cx);
+    });
+}
+
 /// Alt+click on a cursor or in a selection removes it, while there is another. The editor's own
 /// Alt+click adds one, so this sees the press first and stops it when it removed something.
 pub fn alt_click(v: &mut CobaltView, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<CobaltView>) {

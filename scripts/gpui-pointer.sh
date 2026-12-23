@@ -68,6 +68,22 @@ table=$(uia find "name~=table: " | python -c 'import json,sys; print(json.load(s
 ptr drag "name~=table: " "role=edit;name=editor"
 check "Dragging a table into the editor inserts its name" "$(st "t=d['tabs'][d['active_tab']]['text']; print('yes' if '$table'.split('.')[-1] in t else repr(t))")" "yes"
 
+# a drop lands at the pointer, with the caret somewhere else
+dropped="[${table/./].[}]"   # dbo.x goes in as [dbo].[x]
+table_at=$(centre "name~=table: ")
+drop_at() { A pointer --args "{\"action\":\"drag\",\"x\":${table_at% *},\"y\":${table_at#* },\"x2\":$1,\"y2\":$2,\"screen\":true}" >/dev/null; sleep 0.8; }
+A set_query --args '{"text":"select * from \nwhere x = 1\n-- end"}' >/dev/null; sleep 0.5
+read -r ex ey ew eh < <(uia find "role=edit;name=editor" | python -c 'import json,sys; print(*json.load(sys.stdin)["elements"][0]["rect"])' | tr -d '\r')
+key '{"key":"End","ctrl":true}'
+drop_at $((ex + 400)) $((ey + 12))
+check "A name dropped past the end of line 1 goes there" "$(st "t=d['tabs'][d['active_tab']]; print(t['text'].replace(chr(10), '|') == 'select * from $dropped|where x = 1|-- end', t['cursor'] == 14 + len('$dropped'))")" "True True"
+key '{"key":"Z","ctrl":true}'
+A pointer --args "{\"action\":\"click\",\"x\":$((ex + 110)),\"y\":$((ey + 12)),\"screen\":true}" >/dev/null; sleep 0.5
+at=$(st "print(d['tabs'][d['active_tab']]['cursor'])")
+key '{"key":"End","ctrl":true}'
+drop_at $((ex + 110)) $((ey + 12))
+check "... and inside a line, where a click there puts the caret (column $at); one undo took the first back" "$(st "t=d['tabs'][d['active_tab']]['text']; s='select * from '; print(0 < $at < len(s) and t.split(chr(10))[0] == s[:$at] + '$dropped' + s[$at:])")" "True"
+
 A set_query --args '{"text":"select 1 as a, 2 as b"}' >/dev/null
 A run >/dev/null
 sleep 2

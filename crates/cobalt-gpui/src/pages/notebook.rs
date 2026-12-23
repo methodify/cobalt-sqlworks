@@ -953,15 +953,9 @@ fn cell(v: &mut CobaltView, idx: usize, i: usize, window: &mut Window, cx: &mut 
                     .child(Editor::new(&e).text_size(font).h_full().aria_label(format!("cell {n1} editor")))
                     .on_action(cx.listener(|v, a: &crate::editkeys::Ed, window, cx| crate::editkeys::run(v, a.0, window, cx)))
                     .capture_any_mouse_down(cx.listener(crate::editkeys::alt_click))
-                    // a lakehouse table or Files/ path (or an object from Servers) lands at the caret
+                    // a lakehouse table or Files/ path (or an object from Servers) lands at the pointer
                     .drag_over::<crate::kit::DragText>(move |s, _, _, _| s.bg(hl))
-                    .on_drop(move |d: &crate::kit::DragText, window, cx| {
-                        let text = d.0.clone();
-                        drop_e.update(cx, |e, cx| {
-                            e.insert(text, window, cx);
-                            e.focus(window, cx);
-                        });
-                    }),
+                    .on_drop(move |d: &crate::kit::DragText, window, cx| crate::editkeys::drop_text(&drop_e, d, window, cx)),
             );
         }
         if is_md {

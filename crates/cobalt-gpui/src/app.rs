@@ -1298,15 +1298,11 @@ impl CobaltView {
             .children(times)
             .on_action(cx.listener(|v, a: &crate::editkeys::Ed, window, cx| crate::editkeys::run(v, a.0, window, cx)))
             .capture_any_mouse_down(cx.listener(crate::editkeys::alt_click))
-            // an object's name dragged from a tree lands at the caret
+            // an object's name dragged from a tree lands at the pointer
             .drag_over::<crate::kit::DragText>(move |s, _, _, _| s.bg(hl))
             .on_drop(cx.listener(move |v, d: &crate::kit::DragText, window, cx| {
                 if let Some(e) = v.tabs.get(&id).map(|u| u.editor.clone()) {
-                    let text = d.0.clone();
-                    e.update(cx, |e, cx| {
-                        e.insert(text, window, cx);
-                        e.focus(window, cx);
-                    });
+                    crate::editkeys::drop_text(&e, d, window, cx);
                     v.pull_editors(cx);
                     cx.notify();
                 }

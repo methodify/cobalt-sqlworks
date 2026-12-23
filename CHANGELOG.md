@@ -80,6 +80,8 @@
 - **Find stays in the results.** With the results grid focused, **Ctrl+F** opens find in results. It
   now also does so when the result has no rows, and when you give **Find** another key. Pressing it
   again selects the search text; it used to jump to the editor's find.
+- **Drop a name where you point.** A name you drag from a sidebar into a query or a notebook cell
+  goes in at the pointer. It used to go in at the cursor.
 - **The completion list closes when a dialog opens.** It used to stay open on top of the dialog.
 
 ## 0.19.3 — 2026-12-21
