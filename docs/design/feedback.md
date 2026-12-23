@@ -1,6 +1,6 @@
 # Send feedback: a marked-up picture and a note
 
-*Status: built 2026-12-23 (w-93ab), except where the feedback goes (section 3).*
+*Status: built 2026-12-23 (w-93ab).*
 
 ## 1. What it does
 
@@ -15,7 +15,7 @@
   keeps the note.
 - The picture shows whatever the window shows, including data and server names. The window says so.
 
-Cobalt sends nothing. The switch is **Settings › Advanced › Features › Send feedback**.
+Cobalt sends nothing itself. The switch is **Settings › Advanced › Features › Send feedback**.
 
 ## 2. How the picture is taken
 
@@ -26,14 +26,12 @@ system's tool and choose **Open picture**.
 
 `scripts/gpui-feedback.sh` checks the rest with a made-up picture.
 
-## 3. Decision: where it goes
+## 3. Where it goes
 
-`methodify/cobalt-sqlworks` on GitHub is public and accepts issues. A link can fill in an issue's
-title and text, but it can't attach a picture.
+**Open GitHub issue** (chosen by the founder, 2026-12-23) copies the picture, and opens a new issue
+on `methodify/cobalt-sqlworks` in the browser. The note fills in the text, and its first line is the
+title. A link can't attach a picture, so the user pastes it and submits. Nothing is public until they
+do, and the window says that issues are public.
 
-1. **An Open GitHub issue button** (recommended). It copies the picture, and opens a new issue in
-   your browser with the note filled in. You paste the picture and submit. Nothing is public until
-   you do. It needs a GitHub account, and the window would say that issues are public.
-2. **An email button**, to an address you choose. It works without a GitHub account, and you attach
-   the picture yourself. The address would be public.
-3. **Neither.** People copy the picture and the note, and send them the way they talk to you now.
+Windows passes about 2,080 characters to a browser. A longer note is cut to fit, the issue says so,
+and the notification offers **Copy note** for the rest.

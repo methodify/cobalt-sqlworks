@@ -1,6 +1,6 @@
-//! Help › Send feedback: a picture of the window to draw on and redact, and a note. Nothing leaves
-//! the machine: the picture and the note go to the clipboard or to a file, and the user takes them
-//! from there. Closing the window keeps the draft until Cobalt closes.
+//! Help › Send feedback: a picture of the window to draw on and redact, and a note. Cobalt sends
+//! nothing: the picture and the note go to the clipboard or to a file, or the note fills in a new
+//! GitHub issue in the browser, which the user submits. Closing the window keeps the draft until Cobalt closes.
 
 use super::{floating, handle, note, track_open};
 use crate::app::CobaltView;
@@ -20,6 +20,9 @@ use std::time::Duration;
 
 /// Long enough for the menu or palette that ran the command to be gone from the window.
 const SETTLE: Duration = Duration::from_millis(300);
+const NEW_ISSUE: &str = "https://github.com/methodify/cobalt-sqlworks/issues/new";
+/// Windows hands a browser no more than about 2,080 characters.
+const URL_MAX: usize = 2000;
 const INK: (u8, u8, u8) = (0xe5, 0x3e, 0x3e);
 
 #[derive(Default)]
@@ -259,6 +262,35 @@ fn full_note(typed: &str, details: &str) -> String {
     if typed.is_empty() { details.to_string() } else { format!("{typed}\n\n---\n{details}") }
 }
 
+fn percent(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// A new issue with the note filled in: its first line is the title too. A note that is too long for
+/// a link is cut, and says so; `true` then.
+fn issue_url(typed: &str, details: &str, picture: bool) -> (String, bool) {
+    let typed = typed.trim();
+    let mut title: String = typed.lines().next().unwrap_or_default().chars().take(80).collect();
+    if title.chars().count() < typed.lines().next().unwrap_or_default().chars().count() {
+        title.push('…');
+    }
+    let paste = if picture { "\n\n(Paste the picture here.)" } else { "" };
+    let url = |typed: &str| format!("{NEW_ISSUE}?title={}&body={}", percent(&title), percent(&full_note(&format!("{typed}{paste}"), details)));
+    let whole = url(typed);
+    if whole.len() <= URL_MAX {
+        return (whole, false);
+    }
+    let chars: Vec<char> = typed.chars().collect();
+    let cut = |n: usize| url(&format!("{}…\n\n(The rest did not fit in the link.)", chars[..n].iter().collect::<String>()));
+    // the most that fits
+    let (mut low, mut high) = (0, chars.len());
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if cut(middle).len() <= URL_MAX { low = middle } else { high = middle - 1 }
+    }
+    (cut(low), true)
+}
+
 fn state(v: &mut CobaltView) -> &mut State {
     &mut v.overlays_ui.feedback
 }
@@ -374,6 +406,31 @@ fn copy_note(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
     toast(v, ToastKind::Info, "Note copied", cx);
 }
 
+/// The picture to the clipboard, and a new issue to the browser. The user pastes the one into the
+/// other, and submits it.
+fn open_issue(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
+    let typed = state(v).note.as_ref().map(|n| n.read(cx).value().to_string()).unwrap_or_default();
+    let picture = match finished(v) {
+        Some(Ok(png)) => {
+            cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
+            true
+        }
+        Some(Err(e)) => return toast(v, ToastKind::Error, format!("Could not copy the picture: {e}"), cx),
+        None => false,
+    };
+    let (url, cut) = issue_url(&typed, &details(v, cx), picture);
+    // the check scripts open no browser
+    if std::env::var_os("COBALT_NO_OPEN").is_none() {
+        cx.open_url(&url);
+    }
+    let mut text = String::from("The issue opens in your browser. ");
+    text.push_str(if picture { "The picture is copied: paste it into the issue, then submit it." } else { "Check it, then submit it." });
+    if cut {
+        text.push_str(" The note was too long for the link. To add the rest, choose Copy note.");
+    }
+    toast(v, ToastKind::Info, text, cx);
+}
+
 fn save_picture(cx: &mut Context<CobaltView>) {
     let dir = std::env::current_dir().unwrap_or_default();
     let rx = cx.prompt_for_new_path(&dir, Some("cobalt-feedback.png"));
@@ -444,7 +501,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         .size_full()
         .min_h_0()
         .gap_2()
-        .child(note("Check the picture before you share it: it can show data, server names, and your account. Cobalt sends nothing.", cx))
+        .child(note("Check the picture before you share it: it can show data, server names, and your account. Cobalt sends nothing itself. Issues on GitHub are public.", cx))
         .child(bar)
         .child(div().flex_1().min_h_0().w_full().rounded_md().border_1().border_color(theme.border).bg(theme.muted).overflow_hidden().child(picture))
         .child(Textarea::new(&input).aria_label("feedback note"))
@@ -455,7 +512,8 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                 .justify_end()
                 .child(Button::new("fb-copy-note").small().label("Copy note").accessibility_label("feedback copy note").on_click(cx.listener(|v, _, _, cx| copy_note(v, cx))))
                 .child(Button::new("fb-save").small().label("Save picture…").accessibility_label("feedback save picture").disabled(!has_shot).on_click(cx.listener(|_, _, _, cx| save_picture(cx))))
-                .child(Button::new("fb-copy").small().primary().label("Copy picture").accessibility_label("feedback copy picture").disabled(!has_shot).on_click(cx.listener(|v, _, _, cx| copy_picture(v, cx)))),
+                .child(Button::new("fb-copy").small().label("Copy picture").accessibility_label("feedback copy picture").disabled(!has_shot).on_click(cx.listener(|v, _, _, cx| copy_picture(v, cx))))
+                .child(Button::new("fb-issue").small().primary().label("Open GitHub issue").accessibility_label("feedback open github issue").tooltip("Copies the picture and opens a new issue in your browser with your note. Nothing is public until you submit it. You need a GitHub account.").on_click(cx.listener(|v, _, _, cx| open_issue(v, cx)))),
         );
     // not modal: a click beside it must not take the draft off the screen
     Some(floating(false, "feedback-window", "Send feedback", (980., 760.), 0, &focus, |v| state(v).open = false, body, cx))
@@ -629,6 +687,17 @@ mod tests {
         let p = from_bgra(vec![1, 2, 3, 0, 4, 5, 6, 0], 2, 1).unwrap();
         assert_eq!((at(&p, 0, 0), at(&p, 1, 0)), ([3, 2, 1, 255], [6, 5, 4, 255]));
         assert!(from_bgra(vec![0; 8], 2, 1).is_none(), "a window that drew nothing");
+    }
+
+    #[test]
+    fn an_issue_has_the_note_and_fits_in_a_link() {
+        let (url, cut) = issue_url("It broke & é\nSecond line", "Cobalt 1", true);
+        assert!(!cut);
+        assert_eq!(url, format!("{NEW_ISSUE}?title=It%20broke%20%26%20%C3%A9&body=It%20broke%20%26%20%C3%A9%0ASecond%20line%0A%0A%28Paste%20the%20picture%20here.%29%0A%0A---%0ACobalt%201"));
+        assert_eq!(issue_url("", "Cobalt 1", false).0, format!("{NEW_ISSUE}?title=&body=Cobalt%201"));
+        let (url, cut) = issue_url(&"é".repeat(3000), "Cobalt 1", true);
+        assert!(cut && url.len() <= URL_MAX && url.len() > URL_MAX - 10, "{}", url.len());
+        assert!(url.ends_with("---%0ACobalt%201") && url.contains("did%20not%20fit"));
     }
 
     #[test]

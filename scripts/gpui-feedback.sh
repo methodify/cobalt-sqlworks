@@ -99,6 +99,10 @@ check "It ends with the version" "$(clip | LC_ALL=C grep -c '^Cobalt [0-9].* the
 click "name=feedback copy picture"
 check "The copied picture" "$(powershell -NoProfile -Command 'Add-Type -AssemblyName System.Windows.Forms; if ([Windows.Forms.Clipboard]::ContainsData("PNG")) { "image" }' | tr -d '\r')" "image"
 
+powershell -NoProfile -Command 'Set-Clipboard x'
+click "name=feedback open github issue"
+check "An issue copies the picture and says what to do" "$(powershell -NoProfile -Command 'Add-Type -AssemblyName System.Windows.Forms; if ([Windows.Forms.Clipboard]::ContainsData("PNG")) { "image" }' | tr -d '\r') $(A state | grep -c "The issue opens in your browser. The picture is copied")" "image 1"
+
 A press --args '{"key":"Escape"}' >/dev/null; sleep 0.5
 check "Escape closes it" "$(count "$picture")" "0"
 send; wait_for "$picture"

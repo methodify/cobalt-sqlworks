@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and
+  opens a new issue in your browser with your note filled in. Paste the picture, then submit. Nothing
+  is public until you do. You need a GitHub account.
+
 ## 0.19.4 — 2026-12-23
 
 This release lets you query a bacpac without importing it, publish a dacpac, and reach databases
