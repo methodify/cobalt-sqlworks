@@ -91,6 +91,7 @@ pub(crate) fn bar(v: &mut CobaltView, idx: usize, set: usize, _window: &mut Wind
 }
 
 fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView>) -> AnyElement {
+    let can_map = v.wb.settings.features.result_map && view_mut(v, idx, set).and_then(|vw| vw.mappable()).is_some();
     let t = &v.wb.state.tabs[idx];
     let side = t.results_side.unwrap_or(v.wb.settings.appearance.results_side);
     // Edit Data: every engine with a writable connection (begin() explains a refusal)
@@ -106,6 +107,7 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
     let pivoted = vw.pivot.is_some();
     let graphed = vw.graph.is_some();
     let can_graph = v.wb.settings.features.result_graph && vw.rs.columns.len() > 1;
+    let (mapped, can_map) = (vw.map.is_some(), can_map);
     let editing = vw.edits.is_some();
     let filtered = !vw.rs.view_spec().is_identity();
     let mut row = h_flex().gap_0p5();
@@ -164,6 +166,7 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
                     view.pivot = Some(cobalt_workbench::results::pivotview::default_pivot(view));
                     view.chart = None;
                     view.graph = None;
+                    view.map = None;
                 }
             }
             cx.notify();
@@ -172,6 +175,13 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
             let tip = format!("Draw this result set as a graph: a from column and a to column make the edges (up to {} nodes)", cobalt_results::graph::MAX_NODES);
             d.child(icon_button("graph-toggle", if graphed { ph::TABLE } else { ph::GRAPH }, if graphed { "Back to the grid".to_string() } else { tip }, "graph toggle").on_click(cx.listener(move |v, _, _, cx| {
                 toggle_graph(v, idx, set);
+                cx.notify();
+            })))
+        })
+        .when(can_map, |d| {
+            let tip = format!("Draw this result set on a map (up to {} rows). The outlines are in the app, so nothing goes over the network.", count(cobalt_results::geo::MAX_SHAPES as u64));
+            d.child(icon_button("map-toggle", if mapped { ph::TABLE } else { ph::MAP_TRIFOLD }, if mapped { "Back to the grid".to_string() } else { tip }, "map toggle").on_click(cx.listener(move |v, _, _, cx| {
+                toggle_map(v, idx, set);
                 cx.notify();
             })))
         })
@@ -226,6 +236,7 @@ pub(crate) fn toggle_chart(v: &mut CobaltView, idx: usize, set: usize) {
     view.chart = Some(cobalt_workbench::state::ChartView::new(cobalt_results::chart::default_spec(&view.rs, &selected)));
     view.pivot = None;
     view.graph = None;
+    view.map = None;
 }
 
 fn selected_columns(view: &cobalt_workbench::state::ResultSetView) -> Vec<usize> {
@@ -247,6 +258,21 @@ fn toggle_graph(v: &mut CobaltView, idx: usize, set: usize) {
     view.graph = cobalt_results::graph::default_spec(&view.rs, &selected).map(cobalt_workbench::state::GraphView::new);
     view.chart = None;
     view.pivot = None;
+    view.map = None;
+}
+
+/// The map toggle: a map of the columns that hold places, or back.
+fn toggle_map(v: &mut CobaltView, idx: usize, set: usize) {
+    let tab = v.wb.state.tabs[idx].id;
+    v.setviews_ui.maps.remove(&(tab, set));
+    let Some(view) = view_mut(v, idx, set) else { return };
+    if view.map.take().is_some() {
+        return;
+    }
+    view.map = view.mappable().map(cobalt_workbench::state::MapView::new);
+    view.chart = None;
+    view.pivot = None;
+    view.graph = None;
 }
 
 /// One line of chips, the tab's runs newest first, the one in view highlighted. Click shows a

@@ -34,6 +34,7 @@ tools/cobalt-uia        drives any AccessKit app through Windows UI Automation (
 vendor/tiberius-ng      vendored TDS driver + COBALT-PATCH.md
 vendor/egui-phosphor    egui-phosphor 0.14 (D012); no crate depends on it any more, but cobalt-gpui reads its font files and codepoints
 vendor/gpui_platform_web gpui's web platform crate with its unicode-properties pin relaxed (COBALT-PATCH.md)
+assets/world.bin        outlines under the map view (scripts/make-world.py, from Natural Earth)
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)
 site/                   GitHub Pages homepage (static; lists the latest release via the GitHub API)
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)

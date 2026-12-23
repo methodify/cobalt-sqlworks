@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **See a result on a map.** When a result has a latitude and a longitude column (`lat` and `lon`,
+  `pickup_latitude` and `pickup_longitude`), shapes as WKT text, or a SQL Server `geography` or
+  `geometry` column, choose **Map** above it. Cobalt draws points, lines, and areas over country
+  outlines. Turn the mouse wheel to zoom, drag to move, and click a place to see its row. A map
+  shows up to 10,000 rows. The outlines are part of Cobalt, so a map makes no network request.
+  Shapes that aren't on the earth, such as a floor plan, draw without outlines. Curves aren't drawn;
+  the map says how many rows it couldn't read. To hide the button, clear **Map view for results** in
+  **Settings > Advanced > Features**.
 - **Send feedback with a picture.** Choose **Help > Send Feedback** for a picture of the Cobalt
   window. Draw on it, put a box around something, or cover private data with **Redact**, and add a
   note. Then copy or save the picture, and copy the note with your Cobalt version under it. Cobalt

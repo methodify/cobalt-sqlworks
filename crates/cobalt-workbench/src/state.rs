@@ -1050,6 +1050,10 @@ pub struct ResultSetView {
     pub pivot: Option<PivotView>,
     /// The graph shown instead of the grid (the Graph toggle).
     pub graph: Option<GraphView>,
+    /// The map shown instead of the grid (the Map toggle).
+    pub map: Option<MapView>,
+    /// What a map of the set would read, and how many rows that was decided on.
+    pub map_fit: (usize, Option<cobalt_results::geo::MapSpec>),
     /// 0-based batch (`GO`) the set came from.
     pub batch: usize,
     /// The statement of the run's [`RunView::views`] this set belongs to, and its 1-based set
@@ -1081,8 +1085,18 @@ impl ResultSetView {
         [chart, pivot, format]
     }
 
+    /// The columns a map of this set reads, if it has some (looked for again while the first rows
+    /// arrive).
+    pub fn mappable(&mut self) -> Option<cobalt_results::geo::MapSpec> {
+        let rows = self.rs.row_count().min(cobalt_results::geo::SNIFF_ROWS);
+        if rows != self.map_fit.0 {
+            self.map_fit = (rows, cobalt_results::geo::detect(&self.rs));
+        }
+        self.map_fit.1
+    }
+
     pub fn new(rs: Arc<ResultSet>, is_plan: bool) -> Self {
-        Self { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None, pivot: None, graph: None, batch: 0, bound: None, written: None }
+        Self { rs, grid: GridState::default(), is_plan, profile: None, chart: None, edits: None, links: None, pivot: None, graph: None, map: None, map_fit: (0, None), batch: 0, bound: None, written: None }
     }
 }
 
@@ -1158,6 +1172,22 @@ pub struct GraphView {
 impl GraphView {
     pub fn new(spec: cobalt_results::graph::GraphSpec) -> Self {
         Self { spec, data: None, built_for: None, focus: None }
+    }
+}
+
+/// A result set as places on a map.
+pub struct MapView {
+    pub spec: cobalt_results::geo::MapSpec,
+    /// Shapes as places on the earth, over its outlines; off draws them as a plan.
+    pub earth: bool,
+    pub data: Option<Arc<cobalt_results::geo::MapData>>,
+    /// The spec, `earth` and view generation the data was built for.
+    pub built_for: Option<(cobalt_results::geo::MapSpec, bool, u64)>,
+}
+
+impl MapView {
+    pub fn new(spec: cobalt_results::geo::MapSpec) -> Self {
+        Self { spec, earth: true, data: None, built_for: None }
     }
 }
 

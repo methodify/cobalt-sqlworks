@@ -20,6 +20,7 @@ mod host;
 mod keymap;
 mod kit;
 mod logs;
+mod map;
 mod marks;
 mod menubar;
 mod messages;

@@ -66,7 +66,7 @@ pub struct GraphSpec {
 }
 
 /// A column name's words, in lower case: `ParentId`, `parent_id` and `Parent ID` are the same two.
-fn words(name: &str) -> Vec<String> {
+pub(crate) fn words(name: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut lower = false;
     for c in name.chars() {

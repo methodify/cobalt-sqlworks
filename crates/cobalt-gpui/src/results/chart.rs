@@ -588,7 +588,7 @@ fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
 }
 
 /// Rasterise an SVG at `scale` into PNG bytes and the picture's size in pixels.
-fn render_png(svg: &str, scale: f32) -> Result<(Vec<u8>, (u32, u32)), String> {
+pub(crate) fn render_png(svg: &str, scale: f32) -> Result<(Vec<u8>, (u32, u32)), String> {
     let opt = resvg::usvg::Options { fontdb: fonts(), font_family: "Arial".into(), ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(svg, &opt).map_err(|e| e.to_string())?;
     let size = tree.size().to_int_size().scale_by(scale).ok_or("the chart has no size")?;
@@ -929,7 +929,7 @@ impl Painter for GpuiPainter<'_, '_> {
 }
 
 /// Writes the chart as SVG for resvg.
-struct SvgPainter {
+pub(crate) struct SvgPainter {
     out: String,
     clips: usize,
     clipped: bool,
@@ -951,7 +951,7 @@ fn svg_points(pts: &[Point<Pixels>]) -> String {
 }
 
 impl SvgPainter {
-    fn new(w: f32, h: f32, bg: Hsla) -> Self {
+    pub(crate) fn new(w: f32, h: f32, bg: Hsla) -> Self {
         let mut out = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}" font-family="Segoe UI, Helvetica, Arial, DejaVu Sans, Noto Sans, sans-serif">"#);
         let (c, _) = svg_color(bg.opacity(1.0));
         out.push_str(&format!(r#"<rect width="100%" height="100%" fill="{c}"/>"#));
@@ -963,7 +963,7 @@ impl SvgPainter {
         if a < 1.0 { format!(r#"{attr}="{c}" {attr}-opacity="{a:.3}""#) } else { format!(r#"{attr}="{c}""#) }
     }
 
-    fn finish(mut self) -> String {
+    pub(crate) fn finish(mut self) -> String {
         self.clip(None);
         self.out.push_str("</svg>");
         self.out

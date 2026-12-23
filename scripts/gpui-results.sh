@@ -129,6 +129,37 @@ check "Past 300 nodes, rows are left out" "$(graph 'g["nodes"], g["left_out"]') 
 query "select 1 a"
 check "One column has no Graph button" "$(count 'name=graph toggle')" "0"
 
+# ---- a result as a map
+mapped() { A views | python -c 'import json,sys
+m = json.load(sys.stdin)["invoked"]["result"]["sets"][0]["map"]; print(eval(sys.argv[1]))' "$1" | tr -d '\r'; }
+query "select * from (values ('Paris', 48.86, 2.35), ('Oslo', 59.91, 10.75), ('nowhere', null, null), ('wrong', 123.0, 5.0)) t(city, latitude, longitude)"
+click "name=map toggle"
+check "The map takes latitude and longitude by name" "$(mapped 'm["spec"], m["places"], m["empty"], m["unreadable"], m["earth"]')" "(['latitude', 'longitude'], 2, 1, 1, True)"
+check "... and says what it shows" "$(count 'name=map shows 2 places · 1 row without one') $(count "name^=1 row can't be read as a place")" "1 1"
+query "select * from (values (1, 'Null Island', geography::Point(0, 0, 4326)), (2, 'a triangle', geography::STGeomFromText('POLYGON((-10 -10, 10 -10, 0 -2, -10 -10))', 4326)), (3, 'a line and a point', geography::STGeomFromText('GEOMETRYCOLLECTION(LINESTRING(-20 5, 20 5), POINT(0 10))', 4326)), (4, 'lines', geography::STGeomFromText('MULTILINESTRING((1 1, 2 2), (3 3, 4 4, 5 3))', 4326)), (5, 'empty', geography::STGeomFromText('POINT EMPTY', 4326))) t(n, name, place)"
+click "name=map toggle"
+check "SQL Server's geography draws" "$(mapped 'm["spec"], m["places"], m["empty"], m["unreadable"]')" "(['place'], 4, 1, 0)"
+read -r x y w h < <(left "name=result map")
+# (0, 0) is in the middle from side to side, and 5 degrees south of the middle from top to bottom:
+# the places run from 10 degrees north to 10 degrees south
+A pointer --args "{\"action\":\"click\",\"x\":$((x + w / 2)),\"y\":$((y + h / 2)),\"screen\":true}" >/dev/null; sleep 0.6
+check "A click selects the place there" "$(count 'name=map selected Row 1 · n: 1 · name: Null Island')" "1"
+A pointer --args "{\"action\":\"drag\",\"x\":$((x + w / 2)),\"y\":$((y + h / 2)),\"x2\":$((x + w / 2 + 60)),\"y2\":$((y + h / 2 + 20)),\"screen\":true}" >/dev/null; sleep 0.6
+A pointer --args "{\"action\":\"click\",\"x\":$((x + w / 2)),\"y\":$((y + h / 2)),\"screen\":true}" >/dev/null; sleep 0.6
+check "A drag moves the map, so nothing is there now" "$(count 'name^=map selected')" "0"
+A pointer --args "{\"action\":\"click\",\"x\":$((x + w / 2 + 60)),\"y\":$((y + h / 2 + 20)),\"screen\":true}" >/dev/null; sleep 0.6
+check "... and the place moved with it" "$(count 'name^=map selected Row 1 ')" "1"
+click "name=map close"
+check "Closing goes back to the grid" "$(mapped m)" "None"
+query "select * from (values (1, geometry::STGeomFromText('POLYGON((0 0, 400 0, 400 300, 0 300, 0 0), (50 50, 90 50, 90 90, 50 50))', 0)), (2, geometry::STGeomFromText('MULTIPOLYGON(((500 0, 600 0, 600 50, 500 0)), ((700 0, 800 0, 800 50, 700 0)))', 0)), (3, geometry::STGeomFromText('CIRCULARSTRING(0 0, 1 1, 2 0)', 0))) t(n, g)"
+click "name=map toggle"
+check "A plan draws without the world, and a curve is reported" "$(mapped 'm["places"], m["earth"], m["unreadable"]') $(count "name^=1 row can't be read as a place. These coordinates")" "(2, False, 1) 1"
+query "select top 10050 concat('POINT(', row_number() over (order by (select 1)) % 180, ' ', row_number() over (order by (select 1)) % 80, ')') p from sys.all_columns a cross join sys.all_columns b"
+click "name=map toggle"
+check "WKT text draws, up to 10,000 rows" "$(mapped 'm["spec"], m["places"], m["left_out"]') $(count 'name^=50 rows left out: a map shows up to 10,000 rows')" "(['p'], 10000, 50) 1"
+query "select 1 a, 'Point of sale' b"
+check "A result without places has no Map button" "$(count 'name=map toggle')" "0"
+
 # ---- a lineage report: opens as a graph, and selecting an item leaves what uses it
 A lineage_sample --args '{"rows": [
   ["Daily","DataPipeline","Load","Notebook","","pipeline.json","by id"],

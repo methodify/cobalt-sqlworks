@@ -6,7 +6,7 @@ use crate::grid::results::{self, chart, matrix, view, view_fmt, view_mut};
 use crate::kit::ph;
 use cobalt_core::chart::Agg;
 use cobalt_results::CellFormatter;
-use cobalt_workbench::state::ResultSetView;
+use cobalt_workbench::state::{ResultSetView, Selection};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
@@ -19,6 +19,8 @@ use std::sync::Arc;
 pub struct State {
     pub(crate) charts: chart::Charts,
     /// The graphs' zoom, pan and selection, by tab and set.
+    /// The maps' zoom, position and selection, by tab and set.
+    pub(crate) maps: std::collections::HashMap<(cobalt_core::TabId, usize), crate::map::Shared>,
     pub(crate) graphs: std::collections::HashMap<(cobalt_core::TabId, usize), std::rc::Rc<std::cell::RefCell<crate::graph::State>>>,
 }
 
@@ -27,7 +29,7 @@ pub fn render(v: &mut CobaltView, idx: usize, set: usize, window: &mut Window, c
     let tab = v.wb.state.tabs.get(idx)?;
     let vw = view(v, idx, set)?;
     // Explore's matrix sits on the first set, unless a chart was asked for
-    if set == 0 && vw.chart.is_none() && vw.graph.is_none() {
+    if set == 0 && vw.chart.is_none() && vw.graph.is_none() && vw.map.is_none() {
         if let Some(pt) = tab.explore.as_deref().filter(|e| e.matrix).and_then(|e| e.pivot.clone()) {
             return Some(matrix::render(SharedString::from(format!("explore-matrix-{}", tab.id)), pt, "explore matrix", cx));
         }
@@ -37,6 +39,9 @@ pub fn render(v: &mut CobaltView, idx: usize, set: usize, window: &mut Window, c
     }
     if vw.graph.is_some() && vw.chart.is_none() && v.wb.settings.features.result_graph {
         return graph(v, idx, set, cx);
+    }
+    if vw.map.is_some() && vw.chart.is_none() && v.wb.settings.features.result_map {
+        return map(v, idx, set, cx);
     }
     if vw.chart.is_some() {
         return chart::render(v, idx, set, window, cx);
@@ -173,6 +178,129 @@ fn graph(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
         div().p_3().text_color(theme.muted_foreground).child("No rows with a value in these columns.").into_any_element()
     } else {
         crate::graph::canvas_of("result graph", &data, &state, cx)
+    };
+    Some(v_flex().size_full().min_w_0().child(strip).child(div().flex_1().min_h_0().child(body)).into_any_element())
+}
+
+/// The map with its strip: what it reads, what is shown, the place selected, and the zoom.
+fn map(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+    use cobalt_results::geo::{coordinate_columns, of_result, shape_columns, MapSpec, MAX_POINTS, MAX_SHAPES};
+    let fmt = view_fmt(v, idx, set);
+    let tab = v.wb.state.tabs[idx].id;
+    let state = v.setviews_ui.maps.entry((tab, set)).or_default().clone();
+    let vw = view_mut(v, idx, set)?;
+    let m = vw.map.as_mut()?;
+    let key = (m.spec, m.earth, vw.rs.generation());
+    if m.built_for != Some(key) || m.data.is_none() {
+        // another order or filter moves the rows, so the row selected is another place
+        if m.built_for.is_some() {
+            state.borrow_mut().selected = None;
+        }
+        m.data = Some(Arc::new(of_result(&vw.rs, m.spec, Some(m.earth))));
+        m.built_for = Some(key);
+    }
+    let (spec, earth, data) = (m.spec, m.earth, m.data.clone()?);
+    let names: Vec<String> = vw.rs.columns.iter().map(|c| c.name.clone()).collect();
+    let theme = cx.theme().clone();
+    let plural = |n: usize, what: &str| format!("{} {what}{}", results::count(n as u64), if n == 1 { "" } else { "s" });
+    let pick = |label: &'static str, picked: usize, columns: Vec<usize>, with: fn(MapSpec, usize) -> MapSpec, cx: &mut Context<CobaltView>| {
+        let options = columns.into_iter().map(|i| (names[i].clone(), i, i == picked)).collect();
+        let state = state.clone();
+        h_flex().gap_1().child(div().text_color(theme.muted_foreground).child(label)).child(results::windows::choice(SharedString::from(format!("map-{label}-{set}")), names[picked].clone(), format!("map {}", label.to_lowercase()), options, move |v, i| {
+            if let Some(m) = view_mut(v, idx, set).and_then(|vw| vw.map.as_mut()) {
+                m.spec = with(m.spec, i);
+            }
+            state.borrow_mut().fit();
+        }, cx))
+    };
+    let columns: Vec<AnyElement> = match spec {
+        MapSpec::LatLon { lat, lon } => vec![
+            pick("Latitude", lat, coordinate_columns(&vw.rs), |s, lat| if let MapSpec::LatLon { lon, .. } = s { MapSpec::LatLon { lat, lon } } else { s }, cx).into_any_element(),
+            pick("Longitude", lon, coordinate_columns(&vw.rs), |s, lon| if let MapSpec::LatLon { lat, .. } = s { MapSpec::LatLon { lat, lon } } else { s }, cx).into_any_element(),
+        ],
+        MapSpec::Shape { col } => {
+            let outlines = gpui_kit::component::checkbox::Checkbox::new(("map-outlines", set)).label("World outlines").aria_label("map world outlines").checked(earth).tooltip("The coordinates are longitudes and latitudes. Clear it for a floor plan or another drawing.").on_click(cx.listener(move |v, on: &bool, _, cx| {
+                if let Some(m) = view_mut(v, idx, set).and_then(|vw| vw.map.as_mut()) {
+                    m.earth = *on;
+                }
+                if let Some(s) = v.setviews_ui.maps.get(&(tab, set)) {
+                    s.borrow_mut().fit();
+                }
+                cx.notify();
+            }));
+            vec![pick("Shapes", col, shape_columns(&vw.rs), |_, col| MapSpec::Shape { col }, cx).into_any_element(), outlines.into_any_element()]
+        }
+    };
+    let mut shown = plural(data.shapes.len(), "place");
+    if data.empty > 0 {
+        shown += &format!(" · {} without one", plural(data.empty, "row"));
+    }
+    let mut notes: Vec<String> = Vec::new();
+    if data.unreadable > 0 {
+        notes.push(format!("{} can't be read as a place", plural(data.unreadable, "row")));
+    }
+    if data.left_out > 0 {
+        notes.push(format!("{} left out: a map shows up to {} rows and {} points. Filter the result to see others.", plural(data.left_out, "row"), results::count(MAX_SHAPES as u64), results::count(MAX_POINTS as u64)));
+    }
+    if earth && !data.earth && !data.shapes.is_empty() {
+        notes.push("These coordinates aren't longitudes and latitudes, so there are no outlines".into());
+    }
+    // the place selected, by the first columns that aren't the place itself
+    let picked = state.borrow().selected.map(|row| {
+        let used = |c: usize| match spec {
+            MapSpec::LatLon { lat, lon } => c == lat || c == lon,
+            MapSpec::Shape { col } => c == col,
+        };
+        let about: Vec<String> = (0..names.len()).filter(|c| !used(*c)).take(3).map(|c| format!("{}: {}", names[c], results::clip(&vw.rs.cell_text(row, c, &fmt), 40))).collect();
+        std::iter::once(format!("Row {}", results::count(row as u64 + 1))).chain(about).collect::<Vec<_>>().join(" · ")
+    });
+    let zoom = |id: &'static str, glyph: &'static str, tip: &'static str, a11y: &'static str, factor: f64, cx: &mut Context<CobaltView>| {
+        let state = state.clone();
+        results::icon_button((id, set), glyph, tip, a11y).on_click(cx.listener(move |_, _, _, cx| {
+            let mut s = state.borrow_mut();
+            if factor > 0.0 { s.zoom_by(factor) } else { s.fit() }
+            cx.notify();
+        }))
+    };
+    let status = |id: &'static str, label: String, text: String| div().id((id, set)).role(Role::Status).aria_label(label).test_support().child(text);
+    let strip = h_flex()
+        .flex_wrap()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .text_xs()
+        .bg(theme.sidebar)
+        .border_b_1()
+        .border_color(theme.border)
+        .children(columns)
+        .child(status("map-shown", format!("map shows {shown}"), shown).text_color(theme.muted_foreground))
+        .children((!notes.is_empty()).then(|| {
+            let text = notes.join(". ");
+            status("map-notes", text.clone(), text).text_color(theme.warning)
+        }))
+        .children(picked.map(|t| status("map-selected", format!("map selected {t}"), t)))
+        .child(div().flex_1())
+        .child(zoom("map-zoom-out", ph::MAGNIFYING_GLASS_MINUS, "Zoom out (mouse wheel)", "map zoom out", 1.0 / 1.5, cx))
+        .child(zoom("map-zoom-in", ph::MAGNIFYING_GLASS_PLUS, "Zoom in (mouse wheel)", "map zoom in", 1.5, cx))
+        .child(zoom("map-fit", ph::ARROWS_OUT_CARDINAL, "Zoom to fit", "map zoom to fit", 0.0, cx))
+        .child(results::icon_button(("map-close", set), ph::X, "Back to the grid", "map close").on_click(cx.listener(move |v, _, _, cx| {
+            if let Some(vw) = view_mut(v, idx, set) {
+                vw.map = None;
+            }
+            v.setviews_ui.maps.remove(&(tab, set));
+            cx.notify();
+        })));
+    let body = if data.shapes.is_empty() {
+        div().p_3().text_color(theme.muted_foreground).child("No rows with a place in these columns.").into_any_element()
+    } else {
+        // the grid has the row selected when you go back to it
+        crate::map::canvas_of(&data, &state, move |v, row| {
+            if let Some(vw) = view_mut(v, idx, set) {
+                vw.grid.selection = Selection::Rows { r0: row, r1: row };
+                vw.grid.anchor = Some((row, 0));
+                vw.grid.scroll_to = Some((row, 0));
+            }
+        }, cx)
     };
     Some(v_flex().size_full().min_w_0().child(strip).child(div().flex_1().min_h_0().child(body)).into_any_element())
 }

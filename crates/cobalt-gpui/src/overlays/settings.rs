@@ -1352,6 +1352,7 @@ impl P<'_, '_> {
             .child(self.check("plan-minimap", "Plan minimap", |s| &mut s.features.plan_minimap).tooltip("The overview in the corner of a plan that doesn't fit."))
             .child(self.check("plan-flame", "Plan flame chart", |s| &mut s.features.plan_flame_chart).tooltip("The plan viewer's chart of where the time went, operator by operator."))
             .child(self.check("result-graph", "Graph view for results", |s| &mut s.features.result_graph).tooltip("The Graph button above a result: rows with a from and a to column, drawn as nodes and edges."))
+            .child(self.check("result-map", "Map view for results", |s| &mut s.features.result_map).tooltip("The Map button above a result with a latitude and a longitude column, or a column of shapes. The outlines are in the app: a map asks the network for nothing."))
             .child(self.check("ssh-tunnels", "SSH tunnels", |s| &mut s.features.ssh_tunnels).tooltip("The SSH section in the connection dialog, for SQL Server and PostgreSQL. Connections that already use a tunnel keep it."))
             .child(self.check("azure-discovery", "Azure SQL browsing and firewall rules", |s| &mut s.features.azure_discovery).tooltip("Browse Azure in the connection dialog, and the offer to add a firewall rule when an Azure SQL server refuses this computer's address."))
             .child(self.check("feedback", "Send feedback", |s| &mut s.features.feedback).tooltip("Help › Send Feedback: a picture of the window to mark up and redact, and a note. Cobalt sends nothing."))
