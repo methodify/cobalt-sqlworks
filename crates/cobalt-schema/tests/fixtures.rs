@@ -109,7 +109,7 @@ fn the_catalog_says_the_less_common_things() {
     let plain = s.sequences.iter().find(|q| q.name.name == "Plain").unwrap();
     assert_eq!((&plain.min, &plain.max, plain.cache), (&None, &None, Cache::None));
     let lines = &s.table_types[0];
-    assert_eq!((lines.keys.len(), lines.checks.len(), lines.indexes.len()), (2, 1, 1));
+    assert_eq!((lines.primary_key.is_some(), lines.uniques.len(), lines.checks.len(), lines.indexes.len()), (true, 1, 1, 1));
     assert!(lines.columns[2].default.is_some());
 
     let m = |n: &str| s.modules.iter().find(|m| m.name.name == n).unwrap();

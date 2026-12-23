@@ -162,6 +162,10 @@ pub fn queries() -> Vec<(&'static str, String)> {
             ),
         ),
         q(
+            "module_columns",
+            format!("SELECT s.name AS [schema], o.name AS module, c.name FROM sys.columns c JOIN sys.objects o ON o.object_id = c.object_id JOIN sys.schemas s ON s.schema_id = o.schema_id WHERE o.type IN ('V', 'IF') AND {OURS} ORDER BY c.object_id, c.column_id"),
+        ),
+        q(
             "principals",
             "SELECT p.name, p.type, o.name AS owner, p.authentication_type AS sign_in, p.default_schema_name AS default_schema, CASE WHEN p.authentication_type IN (1, 3) THEN SUSER_SNAME(p.sid) END AS login \
              FROM sys.database_principals p LEFT JOIN sys.database_principals o ON o.principal_id = p.owning_principal_id WHERE p.principal_id > 4 AND p.is_fixed_role = 0"
@@ -538,6 +542,13 @@ struct ModuleRow {
 }
 
 #[derive(Deserialize)]
+struct ModuleColumnRow {
+    schema: String,
+    module: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
 struct PrincipalRow {
     name: String,
     r#type: String,
@@ -723,9 +734,11 @@ pub fn build(answers: &Answers) -> Result<Reading> {
             let t = &mut s.table_types[i];
             if pk || uq {
                 index.name = None;
-                t.keys.push(index);
-            } else {
-                t.indexes.push(index);
+            }
+            match (pk, uq) {
+                (true, _) => t.primary_key = Some(index),
+                (_, true) => t.uniques.push(index),
+                _ => t.indexes.push(index),
             }
         } else if let Some(i) = tables.get(&id) {
             let t = &mut s.tables[*i];
@@ -739,6 +752,10 @@ pub fn build(answers: &Answers) -> Result<Reading> {
         }
     }
 
+    let mut columns: HashMap<Name, Vec<String>> = HashMap::new();
+    for c in rows::<ModuleColumnRow>(answers, "module_columns")? {
+        columns.entry(Name::new(c.schema, c.module)).or_default().push(c.name);
+    }
     for m in rows::<ModuleRow>(answers, "modules")? {
         // an encrypted one is counted among the unread
         let Some(definition) = m.definition else { continue };
@@ -752,7 +769,9 @@ pub fn build(answers: &Answers) -> Result<Reading> {
             _ => ModuleKind::DatabaseTrigger,
         };
         let parent = m.parent_schema.zip(m.parent).map(|(s, n)| Name::new(s, n));
-        s.modules.push(Module { kind, name: Name::new(m.schema, m.name), definition: script(&definition), ansi_nulls: m.ansi_nulls, quoted_identifier: m.quoted, parent, disabled: m.disabled });
+        let name = Name::new(m.schema, m.name);
+        let columns = columns.remove(&name).unwrap_or_default();
+        s.modules.push(Module { kind, name, columns, definition: script(&definition), ansi_nulls: m.ansi_nulls, quoted_identifier: m.quoted, parent, disabled: m.disabled });
     }
     for p in rows::<PrincipalRow>(answers, "principals")? {
         match p.r#type.trim() {

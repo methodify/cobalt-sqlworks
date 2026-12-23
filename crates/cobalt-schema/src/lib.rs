@@ -8,6 +8,10 @@
 pub mod catalog;
 pub mod dac;
 mod model;
+pub mod pack;
+pub mod publish;
+mod refs;
+mod sql;
 mod text;
 
 pub use model::*;

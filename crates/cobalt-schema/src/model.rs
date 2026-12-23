@@ -150,7 +150,8 @@ pub struct TableType {
     pub name: Name,
     pub memory_optimized: bool,
     pub columns: Vec<Column>,
-    pub keys: Vec<Index>,
+    pub primary_key: Option<Index>,
+    pub uniques: Vec<Index>,
     pub checks: Vec<Check>,
     pub indexes: Vec<Index>,
 }
@@ -367,6 +368,10 @@ pub enum Action {
 
 impl Action {
     /// The number DacFx and `sys.foreign_keys` both use.
+    pub(crate) fn code(self) -> u8 {
+        self as u8
+    }
+
     pub(crate) fn from_code(n: u8) -> Action {
         [Action::None, Action::Cascade, Action::SetNull, Action::SetDefault].get(n as usize).copied().unwrap_or_default()
     }
@@ -385,6 +390,8 @@ pub struct Module {
     /// What a trigger is on; `None` when that is the database.
     pub parent: Option<Name>,
     pub disabled: bool,
+    /// The names of the columns of a view or an inline function, which the text need not say.
+    pub columns: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -437,6 +444,10 @@ pub enum SignIn {
 
 impl SignIn {
     /// The number DacFx and `sys.database_principals` both use.
+    pub(crate) fn code(self) -> u8 {
+        self as u8
+    }
+
     pub(crate) fn from_code(n: u8) -> SignIn {
         [SignIn::None, SignIn::Login, SignIn::Database, SignIn::Windows, SignIn::External].get(n as usize).copied().unwrap_or_default()
     }
@@ -497,7 +508,7 @@ impl Schema {
         }
         for t in &mut self.table_types {
             let memory = t.memory_optimized;
-            t.keys.iter_mut().chain(&mut t.indexes).for_each(|i| i.settle(memory));
+            t.primary_key.iter_mut().chain(&mut t.uniques).chain(&mut t.indexes).for_each(|i| i.settle(memory));
         }
         self.sort();
     }
@@ -530,7 +541,7 @@ impl Schema {
             t.xml_indexes.sort();
         }
         for t in &mut self.table_types {
-            by_name(&mut t.keys);
+            by_name(&mut t.uniques);
             by_name(&mut t.indexes);
             t.checks.sort();
         }
