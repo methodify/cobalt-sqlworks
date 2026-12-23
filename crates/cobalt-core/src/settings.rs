@@ -43,11 +43,13 @@ pub struct FeatureSettings {
     pub fabric_studio: bool,
     /// The Graph button above a result: rows with a from and a to column as nodes and edges.
     pub result_graph: bool,
+    /// The SSH tunnel section in the connection dialog. Connections that already have one keep it.
+    pub ssh_tunnels: bool,
 }
 
 impl Default for FeatureSettings {
     fn default() -> Self {
-        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true }
+        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true, ssh_tunnels: true }
     }
 }
 

@@ -53,6 +53,9 @@ impl LibraryExport {
     /// Remove keyring references (passwords, client secrets) from every profile.
     pub fn strip_secrets(&mut self) {
         for p in &mut self.profiles {
+            if let Some(ssh) = &mut p.options.ssh {
+                ssh.secret = None;
+            }
             match &mut p.auth {
                 AuthMethod::SqlLogin { password, .. } => *password = None,
                 AuthMethod::EntraServicePrincipal { secret, .. } => *secret = None,

@@ -21,3 +21,4 @@ than re-litigating.
 | [D013](D013_postgres_simple_protocol.md) | PostgreSQL: scripts run statement by statement over the simple query protocol, each row-returning statement described first; text to Arrow for the types the grid shows as themselves, the rest text with the PostgreSQL type name | 2026-10-30 |
 | [D014](D014_scope_additions_roadmap.md) | Schema compare, source control and SQL Agent move into scope (reversing D002's outs); roadmap order, MCP server off by default, Kusto and Quack next, directives as SQL comments | 2026-12-16 |
 | [D015](D015_roadmap_triage.md) | Roadmap triage: Slates 7 and 8, the leftovers and part of the gap table stay; the backlog is declined (amends D014); rejected scope kept in `docs/rejected_scope.md` | 2026-12-22 |
+| [D016](D016_ssh_tunnels.md) | SSH tunnels: in-process with russh and no local port, a session per connection, the host key pinned to the connection | 2026-12-23 |

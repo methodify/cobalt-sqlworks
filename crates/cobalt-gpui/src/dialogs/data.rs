@@ -190,7 +190,7 @@ impl Keys {
 /// `keys` (as `dialogs/forms` does); an open drop-down menu takes Escape for itself first, since
 /// key bindings reach the focused menu before the card's key listener.
 #[allow(clippy::too_many_arguments)]
-fn card(v: &mut CobaltView, id: &'static str, title: impl Into<SharedString>, width: f32, body: impl IntoElement, footer: impl IntoElement, keys: Keys, cx: &mut Context<CobaltView>) -> AnyElement {
+fn card(v: &mut CobaltView, id: &'static str, title: impl Into<SharedString>, width: f32, body: impl IntoElement, footer: impl IntoElement, keys: Keys, window: &Window, cx: &mut Context<CobaltView>) -> AnyElement {
     let focus = v.dialogs_ui.data.card_focus(cx);
     let theme = cx.theme().clone();
     let title = title.into();
@@ -204,7 +204,8 @@ fn card(v: &mut CobaltView, id: &'static str, title: impl Into<SharedString>, wi
         .track_focus(&focus)
         .key_context("CobaltDialog")
         .w(px(width))
-        .max_h(relative(0.92))
+        // the middle scrolls, so the buttons stay in the window
+        .max_h(window.viewport_size().height - px(60.))
         .p_4()
         .gap_3()
         .rounded_lg()

@@ -6,6 +6,8 @@ pub enum DriverError {
     Connect(String),
     #[error("login failed: {0}")]
     Login(String),
+    #[error("SSH tunnel: {0}")]
+    Tunnel(String),
     #[error("TLS error: {0}")]
     Tls(String),
     #[error("{}", .0.message)]
@@ -28,6 +30,10 @@ impl DriverError {
     /// A hint we can show under the raw error (certificate/firewall/login guidance).
     pub fn hint(&self) -> Option<&'static str> {
         let text = self.to_string().to_ascii_lowercase();
+        // before the rest: "connection refused" and the like then speak of the SSH server
+        if text.contains("ssh tunnel") {
+            return crate::ssh::hint(&text);
+        }
         if text.contains("tls handshake") {
             return Some("The TLS handshake failed: the server may not offer TLS. Set Encrypt to Optional in the connection's advanced options for a server without SSL, or enable \"Trust server certificate\" for a self-signed one.");
         }

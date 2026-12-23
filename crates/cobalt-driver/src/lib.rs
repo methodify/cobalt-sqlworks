@@ -7,6 +7,7 @@ pub mod error;
 #[cfg(feature = "mssql")]
 pub mod mssql;
 pub mod sqlite;
+pub mod ssh;
 pub mod duckdb;
 pub mod postgres;
 
@@ -273,7 +274,11 @@ pub struct MultiDriver {
     pub sqlite: std::sync::Arc<dyn Driver>,
     pub duckdb: std::sync::Arc<dyn Driver>,
     pub postgres: std::sync::Arc<dyn Driver>,
+    /// Reads the keychain, for the SSH password or passphrase a profile refers to.
+    pub secrets: SecretLookup,
 }
+
+pub type SecretLookup = Arc<dyn Fn(&cobalt_core::SecretRef) -> Option<cobalt_core::Secret> + Send + Sync>;
 
 #[async_trait]
 impl Driver for MultiDriver {
@@ -282,6 +287,15 @@ impl Driver for MultiDriver {
     }
 
     async fn connect(&self, profile: &ConnectionProfile, creds: &ResolvedCredentials, role: ConnectionRole) -> Result<Box<dyn Connection>> {
+        let mut with_secret;
+        let mut profile = profile;
+        if let Some(cobalt_core::SshOptions { typed: None, secret: Some(r), .. }) = &profile.options.ssh {
+            with_secret = profile.clone();
+            if let Some(ssh) = &mut with_secret.options.ssh {
+                ssh.typed = (self.secrets)(r);
+            }
+            profile = &with_secret;
+        }
         match profile.engine {
             cobalt_core::EngineFamily::Tds => self.tds.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::Sqlite => self.sqlite.connect(profile, creds, role).await,

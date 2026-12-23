@@ -81,7 +81,7 @@ fn graph(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
     let theme = cx.theme().clone();
     let muted = |t: String| div().text_color(theme.muted_foreground).child(t);
     let plural = |n: usize, what: &str| format!("{} {what}{}", results::count(n as u64), if n == 1 { "" } else { "s" });
-    let mut end = |from: bool, cx: &mut Context<CobaltView>| {
+    let end = |from: bool, cx: &mut Context<CobaltView>| {
         let (label, picked) = if from { ("From", spec.from) } else { ("To", spec.to) };
         let options = names.iter().enumerate().map(|(i, n)| (n.clone(), i, i == picked)).collect();
         let state = state.clone();

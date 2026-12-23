@@ -95,6 +95,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     let body = match &v.wb.state.dialog {
         Dialog::AuthWaiting { .. } => status::auth(v, window, cx),
         Dialog::UpdateAvailable { .. } => status::update(v, window, cx),
+        Dialog::HostKey { .. } => confirm::host_key(v, window, cx),
         Dialog::ConfirmFabricSave { .. } => confirm::fabric_save(v, window, cx),
         Dialog::ConfirmClose { .. } => confirm::close(v, window, cx),
         Dialog::ConfirmCloseMany { .. } => confirm::close_many(v, window, cx),
@@ -139,6 +140,7 @@ fn dialog_key(d: &Dialog) -> Option<String> {
     Some(match d {
         Dialog::AuthWaiting { profile, .. } => format!("auth:{}", profile.id),
         Dialog::UpdateAvailable { info } => format!("update:{}", info.version),
+        Dialog::HostKey { profile, .. } => format!("host-key:{}", profile.id),
         Dialog::ConfirmFabricSave { tab_index } => format!("fabric-save:{tab_index}"),
         Dialog::ConfirmClose { tab_index } => format!("close:{tab_index}"),
         Dialog::ConfirmCloseMany { tab_ids, .. } => format!("close-many:{}", tab_ids.len()),
@@ -357,6 +359,9 @@ pub(super) fn closed(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
 
 /// Close the dialog the way its Cancel button (or Escape) does.
 pub(super) fn cancel(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) {
+    if matches!(v.wb.state.dialog, Dialog::HostKey { .. }) {
+        return confirm::host_key_answer(v, false, window, cx);
+    }
     match std::mem::take(&mut v.wb.state.dialog) {
         Dialog::AuthWaiting { purpose, cancel, .. } => {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);

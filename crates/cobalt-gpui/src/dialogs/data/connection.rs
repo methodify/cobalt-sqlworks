@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::kit::{self, ph};
-use cobalt_core::{ApplicationIntent, AuthMethod, Color, Encrypt};
+use cobalt_core::{ApplicationIntent, AuthMethod, Color, Encrypt, SshAuth};
 use cobalt_workbench::state::{ConnState, ConnectPurpose, ConnectionDialog};
 
 const ENGINE_LABELS: [&str; 4] = ["SQL Server, Azure SQL, Fabric", "SQLite database file", "DuckDB database file", "PostgreSQL"];
@@ -69,6 +69,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let theme = cx.theme().clone();
     let groups: Vec<String> = v.wb.state.library.groups.iter().map(|g| g.name.clone()).collect();
     let duck_root = v.wb.paths.local_data_dir.clone();
+    let ssh_on = v.wb.settings.features.ssh_tunnels;
     let ui = &mut v.dialogs_ui.data;
     let Dialog::Connection(d) = &mut v.wb.state.dialog else { return div().into_any_element() };
     ui.open(format!("conn:{:?}", d.profile.id));
@@ -131,6 +132,19 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     }
     let database_in = networked.then(|| ui.opt_text("database", &mut d.profile.database, if postgres { "postgres" } else { "<default>" }, window, cx));
     let name_in = ui.opt_text("name", &mut d.profile.name, "optional friendly name", window, cx);
+    // a connection that has a tunnel shows it whatever the setting says
+    let ssh_section = networked && (ssh_on || d.use_ssh);
+    let ssh_auth = ops::ssh_auth_index(&d.ssh.auth);
+    let ssh_in = (ssh_section && d.use_ssh).then(|| {
+        let saved = d.ssh.secret.is_some() && d.profile.options.ssh.as_ref().is_some_and(|s| ops::ssh_auth_index(&s.auth) == ssh_auth);
+        (
+            ui.text("ssh-host", &mut d.ssh.host, "bastion.example.com", false, window, cx),
+            ui.text("ssh-port", &mut d.ssh_port, "22", false, window, cx),
+            ui.text("ssh-user", &mut d.ssh.user, "", false, window, cx),
+            (ssh_auth == 1).then(|| ui.text("ssh-key", &mut d.ssh_key_path, "~/.ssh/id_ed25519", false, window, cx)),
+            (ssh_auth != 0).then(|| ui.text("ssh-secret", &mut d.ssh_secret, if saved { "(saved)" } else if ssh_auth == 1 { "only if the key has one" } else { "" }, true, window, cx)),
+        )
+    });
     let adv_in = d.show_advanced.then(|| {
         let o = &mut d.profile.options;
         (
@@ -248,6 +262,62 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         if let Some(db) = &database_in {
             form = form.child(row("Database", input(db, "Database", 300.)));
         }
+    }
+    if ssh_section {
+        form = form.child(row(
+            "",
+            check("conn-ssh", "Connect through an SSH server", d.use_ssh, true, |dl, c| {
+                if let Dialog::Connection(d) = dl {
+                    d.use_ssh = c;
+                }
+            }, cx),
+        ));
+    }
+    if let Some((host_in, port_in, user_in, key_in, secret_in)) = &ssh_in {
+        let label = ops::SSH_AUTH_LABELS;
+        let mut ssh = v_flex()
+            .pl_4()
+            .gap_1()
+            .child(row("SSH server", h_flex().gap_2().child(input(host_in, "SSH server", 210.)).child(input(port_in, "SSH port", 70.))))
+            .child(row("SSH user", input(user_in, "SSH user", 290.)))
+            .child(row(
+                "Sign in with",
+                combo("conn-ssh-auth", "SSH sign-in", label[ssh_auth], label.iter().enumerate().map(|(i, l)| (l.to_string(), i == ssh_auth)).collect(), 180., |v, i, _, _| {
+                    edit(v, |d| {
+                        d.ssh.auth = match i {
+                            1 => SshAuth::Key { path: d.ssh_key_path.clone() },
+                            2 => SshAuth::Password,
+                            _ => SshAuth::Agent,
+                        };
+                        d.ssh_secret.clear();
+                    })
+                }, cx),
+            ));
+        if let Some(k) = key_in {
+            ssh = ssh.child(row(
+                "Key file",
+                h_flex().gap_2().child(input(k, "SSH key file", 210.)).child(button("conn-browse-ssh", "Browse…", true, |_, _, cx| {
+                    pick_path(cx, false, |v, p| edit(v, |d| d.ssh_key_path = p.to_string_lossy().to_string()));
+                }, cx)),
+            ));
+        }
+        if let Some(s) = secret_in {
+            let (label, name) = if ssh_auth == 1 { ("Passphrase", "SSH key passphrase") } else { ("SSH password", "SSH password") };
+            ssh = ssh.child(row(label, input(s, name, 290.)));
+        }
+        if let Some(pin) = d.ssh.host_key.clone() {
+            ssh = ssh.child(row(
+                "Trusted key",
+                h_flex().gap_2().child(div().id("ssh-pin").role(Role::Status).aria_label(format!("trusted key {pin}")).test_support().w(px(210.)).truncate().text_xs().text_color(theme.muted_foreground).child(pin)).child(
+                    Button::new("conn-ssh-forget").small().label("Forget").accessibility_label("forget the SSH server's key").tooltip("Ask again at the next connection: for a server whose key was replaced").on_click(cx.listener(|v, _, _, cx| {
+                        edit(v, |d| d.ssh.host_key = None);
+                        cx.notify();
+                    })),
+                ),
+            ));
+        }
+        ssh = ssh.child(note("The SSH server looks up the database server's name and port. The password or passphrase is kept in the OS keychain.", cx));
+        form = form.child(ssh);
     }
     form = form.child(row("Name", input(&name_in, "Name", 300.)));
     let gname = if d.group_index == 0 { "(none)".to_string() } else { groups.get(d.group_index - 1).cloned().unwrap_or_default() };
@@ -392,14 +462,14 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     // ---- messages and buttons ----
     let mut footer = v_flex().gap_2();
     if let Some((e, hint)) = &d.error {
-        footer = footer.child(colored(e.clone(), theme.danger));
+        footer = footer.child(div().id("conn-error").role(Role::Status).aria_label(e.clone()).test_support().child(colored(e.clone(), theme.danger)));
         if let Some(h) = hint {
             footer = footer.child(muted(h.clone(), cx));
         }
     }
     match &d.test_result {
-        Some(Ok(m)) => footer = footer.child(h_flex().gap_1().text_sm().text_color(theme.success).child(kit::icon(ph::CHECK_CIRCLE)).child(m.clone())),
-        Some(Err(e)) => footer = footer.child(h_flex().gap_1().text_sm().text_color(theme.danger).child(kit::icon(ph::X_CIRCLE)).child(e.clone())),
+        Some(Ok(m)) => footer = footer.child(h_flex().id("conn-test-result").role(Role::Status).aria_label(m.clone()).test_support().gap_1().text_sm().text_color(theme.success).child(kit::icon(ph::CHECK_CIRCLE)).child(m.clone())),
+        Some(Err(e)) => footer = footer.child(h_flex().id("conn-test-result").role(Role::Status).aria_label(e.clone()).test_support().gap_1().text_sm().text_color(theme.danger).child(kit::icon(ph::X_CIRCLE)).child(e.clone())),
         None => {}
     }
     let testing = d.testing;
@@ -419,5 +489,5 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
             save(v, true, window, cx);
         }
     });
-    card(v, "connection-dialog", title, 720., body, footer, keys, cx)
+    card(v, "connection-dialog", title, 720., body, footer, keys, window, cx)
 }

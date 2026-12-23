@@ -403,6 +403,56 @@ pub struct ConnectionOptions {
     /// File databases: create the file when it does not exist.
     #[serde(default)]
     pub create_if_missing: bool,
+    /// Networked databases: reach the server through this SSH server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<SshOptions>,
+}
+
+/// An SSH server a connection goes through. The database's host name and port are looked up there,
+/// not on this computer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SshOptions {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth: SshAuth,
+    /// The password, or the key file's passphrase, in the OS keychain.
+    #[serde(default)]
+    pub secret: Option<SecretRef>,
+    /// The server's trusted host key, as [`SshOptions::pin`] writes it. `None` = not trusted yet.
+    #[serde(default)]
+    pub host_key: Option<String>,
+    /// The secret itself while connecting. Never saved.
+    #[serde(skip)]
+    pub typed: Option<Secret>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SshAuth {
+    /// The keys the running SSH agent holds.
+    #[default]
+    Agent,
+    Key { path: String },
+    Password,
+}
+
+impl Default for SshOptions {
+    fn default() -> Self {
+        Self { host: String::new(), port: 22, user: String::new(), auth: SshAuth::Agent, secret: None, host_key: None, typed: None }
+    }
+}
+
+impl SshOptions {
+    /// `host:port`, as messages name the server.
+    pub fn address(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+
+    /// How `host_key` is written: the key's algorithm and its SHA-256 fingerprint, as OpenSSH prints them.
+    pub fn pin(algorithm: &str, fingerprint: &str) -> String {
+        format!("{algorithm} {fingerprint}")
+    }
 }
 
 impl Default for ConnectionOptions {
@@ -417,7 +467,7 @@ impl Default for ConnectionOptions {
             application_intent: ApplicationIntent::ReadWrite,
             mars: false,
             packet_size: None,
-            multi_subnet_failover: false, read_only: false, create_if_missing: false }
+            multi_subnet_failover: false, read_only: false, create_if_missing: false, ssh: None }
     }
 }
 

@@ -83,6 +83,8 @@ pub struct MssqlConnection {
     in_flight: bool,
     /// `SET SHOWPLAN_XML/STATISTICS XML ON` is active and must be switched off before the next batch.
     plan_mode_on: Option<PlanMode>,
+    /// The SSH tunnel the session runs through.
+    tunnel: Option<Arc<crate::ssh::Tunnel>>,
 }
 
 impl MssqlConnection {
@@ -100,6 +102,7 @@ impl MssqlConnection {
             broken: None,
             in_flight: false,
             plan_mode_on: None,
+            tunnel: None,
         }
     }
 
@@ -269,7 +272,7 @@ impl Connection for MssqlConnection {
     }
 
     fn is_usable(&self) -> bool {
-        self.broken.is_none() && self.client.is_some()
+        self.broken.is_none() && self.client.is_some() && self.tunnel.as_ref().is_none_or(|t| t.dropped().is_none())
     }
 
     async fn close(&mut self) -> Result<()> {

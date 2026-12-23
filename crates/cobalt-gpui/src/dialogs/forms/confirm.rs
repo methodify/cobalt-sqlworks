@@ -17,6 +17,30 @@ fn cancel_button(cx: &mut Cx) -> Button {
     Button::new("cancel-dialog").label("Cancel").on_click(cx.listener(|v, _, window, cx| super::cancel(v, window, cx)))
 }
 
+// ---- An SSH server's host key ----
+
+/// Enter does nothing here: trusting a server is a click.
+pub fn host_key(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement {
+    let Dialog::HostKey { profile, key, .. } = &v.wb.state.dialog else { unreachable!() };
+    let at = profile.options.ssh.as_ref().map(|s| s.address()).unwrap_or_default();
+    let (algorithm, fingerprint) = (key.algorithm.clone(), key.fingerprint.clone());
+    card(v, "Trust this SSH server?", 520., window, cx)
+        .child(div().text_sm().child(format!("Cobalt has not connected through {at} before. Its {algorithm} key has this fingerprint:")))
+        .child(div().id("host-key-fingerprint").role(Role::Status).aria_label(fingerprint.clone()).test_support().text_sm().font_family(cx.theme().mono_font_family.clone()).child(fingerprint))
+        .child(note("If you can, compare it with the one the server's administrator gives you. Cobalt remembers the key and refuses to connect if it changes.", cx))
+        .child(
+            buttons()
+                .child(Button::new("host-key-trust").primary().label("Trust and connect").on_click(cx.listener(|v, _, window, cx| host_key_answer(v, true, window, cx))))
+                .child(cancel_button(cx)),
+        )
+        .into_any_element()
+}
+
+pub fn host_key_answer(v: &mut CobaltView, trust: bool, window: &mut Window, cx: &mut Cx) {
+    v.op(|s, c| ops::answer_host_key(s, c, trust), cx);
+    closed(v, window, cx);
+}
+
 // ---- Save to Fabric ----
 
 pub fn fabric_save(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement {

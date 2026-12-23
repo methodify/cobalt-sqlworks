@@ -111,6 +111,17 @@
   Authentication**. Cobalt starts the instance if it isn't running. For any other SQL Server that
   listens on a named pipe, enter `np:` and the server, such as `np:.\SQLEXPRESS`, or the pipe's full
   path.
+- **SSH tunnels for SQL Server and PostgreSQL.** To reach a database behind an SSH server, select
+  **Connect through an SSH server** in the connection dialog. You can sign in with the SSH agent, a
+  key file, or a password. The password or passphrase is kept in the OS keychain.
+  - The first time, Cobalt shows the server's key and asks whether you trust it, unless your
+    `known_hosts` file already lists it. If the key changes later, Cobalt refuses to connect.
+  - If the tunnel drops, the error says so and gives the reason.
+  - For a named instance, enter its port.
+  - To hide the option, clear **SSH tunnels** in **Settings > Advanced > Features**.
+- **Test connection tests the engine you picked.** For a new PostgreSQL, SQLite, or DuckDB connection,
+  it used to test for SQL Server, and failed.
+- **Long connection forms fit the window.** The form scrolls, and its buttons stay in view.
 - **Entra sign-ins belong to accounts.** Connections with different accounts or tenants stay signed in
   side by side, and connections that name the same account and tenant share one sign-in. You don't need to sign in
   again after you update.

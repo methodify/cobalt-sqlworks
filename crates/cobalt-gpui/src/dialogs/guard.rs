@@ -43,8 +43,8 @@ fn fields(d: &Dialog) -> Option<(&'static str, String, String, bool)> {
         Dialog::Connection(c) => Some((
             "connection",
             format!(
-                "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}",
-                c.profile, c.password, c.remember_password, c.auth_index, c.tenant, c.account_hint, c.sp_client_id, c.sp_secret, c.sp_cert, c.port_text, c.conn_string, c.engine_index, c.group_index, c.color_index
+                "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}",
+                c.profile, c.password, c.remember_password, c.auth_index, c.tenant, c.account_hint, c.sp_client_id, c.sp_secret, c.sp_cert, c.port_text, c.conn_string, c.engine_index, c.group_index, c.color_index, c.use_ssh, c.ssh, c.ssh_port, c.ssh_key_path, c.ssh_secret
             ),
             String::new(),
             c.testing,

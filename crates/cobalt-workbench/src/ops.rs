@@ -47,6 +47,8 @@ pub struct AuthDone {
     pub purpose: ConnectPurpose,
     pub profile: ConnectionProfile,
     pub result: Result<ResolvedCredentials, String>,
+    /// An SSH server's host key, asked for before the first connection through it.
+    pub host_key: Option<cobalt_driver::ssh::HostKey>,
 }
 
 pub struct ExportDone {
@@ -324,7 +326,17 @@ pub fn open_connection_dialog_from(state: &mut AppState, cx: &Ctx, profile: Conn
         cobalt_core::EngineFamily::Postgres => 3,
         cobalt_core::EngineFamily::Tds => 0,
     };
+    let ssh = profile.options.ssh.clone().unwrap_or_default();
     state.dialog = Dialog::Connection(Box::new(ConnectionDialog {
+        use_ssh: profile.options.ssh.is_some(),
+        ssh_port: ssh.port.to_string(),
+        ssh_trusted: ssh.host_key.as_ref().map(|_| (ssh.host.clone(), ssh.port)),
+        ssh_key_path: match &ssh.auth {
+            cobalt_core::SshAuth::Key { path } => path.clone(),
+            _ => String::new(),
+        },
+        ssh_secret: String::new(),
+        ssh,
         port_text: profile.port.map(|p| p.to_string()).unwrap_or_default(),
         profile,
         is_new,
@@ -420,6 +432,74 @@ pub fn auth_from_dialog(d: &ConnectionDialog) -> AuthMethod {
     }
 }
 
+/// The engine picked in the dialog.
+fn engine_of(d: &ConnectionDialog) -> cobalt_core::EngineFamily {
+    match d.engine_index {
+        1 => cobalt_core::EngineFamily::Sqlite,
+        2 => cobalt_core::EngineFamily::DuckDb,
+        3 => cobalt_core::EngineFamily::Postgres,
+        _ => cobalt_core::EngineFamily::Tds,
+    }
+}
+
+pub const SSH_AUTH_LABELS: &[&str] = &["SSH agent", "Key file", "Password"];
+
+pub fn ssh_auth_index(a: &cobalt_core::SshAuth) -> usize {
+    match a {
+        cobalt_core::SshAuth::Agent => 0,
+        cobalt_core::SshAuth::Key { .. } => 1,
+        cobalt_core::SshAuth::Password => 2,
+    }
+}
+
+/// Drop what belongs to other settings: a trusted key belongs to its server, a saved secret to its
+/// server, account and way to sign in (a password must not go to another server).
+fn forget_others(ssh: &mut cobalt_core::SshOptions, trusted: Option<&(String, u16)>, saved: Option<&cobalt_core::SshOptions>) {
+    if trusted.is_none_or(|(h, p)| (h, *p) != (&ssh.host, ssh.port)) {
+        ssh.host_key = None;
+    }
+    let same = saved.is_some_and(|s| (&s.host, s.port, &s.user, &s.auth) == (&ssh.host, ssh.port, &ssh.user, &ssh.auth));
+    if !same || ssh.auth == cobalt_core::SshAuth::Agent {
+        ssh.secret = None;
+    }
+}
+
+/// The SSH settings in the dialog, checked; the typed secret is in `typed`. `None` = no tunnel.
+pub fn ssh_from_dialog(d: &ConnectionDialog) -> Result<Option<cobalt_core::SshOptions>, String> {
+    use cobalt_core::SshAuth;
+    // 1 and 2 are files
+    if !d.use_ssh || matches!(d.engine_index, 1 | 2) {
+        return Ok(None);
+    }
+    let mut ssh = d.ssh.clone();
+    ssh.host = ssh.host.trim().to_string();
+    ssh.user = ssh.user.trim().to_string();
+    if ssh.host.is_empty() {
+        return Err("Enter the SSH server's name.".into());
+    }
+    if ssh.user.is_empty() {
+        return Err("Enter the SSH user name.".into());
+    }
+    ssh.port = match d.ssh_port.trim() {
+        "" => 22,
+        p => p.parse().ok().filter(|p| *p > 0).ok_or("The SSH port is a number from 1 to 65535.")?,
+    };
+    if let SshAuth::Key { path } = &mut ssh.auth {
+        *path = d.ssh_key_path.trim().to_string();
+        if path.is_empty() {
+            return Err("Choose the SSH key file.".into());
+        }
+    }
+    forget_others(&mut ssh, d.ssh_trusted.as_ref(), d.profile.options.ssh.as_ref());
+    if ssh.auth != SshAuth::Agent && !d.ssh_secret.is_empty() {
+        ssh.typed = Some(Secret::new(d.ssh_secret.clone()));
+    }
+    if ssh.auth == SshAuth::Password && ssh.typed.is_none() && ssh.secret.is_none() {
+        return Err("Enter the SSH password.".into());
+    }
+    Ok(Some(ssh))
+}
+
 /// Save the connection dialog (validates, persists secrets, upserts profile). Returns the profile.
 pub fn save_connection_dialog(state: &mut AppState, cx: &Ctx) -> Option<ConnectionProfile> {
     let Dialog::Connection(d) = &mut state.dialog else { return None };
@@ -429,12 +509,7 @@ pub fn save_connection_dialog(state: &mut AppState, cx: &Ctx) -> Option<Connecti
     }
     let mut p = d.profile.clone();
     p.server = p.server.trim().to_string();
-    p.engine = match d.engine_index {
-        1 => cobalt_core::EngineFamily::Sqlite,
-        2 => cobalt_core::EngineFamily::DuckDb,
-        3 => cobalt_core::EngineFamily::Postgres,
-        _ => cobalt_core::EngineFamily::Tds,
-    };
+    p.engine = engine_of(d);
     if p.is_file() {
         // a file connection: no port, no credentials, the path is the server
         d.auth_index = 7;
@@ -490,12 +565,30 @@ pub fn save_connection_dialog(state: &mut AppState, cx: &Ctx) -> Option<Connecti
         d.error = Some(("Fabric endpoints require Microsoft Entra ID authentication.".into(), None));
         return None;
     }
+    p.options.ssh = match ssh_from_dialog(d) {
+        Ok(ssh) => ssh,
+        Err(e) => {
+            d.error = Some((e, None));
+            return None;
+        }
+    };
+    let ssh_secret = SecretRef::for_profile(&p.id, SSH_SECRET);
+    match &mut p.options.ssh {
+        Some(ssh) if ssh.typed.is_some() => match cx.secrets.set(&ssh_secret, ssh.typed.as_ref().unwrap_or(&Secret::default())) {
+            Ok(()) => ssh.secret = Some(ssh_secret),
+            Err(e) => cx.toast(ToastKind::Warning, format!("SSH password not saved to the OS keychain: {e}")),
+        },
+        Some(ssh) if ssh.secret.is_some() => {}
+        _ => {
+            let _ = cx.secrets.delete(&ssh_secret);
+        }
+    }
     if let Err(e) = cx.store.upsert_profile(&p) {
         d.error = Some((format!("Could not save: {e}"), None));
         return None;
     }
     // browsing goes on with the credentials it has, so another account or sign-in starts afresh
-    let changed = state.library.profile(p.id).is_some_and(|old| old.auth != p.auth || old.server != p.server);
+    let changed = state.library.profile(p.id).is_some_and(|old| old.auth != p.auth || old.server != p.server || old.options.ssh != p.options.ssh);
     if changed && state.library.server(p.id).creds.is_some() {
         disconnect_server(state, cx, p.id);
     }
@@ -701,6 +794,7 @@ fn signed_in_ids(state: &AppState) -> Vec<ProfileId> {
 }
 
 pub fn delete_profile(state: &mut AppState, cx: &Ctx, id: ProfileId) {
+    let _ = cx.secrets.delete(&SecretRef::for_profile(&id, SSH_SECRET));
     let _ = cx.secrets.delete(&SecretRef::for_profile(&id, "password"));
     let others = signed_in_ids(state);
     let _ = cx.resolver.forget(&id, &others);
@@ -790,6 +884,87 @@ pub fn place_group(state: &mut AppState, cx: &Ctx, id: GroupId, before: GroupId)
 // Connecting
 // ---------------------------------------------------------------------------------------------
 
+/// The keychain entry of a profile's SSH password or key passphrase.
+const SSH_SECRET: &str = "ssh";
+
+/// The first connection through an SSH server: learn its host key, then go on in `on_host_key`.
+/// Nothing is sent to a server whose key isn't trusted.
+fn ask_host_key(cx: &Ctx, profile: ConnectionProfile, creds: ResolvedCredentials, purpose: ConnectPurpose) {
+    let Some(ssh) = profile.options.ssh.clone() else { return };
+    let tx = cx.auth_tx.clone();
+    let host = cx.host.clone();
+    let timeout = std::time::Duration::from_secs(profile.options.connect_timeout_secs.max(5) as u64);
+    cx.session.spawn(async move {
+        let (host_key, result) = match cobalt_driver::ssh::host_key(&ssh, timeout).await {
+            Ok(k) => (Some(k), Ok(creds)),
+            Err(e) => (None, Err(format!("{e}{}", e.hint().map(|h| format!("\n{h}")).unwrap_or_default()))),
+        };
+        let _ = tx.send(AuthDone { purpose, profile, result, host_key });
+        host.request_repaint();
+    });
+}
+
+/// A host key arrived: go on if the user's `known_hosts` lists it, else ask.
+pub fn on_host_key(state: &mut AppState, cx: &Ctx, done: AuthDone, key: cobalt_driver::ssh::HostKey) {
+    let AuthDone { purpose, profile, result, .. } = done;
+    let Ok(creds) = result else { return };
+    let testing = matches!(purpose, ConnectPurpose::TestOnly);
+    if testing && !matches!(state.dialog, Dialog::Connection(_)) {
+        // the form was closed while its test ran
+        return;
+    }
+    // another connection of the same profile may have been answered meanwhile
+    let answered = state.library.profile(profile.id).and_then(|p| p.options.ssh.as_ref()).is_some_and(|s| s.host_key.as_ref() == Some(&key.pin()));
+    if key.known || answered {
+        return trust_host_key(state, cx, profile, creds, purpose, &key);
+    }
+    let form = match std::mem::take(&mut state.dialog) {
+        Dialog::None => None,
+        Dialog::Connection(d) if testing => Some(d),
+        other => {
+            // one question at a time
+            state.dialog = other;
+            let at = profile.options.ssh.as_ref().map(|s| s.address()).unwrap_or_default();
+            return connect_failed(state, purpose, format!("The SSH server {at} isn't trusted yet. Connect again to see its key."));
+        }
+    };
+    state.dialog = Dialog::HostKey { profile: Box::new(profile), creds, purpose, key, form };
+}
+
+/// Pin the key (in the saved profile and the open form) and connect.
+fn trust_host_key(state: &mut AppState, cx: &Ctx, mut profile: ConnectionProfile, creds: ResolvedCredentials, purpose: ConnectPurpose, key: &cobalt_driver::ssh::HostKey) {
+    let Some(ssh) = &mut profile.options.ssh else { return };
+    ssh.host_key = Some(key.pin());
+    let (host, port) = (ssh.host.clone(), ssh.port);
+    if let (ConnectPurpose::TestOnly, Dialog::Connection(d)) = (&purpose, &mut state.dialog) {
+        // saved with the form
+        d.ssh.host_key = Some(key.pin());
+        d.ssh_trusted = Some((host, port));
+    } else if let Some(mut saved) = state.library.profile(profile.id).cloned() {
+        if let Some(s) = saved.options.ssh.as_mut().filter(|s| (&s.host, s.port) == (&host, port)) {
+            s.host_key = Some(key.pin());
+            if let Err(e) = cx.store.upsert_profile(&saved) {
+                cx.toast(ToastKind::Warning, format!("Could not save the SSH server's key: {e}"));
+            }
+            load_library(state, cx);
+        }
+    }
+    finish_connect(state, cx, profile, creds, purpose);
+}
+
+/// The host key dialog's answer.
+pub fn answer_host_key(state: &mut AppState, cx: &Ctx, trust: bool) {
+    let Dialog::HostKey { profile, creds, purpose, key, form } = std::mem::take(&mut state.dialog) else { return };
+    if let Some(d) = form {
+        state.dialog = Dialog::Connection(d);
+    }
+    if trust {
+        trust_host_key(state, cx, *profile, creds, purpose, &key);
+    } else {
+        connect_failed(state, purpose, "The SSH server's key was not trusted, so nothing was sent to it.".into());
+    }
+}
+
 /// Start resolving credentials for `profile`, then connect for `purpose`.
 pub fn begin_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile, purpose: ConnectPurpose) {
     if let ConnectPurpose::Tab { tab, .. } = &purpose {
@@ -841,7 +1016,7 @@ pub fn begin_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile,
                     let hint = e.hint().map(|h| format!(" — {h}")).unwrap_or_default();
                     format!("{e}{hint}")
                 });
-                let _ = tx.send(AuthDone { purpose, profile: p2, result });
+                let _ = tx.send(AuthDone { purpose, profile: p2, result, host_key: None });
                 host.request_repaint();
             });
         }
@@ -890,25 +1065,31 @@ pub fn on_auth_done(state: &mut AppState, cx: &Ctx, done: AuthDone) {
         Ok(creds) => finish_connect(state, cx, done.profile, creds, done.purpose),
         Err(e) => {
             if !e.contains("cancelled") {
-                cx.toast(ToastKind::Error, format!("Sign-in failed: {e}"));
+                let what = if e.starts_with("SSH tunnel") { "Could not connect" } else { "Sign-in failed" };
+                cx.toast(ToastKind::Error, format!("{what}: {e}"));
             }
-            match done.purpose {
-                ConnectPurpose::Tab { tab, .. } => {
-                    if let Some(t) = state.tab_mut(tab) {
-                        t.conn = ConnState::Failed { error: e, hint: None };
-                    }
-                }
-                ConnectPurpose::Tree { profile } => {
-                    let node = state.library.server(profile);
-                    node.databases = Loadable::Failed(e);
-                    node.expanded = true;
-                }
-                ConnectPurpose::TestOnly => {
-                    if let Dialog::Connection(d) = &mut state.dialog {
-                        d.testing = false;
-                        d.test_result = Some(Err(e));
-                    }
-                }
+            connect_failed(state, done.purpose, e);
+        }
+    }
+}
+
+/// Show a failure to connect where the connection was wanted.
+fn connect_failed(state: &mut AppState, purpose: ConnectPurpose, e: String) {
+    match purpose {
+        ConnectPurpose::Tab { tab, .. } => {
+            if let Some(t) = state.tab_mut(tab) {
+                t.conn = ConnState::Failed { error: e, hint: None };
+            }
+        }
+        ConnectPurpose::Tree { profile } => {
+            let node = state.library.server(profile);
+            node.databases = Loadable::Failed(e);
+            node.expanded = true;
+        }
+        ConnectPurpose::TestOnly => {
+            if let Dialog::Connection(d) = &mut state.dialog {
+                d.testing = false;
+                d.test_result = Some(Err(e));
             }
         }
     }
@@ -933,6 +1114,15 @@ pub fn submit_password(state: &mut AppState, cx: &Ctx) {
 }
 
 pub fn finish_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile, creds: ResolvedCredentials, purpose: ConnectPurpose) {
+    if profile.options.ssh.as_ref().is_some_and(|s| s.host_key.is_none()) {
+        if let ConnectPurpose::Tab { tab, .. } = &purpose {
+            if let Some(t) = state.tab_mut(*tab) {
+                t.profile = Some(profile.clone());
+                t.conn = ConnState::Connecting;
+            }
+        }
+        return ask_host_key(cx, profile, creds, purpose);
+    }
     let _ = cx.store.touch_profile(profile.id);
     match purpose {
         ConnectPurpose::Tab { tab, database } => {
@@ -977,7 +1167,7 @@ pub fn finish_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile
                     }
                     Err(e) => Err(format!("{e}{}", e.hint().map(|h| format!("\n{h}")).unwrap_or_default())),
                 };
-                let _ = tx.send(AuthDone { purpose: ConnectPurpose::TestOnly, profile, result });
+                let _ = tx.send(AuthDone { purpose: ConnectPurpose::TestOnly, profile, result, host_key: None });
                 host.request_repaint();
             });
         }
@@ -1004,8 +1194,16 @@ pub fn on_test_result(state: &mut AppState, done: &AuthDone) -> bool {
 pub fn test_connection(state: &mut AppState, cx: &Ctx) {
     let Dialog::Connection(d) = &mut state.dialog else { return };
     let mut p = d.profile.clone();
-    p.port = d.port_text.trim().parse().ok();
+    p.engine = engine_of(d);
+    p.port = if p.is_file() { None } else { d.port_text.trim().parse().ok() };
     p.auth = auth_from_dialog(d);
+    p.options.ssh = match ssh_from_dialog(d) {
+        Ok(ssh) => ssh,
+        Err(e) => {
+            d.test_result = Some(Err(e));
+            return;
+        }
+    };
     d.testing = true;
     d.test_result = None;
     if let AuthMethod::SqlLogin { user, .. } = &p.auth {
@@ -4074,5 +4272,28 @@ pub fn history_time_ago(t: chrono::DateTime<chrono::Utc>) -> String {
         format!("{} d ago", d.num_days())
     } else {
         t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()
+    }
+}
+
+#[cfg(test)]
+mod ssh_tests {
+    use super::*;
+    use cobalt_core::{SshAuth, SshOptions};
+
+    #[test]
+    fn a_secret_and_a_trusted_key_stay_with_their_server() {
+        let saved = SshOptions { host: "a".into(), user: "u".into(), auth: SshAuth::Password, secret: Some(SecretRef { key: "k".into() }), host_key: Some("pin".into()), ..Default::default() };
+        let trusted = Some(("a".to_string(), 22));
+        let after = |edit: &dyn Fn(&mut SshOptions)| {
+            let mut s = saved.clone();
+            edit(&mut s);
+            forget_others(&mut s, trusted.as_ref(), Some(&saved));
+            (s.host_key.is_some(), s.secret.is_some())
+        };
+        assert_eq!(after(&|_| {}), (true, true));
+        assert_eq!(after(&|s| s.host = "b".into()), (false, false));
+        assert_eq!(after(&|s| s.port = 2222), (false, false));
+        assert_eq!(after(&|s| s.user = "v".into()), (true, false));
+        assert_eq!(after(&|s| s.auth = SshAuth::Key { path: "f".into() }), (true, false));
     }
 }

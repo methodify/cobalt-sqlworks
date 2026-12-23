@@ -46,6 +46,8 @@ pub struct PostgresConnection {
     /// Set by the cancel handle; the running script's stream sees it.
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     usable: Arc<std::sync::atomic::AtomicBool>,
+    /// The SSH tunnel the session runs through.
+    tunnel: Option<Arc<crate::ssh::Tunnel>>,
 }
 
 /// `"name"` (PostgreSQL folds bare names to lower case).
@@ -88,10 +90,37 @@ fn db_message(e: &tokio_postgres::error::DbError, script: &str, is_error: bool) 
     ServerMessage { number: 0, state: 0, class: 0, message: format!("{}: {text}", e.code().code()), server: None, procedure: None, line, is_error }
 }
 
-fn error_message(e: &tokio_postgres::Error, script: &str) -> ServerMessage {
+/// `tunnel`: the client only knows that its connection closed; the tunnel knows why.
+fn error_message(e: &tokio_postgres::Error, script: &str, tunnel: &Option<Arc<crate::ssh::Tunnel>>) -> ServerMessage {
     match e.as_db_error() {
         Some(db) => db_message(db, script, true),
-        None => ServerMessage { number: 0, state: 0, class: 0, message: e.to_string(), server: None, procedure: None, line: 0, is_error: true },
+        None => ServerMessage { number: 0, state: 0, class: 0, message: lost_reason(e, tunnel), server: None, procedure: None, line: 0, is_error: true },
+    }
+}
+
+fn lost_reason(e: &tokio_postgres::Error, tunnel: &Option<Arc<crate::ssh::Tunnel>>) -> String {
+    tunnel.as_ref().and_then(|t| t.dropped()).unwrap_or_else(|| e.to_string())
+}
+
+/// Drive a connection's socket until it ends, keeping the notices it receives.
+async fn pump<S, T>(mut connection: tokio_postgres::Connection<S, T>, sink: Arc<parking_lot::Mutex<Vec<ServerMessage>>>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    loop {
+        match futures_util::future::poll_fn(|cx| connection.poll_message(cx)).await {
+            Some(Ok(tokio_postgres::AsyncMessage::Notice(n))) => {
+                let severity = n.severity().to_string();
+                sink.lock().push(ServerMessage { number: 0, state: 0, class: 0, message: format!("{severity}: {}", n.message()), server: None, procedure: None, line: 0, is_error: false });
+            }
+            Some(Ok(_)) => {}
+            Some(Err(e)) => {
+                tracing::info!(error = %e, "postgres connection ended");
+                break;
+            }
+            None => break,
+        }
     }
 }
 
@@ -376,6 +405,12 @@ fn tls(profile: &ConnectionProfile) -> std::result::Result<postgres_native_tls::
     Ok(postgres_native_tls::MakeTlsConnector::new(c))
 }
 
+/// The connector for a stream that is already open (`host` is the name the certificate is checked against).
+fn tls_for(mut connector: postgres_native_tls::MakeTlsConnector, host: &str) -> Result<postgres_native_tls::TlsConnector> {
+    use tokio_postgres::tls::MakeTlsConnect;
+    MakeTlsConnect::<crate::ssh::TunnelStream>::make_tls_connect(&mut connector, host).map_err(|e| DriverError::Tls(e.to_string()))
+}
+
 impl PostgresConnection {
     async fn open(profile: &ConnectionProfile, creds: &ResolvedCredentials, role: ConnectionRole) -> Result<Self> {
         let (user, password) = match creds {
@@ -389,43 +424,44 @@ impl PostgresConnection {
             _ => (server.to_string(), None),
         };
         cfg.host(&host);
-        cfg.port(profile.port.or(port_in_host).unwrap_or(5432));
+        let port = profile.port.or(port_in_host).unwrap_or(5432);
+        cfg.port(port);
         cfg.user(&user);
         cfg.password(&password);
         let database = profile.database.clone().filter(|d| !d.trim().is_empty()).unwrap_or_else(|| "postgres".into());
         cfg.dbname(&database);
         cfg.application_name(if profile.options.application_name.is_empty() { "Cobalt SQL Works" } else { &profile.options.application_name });
-        cfg.connect_timeout(std::time::Duration::from_secs(profile.options.connect_timeout_secs.max(5) as u64));
+        let secs = profile.options.connect_timeout_secs.max(5);
+        cfg.connect_timeout(std::time::Duration::from_secs(secs as u64));
         cfg.ssl_mode(match profile.options.encrypt {
             Encrypt::Optional => tokio_postgres::config::SslMode::Prefer,
             _ => tokio_postgres::config::SslMode::Require,
         });
         let connector = tls(profile).map_err(DriverError::Connect)?;
-        let (client, connection) = cfg.connect(connector).await.map_err(|e| DriverError::Connect(match e.as_db_error() {
+        let refused = |e: tokio_postgres::Error| DriverError::Connect(match e.as_db_error() {
             Some(db) => format!("{}: {}", db.code().code(), db.message()),
             None => e.to_string(),
-        }))?;
+        });
         // the connection task drives the socket and keeps the notices
         let notices: Arc<parking_lot::Mutex<Vec<ServerMessage>>> = Default::default();
-        let sink = Arc::clone(&notices);
-        tokio::spawn(async move {
-            let mut connection = connection;
-            loop {
-                let msg = futures_util::future::poll_fn(|cx| connection.poll_message(cx)).await;
-                match msg {
-                    Some(Ok(tokio_postgres::AsyncMessage::Notice(n))) => {
-                        let severity = n.severity().to_string();
-                        sink.lock().push(ServerMessage { number: 0, state: 0, class: 0, message: format!("{severity}: {}", n.message()), server: None, procedure: None, line: 0, is_error: false });
-                    }
-                    Some(Ok(_)) => {}
-                    Some(Err(e)) => {
-                        tracing::info!(error = %e, "postgres connection ended");
-                        break;
-                    }
-                    None => break,
-                }
+        let (client, tunnel) = match &profile.options.ssh {
+            None => {
+                let (client, connection) = cfg.connect(connector).await.map_err(refused)?;
+                tokio::spawn(pump(connection, Arc::clone(&notices)));
+                (client, None)
             }
-        });
+            Some(ssh) => {
+                let opened = async {
+                    let tunnel = crate::ssh::Tunnel::open(ssh).await?;
+                    let stream = tunnel.stream(&host, port).await?;
+                    let (client, connection) = cfg.connect_raw(stream, tls_for(connector, &host)?).await.map_err(|e| tunnel.explain(refused(e)))?;
+                    Ok::<_, DriverError>((client, connection, tunnel))
+                };
+                let (client, connection, tunnel) = tokio::time::timeout(std::time::Duration::from_secs(secs as u64), opened).await.map_err(|_| DriverError::Timeout(secs))??;
+                tokio::spawn(pump(connection, Arc::clone(&notices)));
+                (client, Some(tunnel))
+            }
+        };
         let rows = client.simple_query("SELECT version(), current_setting('server_version'), inet_server_addr()::text").await.map_err(|e| DriverError::Connect(e.to_string()))?;
         let (version_text, version) = rows
             .iter()
@@ -438,17 +474,27 @@ impl PostgresConnection {
         let token = client.cancel_token();
         let flag = Arc::clone(&cancelled);
         let tls_for_cancel = tls(profile).map_err(DriverError::Connect)?;
+        let through = tunnel.clone().map(|t| (t, host.clone(), port));
         let cancel = CancelHandle::new(move || {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
             let token = token.clone();
             let connector = tls_for_cancel.clone();
+            let through = through.clone();
             tokio::spawn(async move {
-                if let Err(e) = token.cancel_query(connector).await {
+                let sent = match through {
+                    None => token.cancel_query(connector).await.map_err(|e| e.to_string()),
+                    Some((tunnel, host, port)) => async {
+                        let stream = tunnel.stream(&host, port).await.map_err(|e| e.to_string())?;
+                        token.cancel_query_raw(stream, tls_for(connector, &host).map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())
+                    }
+                    .await,
+                };
+                if let Err(e) = sent {
                     tracing::info!(error = %e, "postgres cancel");
                 }
             });
         });
-        Ok(Self { client: Arc::new(client), notices, engine, profile: profile.id, role, database, cancel, cancelled, usable: Arc::new(std::sync::atomic::AtomicBool::new(true)) })
+        Ok(Self { client: Arc::new(client), notices, engine, profile: profile.id, role, database, cancel, cancelled, usable: Arc::new(std::sync::atomic::AtomicBool::new(true)), tunnel })
     }
 
     /// Rows of a catalog query as text cells.
@@ -465,9 +511,9 @@ impl PostgresConnection {
 
     fn map_err(&self, e: tokio_postgres::Error, script: &str) -> DriverError {
         if is_lost(&e) {
-            DriverError::Disconnected(e.to_string())
+            DriverError::Disconnected(lost_reason(&e, &self.tunnel))
         } else {
-            DriverError::Server(error_message(&e, script))
+            DriverError::Server(error_message(&e, script, &self.tunnel))
         }
     }
 
@@ -501,6 +547,7 @@ struct RunState {
     notices: Arc<parking_lot::Mutex<Vec<ServerMessage>>>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     usable: Arc<std::sync::atomic::AtomicBool>,
+    tunnel: Option<Arc<crate::ssh::Tunnel>>,
     statements: Vec<Stmt>,
     plan: PlanMode,
     /// `EXPLAIN` text shown as before the plan viewer read PostgreSQL plans (`ExecOptions::text_plans`).
@@ -531,7 +578,7 @@ impl RunState {
                 Ok(s) => s,
                 Err(e) => {
                     lost = is_lost(&e);
-                    let mut m = error_message(&e, &st.text);
+                    let mut m = error_message(&e, &st.text, &self.tunnel);
                     if m.line > 0 {
                         m.line += st.line.saturating_sub(1);
                     }
@@ -616,7 +663,7 @@ impl RunState {
                     Some(Ok(_)) => {}
                     Some(Err(e)) => {
                         lost = is_lost(&e);
-                        let mut m = error_message(&e, &st.text);
+                        let mut m = error_message(&e, &st.text, &self.tunnel);
                         if m.line > 0 {
                             m.line += st.line.saturating_sub(1);
                         }
@@ -711,7 +758,7 @@ impl Connection for PostgresConnection {
                 statements.push(Stmt { text: format!("{prefix}{text}"), line: s.line });
             }
         }
-        let run = RunState { client: Arc::clone(&self.client), notices: Arc::clone(&self.notices), cancelled: Arc::clone(&self.cancelled), usable: Arc::clone(&self.usable), statements, plan, text_plans: opts.text_plans, batch_rows };
+        let run = RunState { client: Arc::clone(&self.client), notices: Arc::clone(&self.notices), cancelled: Arc::clone(&self.cancelled), usable: Arc::clone(&self.usable), tunnel: self.tunnel.clone(), statements, plan, text_plans: opts.text_plans, batch_rows };
         tokio::spawn(async move { run.drive(tx).await });
         Ok(Box::pin(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|i| (i, rx)) })))
     }
@@ -787,11 +834,11 @@ impl Connection for PostgresConnection {
     }
 
     async fn ping(&mut self) -> Result<()> {
-        self.client.simple_query("SELECT 1").await.map(|_| ()).map_err(|e| DriverError::Disconnected(e.to_string()))
+        self.client.simple_query("SELECT 1").await.map(|_| ()).map_err(|e| DriverError::Disconnected(lost_reason(&e, &self.tunnel)))
     }
 
     fn is_usable(&self) -> bool {
-        self.usable.load(std::sync::atomic::Ordering::SeqCst) && !self.client.is_closed()
+        self.usable.load(std::sync::atomic::Ordering::SeqCst) && !self.client.is_closed() && self.tunnel.as_ref().is_none_or(|t| t.dropped().is_none())
     }
 
     async fn close(&mut self) -> Result<()> {

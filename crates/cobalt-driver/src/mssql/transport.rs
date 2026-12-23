@@ -1,4 +1,5 @@
-//! What a TDS session runs over: TCP, or a Windows named pipe (`np:` servers and LocalDB).
+//! What a TDS session runs over: TCP, an SSH tunnel, or a Windows named pipe (`np:` servers and
+//! LocalDB).
 
 use crate::{DriverError, Result};
 use std::io;
@@ -10,6 +11,7 @@ use tokio::net::TcpStream;
 
 pub(crate) enum Transport {
     Tcp(TcpStream),
+    Ssh(crate::ssh::TunnelStream),
     #[cfg(windows)]
     Pipe(tokio::net::windows::named_pipe::NamedPipeClient),
 }
@@ -18,6 +20,7 @@ macro_rules! each {
     ($self:expr, $s:ident => $e:expr) => {
         match $self.get_mut() {
             Transport::Tcp($s) => $e,
+            Transport::Ssh($s) => $e,
             #[cfg(windows)]
             Transport::Pipe($s) => $e,
         }

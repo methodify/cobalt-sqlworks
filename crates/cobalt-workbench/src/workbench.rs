@@ -102,7 +102,7 @@ impl Workbench {
         let budget = Arc::new(MemoryBudget::new(settings.advanced.memory_budget_bytes as usize));
         let wake = host.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.request_repaint());
-        let driver: Arc<dyn cobalt_driver::Driver> = Arc::new(cobalt_driver::MultiDriver { tds: Arc::new(cobalt_driver::mssql::MssqlDriver::new()), sqlite: Arc::new(cobalt_driver::sqlite::SqliteDriver), duckdb: Arc::new(cobalt_driver::duckdb::DuckDbDriver { root: paths.local_data_dir.clone() }), postgres: Arc::new(cobalt_driver::postgres::PostgresDriver) });
+        let driver: Arc<dyn cobalt_driver::Driver> = Arc::new(cobalt_driver::MultiDriver { tds: Arc::new(cobalt_driver::mssql::MssqlDriver::new()), sqlite: Arc::new(cobalt_driver::sqlite::SqliteDriver), duckdb: Arc::new(cobalt_driver::duckdb::DuckDbDriver { root: paths.local_data_dir.clone() }), postgres: Arc::new(cobalt_driver::postgres::PostgresDriver), secrets: { let secrets = secrets.clone(); Arc::new(move |r| secrets.get(r).ok().flatten()) } });
         let session = SessionManager::start(driver, budget.clone(), paths.spill_dir(), repaint, ops::cred_refresher(resolver.clone()));
         let local = Arc::new(cobalt_local::Engine::new(budget.clone(), settings.advanced.memory_budget_bytes as usize, paths.spill_dir().join("local")).expect("local query engine"));
         {
@@ -286,7 +286,11 @@ impl Workbench {
                 update_outcomes.push(outcome);
             }
             // auth completions
-            while let Ok(done) = auth_rx.try_recv() {
+            while let Ok(mut done) = auth_rx.try_recv() {
+                if let Some(key) = done.host_key.take() {
+                    ops::on_host_key(state, &cx, done, key);
+                    continue;
+                }
                 if ops::on_test_result(state, &done) {
                     continue;
                 }

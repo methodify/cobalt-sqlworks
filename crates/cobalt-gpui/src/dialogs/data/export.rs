@@ -299,5 +299,5 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
             }
         })
     };
-    card(v, "export-dialog", title, 560., form, footer, keys, cx)
+    card(v, "export-dialog", title, 560., form, footer, keys, window, cx)
 }

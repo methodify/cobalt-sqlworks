@@ -1,10 +1,12 @@
-//! TCP (+ SQL Browser) or a named pipe → TLS → login → engine probe.
+//! TCP (+ SQL Browser), an SSH tunnel or a named pipe → TLS → login → engine probe.
 
 use super::config::Local;
 use super::transport::{open_pipe, start_localdb, Transport};
 use super::{cell_i64, cell_string, config, map_error, ErrorPhase, MssqlConnection, TdsClient};
 use crate::{DriverError, Result};
 use cobalt_core::{ConnectionProfile, ConnectionRole, EngineInfo, EngineKind, ResolvedCredentials};
+use crate::ssh::Tunnel;
+use std::sync::Arc;
 use std::time::Duration;
 use tiberius::{Config, SqlBrowser};
 use tokio::net::TcpStream;
@@ -50,25 +52,46 @@ pub(crate) async fn connect(profile: &ConnectionProfile, creds: &ResolvedCredent
         Some(Local::Pipe(path)) => Some(path),
         None => None,
     };
-    let client = tokio::time::timeout(Duration::from_secs(secs as u64), open(config, pipe))
-        .await
-        .map_err(|_| DriverError::Timeout(secs))??;
+    let ssh = match &profile.options.ssh {
+        Some(_) if pipe.is_some() => return Err(DriverError::Tunnel("named pipes and LocalDB are on this computer; use a host name and a port to go through an SSH server".into())),
+        Some(ssh) => match config::effective_port(profile, &spec) {
+            Some(port) => Some((ssh, port)),
+            // SQL Browser answers over UDP, which SSH does not forward
+            None => return Err(DriverError::Tunnel(format!("the port of the instance {} can't be looked up through an SSH server; enter it in Port", spec.instance.as_deref().unwrap_or_default()))),
+        },
+        None => None,
+    };
+    let (client, tunnel) = tokio::time::timeout(Duration::from_secs(secs as u64), async {
+        let Some((ssh, port)) = ssh else { return Ok((open(config, pipe, None).await?, None)) };
+        let tunnel = Tunnel::open(ssh).await?;
+        let client = open(config, None, Some((&tunnel, spec.host.clone(), port))).await.map_err(|e| tunnel.explain(e))?;
+        Ok::<_, DriverError>((client, Some(tunnel)))
+    })
+    .await
+    .map_err(|_| DriverError::Timeout(secs))??;
 
     let mut conn = MssqlConnection::new(client, placeholder_engine(), None, profile.database.clone().unwrap_or_default(), profile, role);
+    conn.tunnel = tunnel;
     probe(&mut conn, profile).await?;
     tracing::info!(spid = ?conn.spid, engine = ?conn.engine.kind, version = %conn.engine.version, db = %conn.database, "connected");
     Ok(conn)
 }
 
 /// Open `pipe`, or TCP connect (SQL Browser for named instances, multi-subnet failover honoured) + TDS login,
-/// following at most one Azure routing redirect.
-async fn open(mut config: Config, pipe: Option<String>) -> Result<TdsClient> {
+/// following at most one Azure routing redirect. With a tunnel, both hops go through it, to the
+/// host and port beside it.
+async fn open(mut config: Config, pipe: Option<String>, ssh: Option<(&Arc<Tunnel>, String, u16)>) -> Result<TdsClient> {
     // After a routing redirect (Azure SQL, Synapse, Fabric) the target may look like
     // `gateway.host\warehouse-id-dw` — connect TCP/TLS to the gateway host and keep the full
     // name for the LOGIN7 server-name field, as SqlClient does. Never treat it as a named instance.
     let mut routed: Option<(String, u16)> = None;
     for hop in 0..2 {
         let stream = match &routed {
+            Some((gateway, port)) if ssh.is_some() => through(&ssh, gateway, *port).await?,
+            None if ssh.is_some() => {
+                let (host, port) = ssh.as_ref().map(|(_, h, p)| (h.clone(), *p)).unwrap_or_default();
+                through(&ssh, &host, port).await?
+            }
             Some((gateway, port)) => {
                 let s = TcpStream::connect((gateway.as_str(), *port)).await.map_err(|e| DriverError::Connect(format!("{gateway}:{port}: {e}")))?;
                 tune_socket(&s);
@@ -98,6 +121,13 @@ async fn open(mut config: Config, pipe: Option<String>) -> Result<TdsClient> {
         }
     }
     Err(DriverError::Connect("too many routing redirects".into()))
+}
+
+async fn through(ssh: &Option<(&Arc<Tunnel>, String, u16)>, host: &str, port: u16) -> Result<Transport> {
+    match ssh {
+        Some((tunnel, ..)) => Ok(Transport::Ssh(tunnel.stream(host, port).await?)),
+        None => Err(DriverError::Connect("no SSH tunnel".into())),
+    }
 }
 
 async fn probe(conn: &mut MssqlConnection, profile: &ConnectionProfile) -> Result<()> {

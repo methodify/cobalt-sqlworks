@@ -236,6 +236,7 @@ pub fn dialog_name(d: &crate::state::Dialog) -> &'static str {
         None => "none",
         ConfirmFabricSave { .. } => "confirm_fabric_save",
         Connection(_) => "connection",
+        HostKey { .. } => "host_key",
         Password { .. } => "password",
         AuthWaiting { .. } => "auth_waiting",
         Group { .. } => "group",

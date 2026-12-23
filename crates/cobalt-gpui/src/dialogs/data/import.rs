@@ -336,7 +336,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         v.cancel_dialog(cx);
     });
     let keys = if can { keys.enter(|v, _, cx| v.op(ops::start_import, cx)) } else { keys };
-    card(v, "import-dialog", title, 760., form, footer, keys, cx)
+    card(v, "import-dialog", title, 760., form, footer, keys, window, cx)
 }
 
 /// Rows in a result-set preview.

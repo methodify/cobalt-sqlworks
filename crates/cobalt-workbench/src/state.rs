@@ -1921,6 +1921,9 @@ pub enum Dialog {
     /// Save a notebook back to its Fabric item (overwrites the item's definition).
     ConfirmFabricSave { tab_index: usize },
     Connection(Box<ConnectionDialog>),
+    /// An SSH server seen for the first time: trust its host key? `form` is the connection dialog
+    /// a test started from; it comes back afterwards.
+    HostKey { profile: Box<ConnectionProfile>, creds: ResolvedCredentials, purpose: ConnectPurpose, key: cobalt_driver::ssh::HostKey, form: Option<Box<ConnectionDialog>> },
     Password { profile: ConnectionProfile, password: String, remember: bool, purpose: ConnectPurpose, error: Option<String> },
     AuthWaiting { profile: ConnectionProfile, purpose: ConnectPurpose, message: String, device: Arc<parking_lot::Mutex<Option<(String, String)>>>, url: Arc<parking_lot::Mutex<Option<String>>>, cancel: Arc<std::sync::atomic::AtomicBool>, started: Instant },
     Group { group: ServerGroup, is_new: bool },
@@ -2007,6 +2010,15 @@ pub struct ConnectionDialog {
     pub testing: bool,
     pub test_result: Option<Result<String, String>>,
     pub connect_after_save: Option<ConnectPurpose>,
+    /// Connect through an SSH server, with these settings (kept while the box is clear).
+    pub use_ssh: bool,
+    pub ssh: cobalt_core::SshOptions,
+    pub ssh_port: String,
+    /// The host and port `ssh.host_key` belongs to: another server has to be trusted anew.
+    pub ssh_trusted: Option<(String, u16)>,
+    pub ssh_key_path: String,
+    /// The SSH password, or the key's passphrase, as typed.
+    pub ssh_secret: String,
     pub recent: Vec<ConnectionProfile>,
     pub group_index: usize,
     pub color_index: Option<usize>,
