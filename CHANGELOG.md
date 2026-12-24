@@ -5,6 +5,9 @@
 - **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and
   opens a new issue in your browser with your note filled in. Paste the picture, then submit. Nothing
   is public until you do. You need a GitHub account.
+- **Fixed: LocalDB connects.** In 0.19.4, connecting to LocalDB failed with "No process is on the
+  other end of the pipe". LocalDB doesn't support encryption, and Cobalt now connects without it.
+  The connection stays on your computer.
 
 ## 0.19.4 — 2026-12-23
 

@@ -157,9 +157,8 @@ pub fn build_config(profile: &ConnectionProfile, creds: &ResolvedCredentials) ->
         config.trust_cert();
     }
     if matches!(local, Some(Local::Db(_))) {
-        // a process of this user on this computer, with a certificate it made up when it started
-        config.encryption(EncryptionLevel::Off);
-        config.trust_cert();
+        // LocalDB has no encryption at all: asked for any, it hangs up. Its pipe stays on this computer.
+        config.encryption(EncryptionLevel::NotSupported);
     }
     if let Some(h) = profile.options.host_name_in_certificate.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
         config.hostname_in_certificate(h);
