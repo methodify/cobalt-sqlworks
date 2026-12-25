@@ -1,0 +1,20 @@
+// Test tables for the Kusto connection, in the KQL database of an Eventhouse made for testing.
+// Each block between blank lines is one management command. Running it again replaces the rows.
+// Not a script to run anywhere else: .set-or-replace overwrites tables with these names.
+
+.set-or-replace all_types <|
+datatable(id:int, b:bool, i:int, l:long, r:real, d:decimal, dt:datetime, ts:timespan, g:guid, s:string, dyn:dynamic) [
+  1, true, 2147483647, 9223372036854775807, 3.25, decimal(12345678901234567890.1234), datetime(2026-12-24T12:34:56.1234567Z), time(1.02:03:04.5678901), guid(74be27de-1e4e-49d9-b579-fe0b331d3642), 'plain', dynamic({"a": 1, "b": ["x", null]}),
+  2, false, -2147483648, -9223372036854775807, -0.5, decimal(-0.0001), datetime(0001-01-01), time(-00:00:01), guid(00000000-0000-0000-0000-000000000000), 'Ünïcode 日本語 "quoted"', dynamic([1, 2, 3]),
+  3, bool(null), int(null), long(null), real(null), decimal(null), datetime(null), timespan(null), guid(null), '', dynamic(null)
+]
+
+.set-or-replace events <|
+range id from 1 to 100000 step 1
+| extend at = datetime(2026-12-01) + id * 20s, device = strcat('device-', id % 50), level = tostring(dynamic(['info', 'warning', 'error'])[toint(id % 17 % 3)]), value = round(sin(id / 500.0) * 100, 3), props = bag_pack('build', id % 7, 'ok', id % 11 != 0)
+
+.set-or-replace devices <|
+range n from 0 to 49 step 1
+| project device = strcat('device-', n), site = tostring(dynamic(['Seattle', 'Austin', 'Oslo', 'Osaka'])[toint(n % 4)]), latitude = 47.6 - n * 0.3, longitude = -122.3 + n * 2.0
+
+.create-or-alter function with (docstring = 'Events of one level, with the site of the device') events_of(k:string) { events | where level == k | lookup devices on device }
