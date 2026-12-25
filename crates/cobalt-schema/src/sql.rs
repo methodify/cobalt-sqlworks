@@ -83,10 +83,18 @@ fn place(p: &Place) -> String {
     }
 }
 
+/// The filegroup every database has.
+pub(crate) const PRIMARY: &str = "PRIMARY";
+
 /// Where the rows of the table are: a clustered index has them.
 pub(crate) fn home(t: &Table) -> Option<&Place> {
-    let clustered = t.primary_key.iter().chain(&t.uniques).chain(&t.indexes).find(|i| matches!(i.kind, IndexKind::Clustered | IndexKind::ClusteredColumnstore));
+    let clustered = t.primary_key.iter().chain(&t.uniques).chain(&t.indexes).find(|i| i.is_clustered());
     clustered.map_or(t.place.as_ref(), |i| i.place.as_ref())
+}
+
+/// Where the rows of an indexed view are.
+pub(crate) fn view_home<'a>(s: &'a Schema, view: &Name) -> Option<&'a Place> {
+    s.view_indexes.iter().filter(|v| v.view == *view && v.index.is_clustered()).find_map(|v| v.index.place.as_ref())
 }
 
 /// `ON …` for an index. Without it the index goes where the table is, so `PRIMARY` has to be said
@@ -207,7 +215,7 @@ pub(crate) fn xml_index(on: &Name, x: &XmlIndex) -> String {
 }
 
 fn large(c: &Column) -> bool {
-    c.computed.is_none() && (c.data_type.length == Some(Length::Max) || ["text", "ntext", "image", "xml", "geography", "geometry"].contains(&c.data_type.name.as_str()))
+    c.computed.is_none() && c.data_type.is_large()
 }
 
 /// The table with its keys and checks; its indexes and foreign keys come after.

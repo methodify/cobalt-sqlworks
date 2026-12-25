@@ -7,5 +7,7 @@
   Microsoft Corporation, under the MIT licence.
 - `features.sql` and `features.json`: the less common parts of a schema, and the catalog's answers
   for the database that script makes.
+- `filegroups.sql` and `filegroups.zip`: a database whose default filegroup is not `PRIMARY`, as
+  SqlPackage 170.6 extracts it (`model.xml`) and as the catalog answers (`catalog.json`).
 
 To make them again, see `docs/design/schema_model.md`.

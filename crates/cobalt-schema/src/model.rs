@@ -118,6 +118,11 @@ pub enum Length {
 }
 
 impl DataType {
+    /// Its values can be kept apart from the row, in the table's filegroup for large values.
+    pub(crate) fn is_large(&self) -> bool {
+        self.length == Some(Length::Max) || ["text", "ntext", "image", "xml", "geography", "geometry"].contains(&self.name.as_str())
+    }
+
     /// One of the server's own types, with only what the type takes, and the server's defaults for
     /// what was left out.
     pub fn built_in(name: &str, length: Option<Length>, precision: Option<u8>, scale: Option<u8>) -> DataType {
@@ -564,9 +569,8 @@ impl Schema {
 impl Table {
     /// The rows are where the clustered index is, and compressed as it is: a file names either the
     /// table's place, the index's, or both.
-    fn settle(&mut self) {
-        let clustered = |i: &&mut Index| matches!(i.kind, IndexKind::Clustered | IndexKind::ClusteredColumnstore);
-        if let Some(i) = self.primary_key.iter_mut().chain(&mut self.uniques).chain(&mut self.indexes).find(clustered) {
+    pub(crate) fn settle(&mut self) {
+        if let Some(i) = self.primary_key.iter_mut().chain(&mut self.uniques).chain(&mut self.indexes).find(|i| i.is_clustered()) {
             let place = self.place.take();
             if i.place.is_none() {
                 i.place = place;
@@ -581,6 +585,11 @@ impl Table {
 }
 
 impl Index {
+    /// It has the rows themselves.
+    pub(crate) fn is_clustered(&self) -> bool {
+        matches!(self.kind, IndexKind::Clustered | IndexKind::ClusteredColumnstore)
+    }
+
     /// Row and page locks are of rowstore pages: elsewhere the setting means nothing.
     fn settle(&mut self, memory: bool) {
         if memory || matches!(self.kind, IndexKind::Columnstore | IndexKind::ClusteredColumnstore) {

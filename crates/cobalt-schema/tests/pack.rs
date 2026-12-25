@@ -26,7 +26,7 @@ fn about() -> About {
 
 #[test]
 fn a_package_reads_back_the_same() {
-    for name in ["WideWorldImporters-Full.zip", "WideWorldImportersDW-Full.zip"] {
+    for name in ["WideWorldImporters-Full.zip", "WideWorldImportersDW-Full.zip", "filegroups.zip"] {
         let schema = live(name);
         let mut file = Cursor::new(Vec::new());
         let left_out = write_package(&schema, &about(), &mut file).unwrap();

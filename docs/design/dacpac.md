@@ -77,12 +77,15 @@ go on by themselves.
 | A database with rows changes and keeps its rows, with drops on and off. | The same file |
 | SqlPackage 170.6 opens the packages of the four samples. Compared with the databases they came from, it finds only what the extraction says it leaves out. | The same file, the `sqlpackage_…` tests |
 | Cobalt reads SqlPackage's packages of the same databases, and reports the one setting it has no place for, lock escalation. | The same tests |
+| A package from a database whose default filegroup is not `PRIMARY` reads with the places the catalog gives, and SqlPackage reads Cobalt's package the same way. | `sqlpackage_another_default_filegroup`, and `filegroups.zip` in `crates/cobalt-schema/tests/fixtures` |
 | A publish that fails leaves the database as it was. | The same file, and `scripts/gpui-dacpac.sh` |
+
+A file names no filegroup for a table on the default one, or for an index that is where its table is.
+The model has every place, and `None` is `PRIMARY`: `places` in `dac.rs` fills in the rest, and the
+writer names `PRIMARY` for an index whose table is elsewhere.
 
 Not checked yet:
 
-- A package from a database whose default filegroup is not `PRIMARY`. SqlPackage leaves the default
-  filegroup out of each table and index, and Cobalt reads those as being on `PRIMARY`.
 - Azure SQL and SQL database in Fabric. The code for them has run only in unit tests.
 
 To run the checks on the Docker server:

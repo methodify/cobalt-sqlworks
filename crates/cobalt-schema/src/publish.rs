@@ -1344,12 +1344,13 @@ impl<'a> Planner<'a> {
             return;
         }
         let indexes: Vec<Index> = self.d.view_indexes.iter().filter(|i| i.view == m.name).map(|i| i.index.clone()).collect();
+        let home = sql::view_home(self.d, &m.name).cloned();
         for i in clustered_first(&indexes) {
             let was = self.t.view_indexes.iter().find(|x| x.view == m.name && x.index.name == i.name);
             let stays = !(made && (again || old.is_none())) && was.is_some_and(|x| same_index(&x.index, i));
             match was {
                 Some(x) if stays => self.index_in_place(&m.name, "index", i, &x.index, ""),
-                _ => self.make_index(&m.name, i, None, was.is_some(), true),
+                _ => self.make_index(&m.name, i, home.as_ref(), was.is_some(), true),
             }
         }
     }

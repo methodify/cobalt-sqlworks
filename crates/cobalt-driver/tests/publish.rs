@@ -187,6 +187,8 @@ async fn agrees(database: &str, expected: &[&str]) {
     // the model has no place for it, and says so when it reads the catalog too
     assert!(theirs.unread.keys().all(|k| k == "SqlTable.LockEscalation"), "{database}: {:?}", theirs.unread);
     let differences = theirs.schema.differences(&live);
+    let places: Vec<_> = differences.iter().filter(|d| d.contains("place") || d.contains("filegroup")).collect();
+    assert!(places.is_empty(), "{database}: {places:#?}");
     assert!(found == expected, "{database}: {report}\n{differences:#?}");
     println!("{database}: theirs and the catalog {differences:#?}");
 }
@@ -210,6 +212,20 @@ async fn sqlpackage_the_warehouse() {
 #[tokio::test(flavor = "multi_thread")]
 async fn sqlpackage_adventure_works() {
     agrees("cobalt_awlt", &["[PRIMARY].[MS_Description]"]).await;
+}
+
+/// The default filegroup is not `PRIMARY`: what each tool leaves out of its file, the other reads as
+/// it was meant.
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlpackage_another_default_filegroup() {
+    if !on("COBALT_TEST_MSSQL") {
+        return;
+    }
+    let name = "cobalt_publish_filegroups";
+    new_database(name, include_str!("../../cobalt-schema/tests/fixtures/filegroups.sql")).await;
+    agrees(name, &[]).await;
+    round_trip(name).await;
+    drop_database(name).await;
 }
 
 const OLD: &str = include_str!("publish/old.sql");

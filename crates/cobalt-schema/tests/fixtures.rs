@@ -33,6 +33,37 @@ fn a_database_reads_the_same_both_ways() {
     }
 }
 
+/// SqlPackage leaves out the default filegroup of a table, and the place of an index that is where its
+/// table is.
+#[test]
+fn a_default_filegroup_other_than_primary() {
+    let (file, live) = both("filegroups.zip");
+    assert_eq!(file.schema.differences(&live.schema), Vec::<String>::new());
+    let data = Some(Place::Filegroup("DATA".into()));
+    let table = |n: &str| file.schema.table("dbo", n).unwrap();
+    assert_eq!((&table("heap_default").place, table("heap_default").text_filegroup.as_deref()), (&data, Some("DATA")));
+    assert_eq!((&table("heap_primary").place, &table("heap_primary").text_filegroup), (&None, &None));
+    assert_eq!((&table("heap_small").place, &table("heap_small").text_filegroup), (&data, &None));
+    let index = |t: &str, i: &str| table(t).indexes.iter().find(|x| x.name.as_deref() == Some(i)).unwrap().place.clone();
+    assert_eq!((index("pk_default", "i_same"), index("pk_default", "i_primary")), (data.clone(), None));
+    assert_eq!((index("pk_primary", "i_same"), index("pk_primary", "i_data")), (None, data));
+}
+
+/// A project's package can leave out the place of an index on a table that names its own.
+#[test]
+fn an_index_without_a_place_is_with_its_table() {
+    let (_, live) = both("filegroups.zip");
+    let (xml, _) = pack::model_xml(&live.schema, pack::Platform::SqlServer(16));
+    let place = "<Relationship Name=\"Filegroup\">";
+    let start = xml.find("Name=\"[dbo].[pk_default].[i_same]\"").unwrap();
+    let from = start + xml[start..].find(place).unwrap();
+    let to = from + xml[from..].find("</Relationship>").unwrap() + "</Relationship>".len();
+    assert!(!xml[start..from].contains("</Element>\n\t\t<Element") && xml[from..to].contains("[DATA]"), "{}", &xml[start..to]);
+    let without = format!("{}{}", &xml[..from], &xml[to..]);
+    let read = dac::read_model(without.as_bytes()).unwrap();
+    assert_eq!(read.schema.differences(&live.schema), Vec::<String>::new());
+}
+
 #[test]
 fn a_difference_is_found_and_named() {
     let (file, live) = both("WideWorldImporters-Full.zip");

@@ -25,6 +25,9 @@
   The connection stays on your computer.
 - **Fixed: assigning a variable no longer counts as a row affected.** On SQL Server, `SET @i += 1` and
   `SELECT @i = 5` added "(1 row affected)" to **Messages** and to the total in the status bar.
+- **Fixed: dacpacs from a database whose default filegroup is not `PRIMARY`.** Cobalt read their
+  tables and indexes as being on `PRIMARY`, so a publish could plan moves that weren't needed. A
+  package that Cobalt extracts now also says when an index is on `PRIMARY` and its table is not.
 
 ## 0.19.4 — 2026-12-23
 

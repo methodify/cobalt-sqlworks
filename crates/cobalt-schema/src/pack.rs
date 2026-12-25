@@ -685,7 +685,15 @@ impl<'a> Writer<'a> {
         for c in &i.included {
             e.to("IncludedColumns", of(c));
         }
-        e.place(&i.place, on);
+        let home = match self.schema.table(&on.schema, &on.name) {
+            Some(t) => crate::sql::home(t),
+            None => crate::sql::view_home(self.schema, on),
+        };
+        match (&i.place, home) {
+            // an index that names no filegroup is where its table is
+            (None, Some(_)) => e.built_in("Filegroup", brackets(&[crate::sql::PRIMARY])),
+            _ => e.place(&i.place, on),
+        }
         e.compression(&i.compression);
     }
 

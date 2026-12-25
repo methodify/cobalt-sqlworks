@@ -4,6 +4,7 @@
 //! The format has no public description. What is here was learned from files Microsoft's tools
 //! wrote; a property or a relationship nobody has met yet ends up in [`Reading::unread`].
 
+use crate::sql::PRIMARY;
 use crate::text::{expression, literal, name_parts, script, spaced};
 use crate::{model::*, Error, Reading, Result};
 use quick_xml::events::{BytesStart, Event};
@@ -158,13 +159,13 @@ impl Element {
         self.name.as_deref().map(last)
     }
 
-    /// Where its rows are.
+    /// Where the file says its rows are, `PRIMARY` too; `places` settles the rest.
     fn place(&mut self) -> Option<Place> {
         let (scheme, column) = (self.last("PartitionScheme"), self.last("PartitionColumn"));
         let filegroup = self.last("Filegroup");
         match (scheme, column) {
             (Some(scheme), Some(column)) => Some(Place::Partitioned { scheme, column }),
-            _ => filegroup.filter(|f| f != "PRIMARY").map(Place::Filegroup),
+            _ => filegroup.map(Place::Filegroup),
         }
     }
 }
@@ -301,6 +302,7 @@ struct Builder {
     defaults: Vec<(Name, String, DefaultConstraint)>,
     indexes: Vec<(Name, Index)>,
     xml_indexes: Vec<(Name, XmlIndex)>,
+    default_filegroup: Option<String>,
 }
 
 impl Builder {
@@ -451,6 +453,7 @@ impl Builder {
     }
 
     fn options(&mut self, mut e: Element) {
+        self.default_filegroup = e.last("DefaultFilegroup");
         let on = |e: &mut Element, k| e.flag(k).unwrap_or(false);
         self.out.schema.options = Options {
             collation: e.text("Collation").unwrap_or_default(),
@@ -591,7 +594,7 @@ impl Builder {
             ansi_nulls: e.flag("IsAnsiNullsOn").unwrap_or(false),
             columns,
             place: e.place(),
-            text_filegroup: e.last("FilegroupForTextImage").filter(|f| f != "PRIMARY"),
+            text_filegroup: e.last("FilegroupForTextImage"),
             compression: self.compression(&mut e),
             // -1 is for ever; a period of its own is not read yet
             history: e.unless("RetentionUnit", "-1").reference("TemporalSystemVersioningHistoryTable").map(|t| two(&t)),
@@ -763,8 +766,59 @@ impl Builder {
         for w in lost {
             self.out.miss(w);
         }
+        places(&mut self.out.schema, self.default_filegroup);
         self.out.schema.settle();
         self.out
+    }
+}
+
+/// What a file means where it names no filegroup: a table and its large values are on the
+/// database's default one, and an index is where its table is. In the model, `None` is `PRIMARY`.
+fn places(schema: &mut Schema, default: Option<String>) {
+    let default = default.unwrap_or_else(|| PRIMARY.into());
+    let aliases: HashMap<Name, DataType> = schema.alias_types.iter().map(|a| (a.name.clone(), a.base.clone())).collect();
+    let large = |c: &Column| {
+        let own = c.data_type.schema.as_ref().and_then(|s| aliases.get(&Name::new(s.clone(), c.data_type.name.clone())));
+        c.computed.is_none() && own.unwrap_or(&c.data_type).is_large()
+    };
+    for t in schema.tables.iter_mut().filter(|t| t.memory.is_none()) {
+        // the clustered index takes the table's place before anything is filled in
+        t.settle();
+        let mut indexes: Vec<&mut Index> = t.primary_key.iter_mut().chain(&mut t.uniques).chain(&mut t.indexes).collect();
+        let home = if indexes.iter().any(|i| i.is_clustered()) { None } else { Some(t.place.get_or_insert_with(|| Place::Filegroup(default.clone())).clone()) };
+        fill(&mut indexes, home, &default);
+        if t.text_filegroup.is_none() && t.columns.iter().any(large) {
+            t.text_filegroup = Some(default.clone());
+        }
+    }
+    let mut views: HashMap<Name, Vec<&mut Index>> = HashMap::new();
+    for i in &mut schema.view_indexes {
+        views.entry(i.view.clone()).or_default().push(&mut i.index);
+    }
+    views.values_mut().for_each(|i| fill(i, None, &default));
+
+    let unsaid = |p: &mut Option<Place>| {
+        if matches!(p, Some(Place::Filegroup(g)) if g == PRIMARY) {
+            *p = None;
+        }
+    };
+    for t in &mut schema.tables {
+        unsaid(&mut t.place);
+        t.text_filegroup.take_if(|g| g == PRIMARY);
+        t.primary_key.iter_mut().chain(&mut t.uniques).chain(&mut t.indexes).for_each(|i| unsaid(&mut i.place));
+    }
+    for t in &mut schema.table_types {
+        t.primary_key.iter_mut().chain(&mut t.uniques).chain(&mut t.indexes).for_each(|i| unsaid(&mut i.place));
+    }
+    schema.view_indexes.iter_mut().for_each(|i| unsaid(&mut i.index.place));
+}
+
+/// Give the indexes of one table or view the place they leave out. `home` is a heap's.
+fn fill(indexes: &mut [&mut Index], home: Option<Place>, default: &str) {
+    let clustered = indexes.iter_mut().find(|i| i.is_clustered());
+    let home = home.or_else(|| clustered.and_then(|i| i.place.clone())).unwrap_or_else(|| Place::Filegroup(default.into()));
+    for i in indexes.iter_mut().filter(|i| i.place.is_none()) {
+        i.place = Some(home.clone());
     }
 }
 
