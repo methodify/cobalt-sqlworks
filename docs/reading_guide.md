@@ -55,5 +55,6 @@ brief plus four parallel research passes (web + source-code reading), ~25k words
 - `design/dacpac.md` — extract a dacpac and publish one: the plan, its risk labels, and how the script undoes itself.
 - `design/feedback.md` — Help › Send Feedback: a marked-up picture and a note; where it goes is open.
 - `design/pop_out_windows.md` — the plan and the cell viewer in their own window (built), and which views come next.
+- `design/translations.md` — proposal: how translations would work, how much text there is, and what needs a decision.
 - `design/roadmap_sqlly.md` — feature roadmap informed by a review of SQLly (gaps by area, the slates, the founder's calls).
 - `rejected_scope.md` — ideas considered and declined, kept so they can be found again.
