@@ -68,7 +68,8 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
             "cancelled" => (ph::PROHIBIT, theme.warning),
             _ => (ph::CIRCLE_NOTCH, theme.muted_foreground),
         };
-        let mut meta = e.server.to_string();
+        let mut meta = e.agent.as_ref().map(|a| format!("agent {a} · ")).unwrap_or_default();
+        meta.push_str(&e.server);
         if let Some(db) = &e.database {
             meta.push_str(&format!(" · {db}"));
         }

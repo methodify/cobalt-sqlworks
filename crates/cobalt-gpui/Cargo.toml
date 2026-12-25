@@ -23,6 +23,7 @@ cobalt-sql.workspace = true
 cobalt-schema.workspace = true
 cobalt-plan.workspace = true
 cobalt-notebook.workspace = true
+cobalt-mcp.workspace = true
 cobalt-store.workspace = true
 cobalt-runtime.workspace = true
 cobalt-local.workspace = true

@@ -19,8 +19,34 @@ pub struct Settings {
     pub fonts: FontSettings,
     pub local: LocalSettings,
     pub features: FeatureSettings,
+    pub agents: AgentSettings,
     /// Keyboard shortcut overrides: command id → "Ctrl+Shift+P" (empty = unbound).
     pub keybindings: std::collections::BTreeMap<String, String>,
+}
+
+/// Coding agents that query through Cobalt (`docs/design/mcp_server.md`). The limits are per query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentSettings {
+    /// Off unless the user turns it on: the exception to features being on by default.
+    pub enabled: bool,
+    /// Rows when the agent doesn't say how many.
+    pub rows: u32,
+    /// The most rows an agent can ask for.
+    pub max_rows: u32,
+    /// Characters in one answer.
+    pub max_chars: u32,
+    /// Characters in one cell.
+    pub max_cell_chars: u32,
+    pub timeout_secs: u32,
+    /// Also give the agent the rows that a script it proposed returns.
+    pub proposal_rows: bool,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self { enabled: false, rows: 200, max_rows: 1000, max_chars: 40_000, max_cell_chars: 1000, timeout_secs: 30, proposal_rows: false }
+    }
 }
 
 /// Switches for features that work on their own and depend on something outside Cobalt's

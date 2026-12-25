@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Let a coding agent query through Cobalt.** An agent such as Claude Code can look at the tables of
+  the connections you allow, run queries that only read, and get a plan with Cobalt's findings. It
+  never sees a password, and can't open a sign-in prompt. This is off until you turn it on in
+  **Settings > Agents**, which also shows the command that connects an agent. Then allow each
+  connection: edit it, and turn on **Let coding agents query this connection**. What a query returns
+  goes to the agent, and from there to the company that runs its model.
+  - **An agent proposes changes, and you decide.** Its script opens in a new tab with its reason, and
+    runs only if you choose **Run**. The agent learns the rows affected or the error.
+  - **See and stop it.** While an agent is connected, the status bar shows **Agent connected**. Click
+    it for what the agent did, and for **Stop**. Its queries are in your history, under its name.
 - **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and
   opens a new issue in your browser with your note filled in. Paste the picture, then submit. Nothing
   is public until you do. You need a GitHub account.

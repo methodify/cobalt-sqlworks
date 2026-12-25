@@ -1,6 +1,8 @@
 # MCP server: coding agents query through Cobalt
 
-*Status: agreed 2026-12-23 (w-a852). Built so far: the checker, `cobalt_sql::readonly::agent_may_run`.*
+*Status: agreed 2026-12-23, built 2026-12-24 (w-a852). `cobalt mcp` and the pipe are `crates/cobalt-mcp`;
+the rules are `cobalt_workbench::agents`; the checker is `cobalt_sql::readonly::agent_may_run`. Checks:
+`crates/cobalt-workbench/tests/agents.rs` and `scripts/gpui-agents.sh`.*
 
 A coding agent such as Claude Code can list the connections you allow, look at their tables, and run
 read-only queries. It never sees a password. When it wants to change data, it proposes a script,
@@ -101,6 +103,10 @@ SQL Server has no read-only transaction, and there the check carries most of the
 rollback undid `SELECT … INTO`, but a script that committed first got its table through. That is why
 `COMMIT` never passes the check.
 
+**DuckDB opens a file once per program**, and both of its settings hold for all of it. So an agent can
+query a DuckDB file only while you aren't connected to it, and is told so otherwise. Its session closes
+after each query, so that you can write to the file again.
+
 A false alarm costs little: the agent is told why, and can propose the script instead.
 
 **Neither layer replaces permissions.** A heavy query still loads the server, and a function on
@@ -116,13 +122,15 @@ and offers **Run** and **Dismiss**. Nothing runs until you choose.
 - On a connection with the read-only guard, the guard asks as it always does.
 - The agent learns the rows affected or the error. To also give it the rows a script returns, turn on
   **Settings > Agents > Return a proposal's rows**. It is off by default.
+- A proposal is for its own connection. If you move its tab to another one, or stop allowing agents on
+  that connection, the agent is told that you dismissed it, and learns nothing about what you run there.
 - The tab doesn't take the focus. A notification says it arrived. At most five can wait at a time.
 - There is no "always allow".
 
 ## 7. What you see
 
 - The status bar shows **Agent connected** while one is. Click it for the queries it ran, and for
-  **Stop**, which disconnects it and cancels its query until you turn it on again.
+  **Stop**, which disconnects it, cancels its query, and turns off the switch in **Settings > Agents**.
 - Agent queries appear in the history, marked with the agent's name. The agent supplies that name,
   so it is a label and not proof.
 

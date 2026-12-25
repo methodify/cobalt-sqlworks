@@ -1367,7 +1367,8 @@ impl CobaltView {
             .child(resizable_panel().flex_basis(relative(frac)).child(results))
             .into_any_element()
         };
-        v_flex().size_full().min_h_0().child(toolbar).children(params).child(div().flex_1().min_h_0().bg(theme.background).child(body)).into_any_element()
+        let proposal = crate::tabbody::proposal_bar(self, i, cx);
+        v_flex().size_full().min_h_0().child(toolbar).children(proposal).children(params).child(div().flex_1().min_h_0().bg(theme.background).child(body)).into_any_element()
     }
 
     /// A group with no tab: how to start.
@@ -2147,6 +2148,27 @@ impl CobaltView {
                 label.push_str(&format!(" · {} tab{}", k.contexts.len(), if k.contexts.len() == 1 { "" } else { "s" }));
             }
             right = right.child(div().id("status-spark").text_color(color).child(label).tooltip(|window, cx| crate::kit::tip("The local Spark session, shared by Spark notebooks and Spark tabs (one context per tab).", window, cx)));
+        }
+        let agents = self.wb.agents.present();
+        if !agents.is_empty() {
+            let label = if agents.len() == 1 { "Agent connected".to_string() } else { format!("{} agents connected", agents.len()) };
+            right = right.child(
+                h_flex()
+                    .id("status-agents")
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .test_support()
+                    .gap_1()
+                    .cursor_pointer()
+                    .text_color(theme.primary)
+                    .child(crate::kit::icon(crate::kit::ph::ROBOT))
+                    .child(label)
+                    .tooltip(move |window, cx| crate::kit::tip(format!("{}. Click for what it did, and to stop it.", agents.join(", ")), window, cx))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.wb.state.agents_open = !v.wb.state.agents_open;
+                        cx.notify();
+                    })),
+            );
         }
         h_flex()
             .h(px(24.))

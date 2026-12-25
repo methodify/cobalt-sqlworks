@@ -12,6 +12,7 @@ pub mod actions;
 pub mod azure;
 #[cfg(feature = "agent")]
 pub mod agent;
+pub mod agents;
 pub mod commands;
 pub mod copy;
 pub mod dacpac;

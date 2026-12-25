@@ -683,3 +683,51 @@ pub fn param_strip(v: &mut CobaltView, i: usize, window: &mut Window, cx: &mut C
     }
     Some(row.into_any_element())
 }
+
+/// Above the editor of a script that a coding agent proposed: who, why, and the decision.
+pub(crate) fn proposal_bar(v: &mut CobaltView, i: usize, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+    use cobalt_workbench::agents::ProposalState;
+    let theme = cx.theme().clone();
+    let t = &v.wb.state.tabs[i];
+    let tab = t.id;
+    let p = v.wb.agents.proposal(t.proposal?)?;
+    let running = p.state == ProposalState::Running || matches!(t.conn, cobalt_workbench::state::ConnState::Connecting);
+    let text = format!("{} proposes this script for {}: {}", p.agent, p.connection_name, p.reason);
+    Some(
+        h_flex()
+            .id("proposal-bar")
+            .role(Role::Group)
+            .aria_label(text.clone())
+            .test_support()
+            .w_full()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.primary.opacity(0.12))
+            .text_sm()
+            .child(crate::kit::icon(ph::ROBOT).text_color(theme.primary))
+            .child(div().flex_1().min_w_0().child(text))
+            .child(Button::new("proposal-run").small().primary().label("Run").accessibility_label("Run the proposed script").disabled(running).on_click(cx.listener(move |v, _, _, cx| {
+                v.pull_editors(cx);
+                let ((), toasts) = v.wb.with_cx(|state, c| cobalt_workbench::agents::run_proposal(state, c, tab));
+                v.add_toasts(toasts);
+                cx.notify();
+            })))
+            .child(Button::new("proposal-dismiss").small().outline().label("Dismiss").accessibility_label("Dismiss the proposed script").disabled(running).on_click(cx.listener(move |v, _, _, cx| {
+                v.pull_editors(cx);
+                let toasts = cobalt_workbench::workbench::Toasts::default();
+                {
+                    // the proposals and the state, borrowed at once
+                    let agents = v.wb.agents.clone();
+                    let (state, c) = v.wb.split(&toasts);
+                    cobalt_workbench::agents::dismiss(&agents, state, &c, tab);
+                }
+                v.add_toasts(toasts.into_inner());
+                cx.notify();
+            })))
+            .into_any_element(),
+    )
+}

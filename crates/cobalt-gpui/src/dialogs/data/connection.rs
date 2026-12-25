@@ -70,6 +70,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let groups: Vec<String> = v.wb.state.library.groups.iter().map(|g| g.name.clone()).collect();
     let duck_root = v.wb.paths.local_data_dir.clone();
     let ssh_on = v.wb.settings.features.ssh_tunnels;
+    let agents_on = v.wb.settings.agents.enabled;
     let azure_on = v.wb.settings.features.azure_discovery;
     let ui = &mut v.dialogs_ui.data;
     let Dialog::Connection(d) = &mut v.wb.state.dialog else { return div().into_any_element() };
@@ -324,7 +325,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                 ),
             ));
         }
-        ssh = ssh.child(note("The SSH server looks up the database server's name and port. The password or passphrase is kept in the OS keychain.", cx));
+        ssh = ssh.child(row("", muted("The SSH server looks up the database server's name and port. The password or passphrase is kept in the OS keychain.", cx).max_w(px(420.))));
         form = form.child(ssh);
     }
     form = form.child(row("Name", input(&name_in, "Name", 300.)));
@@ -383,6 +384,24 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
             }
         }, cx),
     ));
+    if cobalt_workbench::agents::can_allow(d.profile.engine) {
+        form = form.child(row(
+            "",
+            v_flex()
+                .child(check("conn-agents", "Let coding agents query this connection", d.profile.options.agents, true, |dl, c| {
+                    if let Dialog::Connection(d) = dl {
+                        d.profile.options.agents = c;
+                    }
+                }, cx))
+                .when(d.profile.options.agents, |v| {
+                    v.child(div().pl_6().max_w(px(420.)).text_xs().text_color(theme.muted_foreground).child(if agents_on {
+                        "Agents can read what this login can. What a query returns goes to the agent, and from there to the company that runs its model."
+                    } else {
+                        "Nothing happens until you turn on Settings > Agents > Let coding agents use Cobalt."
+                    }))
+                }),
+        ));
+    }
 
     // ---- Advanced ----
     let open = d.show_advanced;

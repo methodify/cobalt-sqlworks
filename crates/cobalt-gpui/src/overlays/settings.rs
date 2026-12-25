@@ -39,6 +39,7 @@ enum Tab {
     Results,
     Connections,
     Notebooks,
+    Agents,
     Keyboard,
     Advanced,
 }
@@ -51,6 +52,7 @@ const TABS: &[(Tab, &str, &str)] = &[
     (Tab::Results, crate::kit::ph::TABLE, "Results & export"),
     (Tab::Connections, crate::kit::ph::PLUGS_CONNECTED, "Connections"),
     (Tab::Notebooks, crate::kit::ph::NOTEBOOK, "Notebooks & Spark"),
+    (Tab::Agents, crate::kit::ph::ROBOT, "Agents"),
     (Tab::Keyboard, crate::kit::ph::KEYBOARD, "Keyboard"),
     (Tab::Advanced, crate::kit::ph::GEAR_SIX, "Advanced"),
 ];
@@ -120,6 +122,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
             Tab::Results => p.results(),
             Tab::Connections => p.connections(),
             Tab::Notebooks => p.notebooks(),
+            Tab::Agents => p.agents(),
             Tab::Keyboard => p.keyboard(),
             Tab::Advanced => p.advanced(),
         }
@@ -268,6 +271,12 @@ fn clamp(d: &mut Settings) {
     n.grid_rows = n.grid_rows.clamp(3, 60);
     n.spark_row_limit = n.spark_row_limit.clamp(1, 1_000_000);
     d.spark.idle_minutes = d.spark.idle_minutes.clamp(5, 24 * 60);
+    let g = &mut d.agents;
+    g.rows = g.rows.clamp(1, 100_000);
+    g.max_rows = g.max_rows.clamp(g.rows, 100_000);
+    g.max_chars = g.max_chars.clamp(1000, 1_000_000);
+    g.max_cell_chars = g.max_cell_chars.clamp(10, 100_000);
+    g.timeout_secs = g.timeout_secs.clamp(1, 3600);
     let mb = (d.advanced.memory_budget_bytes / (1024 * 1024)).clamp(64, 65536);
     d.advanced.memory_budget_bytes = mb * 1024 * 1024;
 }
@@ -295,6 +304,7 @@ fn reset_page(d: &mut Settings, tab: Tab) {
             d.notebooks = def.notebooks;
             d.spark = def.spark;
         }
+        Tab::Agents => d.agents = def.agents,
         Tab::Keyboard => d.keybindings = def.keybindings,
         Tab::Advanced => {
             d.updates = def.updates;
@@ -1323,6 +1333,48 @@ impl P<'_, '_> {
             .child(section("Keyboard shortcuts", self.cx))
             .child(self.muted("Type a combination such as Ctrl+Shift+R, F6 or Alt+Enter; clear the box to unbind; Reset returns the default."))
             .child(grid)
+            .into_any_element()
+    }
+
+    fn agents(&mut self) -> AnyElement {
+        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "cobalt".into());
+        let command = format!("claude mcp add --transport stdio cobalt -- \"{exe}\" mcp");
+        let allowed: Vec<String> = self.wb.state.library.profiles.iter().filter(|p| p.options.agents && cobalt_workbench::agents::can_allow(p.engine)).map(|p| p.display_name()).collect();
+        let allowed = if allowed.is_empty() { "No connection allows agents yet.".to_string() } else { format!("Allowed: {}", allowed.join(", ")) };
+        let problem = self.wb.agents.problem();
+        let copy = command.clone();
+        let rows = self.num_row("agent-rows", "Rows per query", 80., |s| &mut s.agents.rows);
+        let max_rows = self.num_row("agent-max-rows", "Most rows an agent can ask for", 80., |s| &mut s.agents.max_rows);
+        let chars = self.num_row("agent-chars", "Characters per answer", 90., |s| &mut s.agents.max_chars);
+        let cell = self.num_row("agent-cell", "Characters per value", 80., |s| &mut s.agents.max_cell_chars);
+        let secs = self.num_row("agent-secs", "Seconds per query", 80., |s| &mut s.agents.timeout_secs);
+        v_flex()
+            .gap_2()
+            .child(section("Coding agents", self.cx))
+            .child(self.muted("A coding agent such as Claude Code can look at the tables of the connections you allow, and run queries that only read. It never sees a password, and works only while Cobalt is open."))
+            .child(self.check("agents", "Let coding agents use Cobalt", |s| &mut s.agents.enabled))
+            .when_some(problem, |d, p| d.child(self.muted(p)))
+            .child(self.muted("Then allow each connection: edit it, and turn on Let coding agents query this connection. What a query returns goes to the agent, and from there to the company that runs its model."))
+            .child(self.muted(allowed))
+            .child(section("Connect an agent", self.cx))
+            .child(self.muted("For Claude Code, run this once in a terminal. Other agents need the same program with the argument mcp, over stdio."))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().id("agent-command").role(Role::Label).aria_label(command.clone()).test_support().flex_1().min_w_0().px_2().py_1().rounded_md().bg(self.theme.muted).font_family(self.theme.mono_font_family.clone()).text_xs().child(command))
+                    .child(Button::new("agent-copy").small().outline().label("Copy").accessibility_label("Copy the agent command").on_click(self.cx.listener(move |v, _, _, _| v.wb.host.copy_text(copy.clone())))),
+            )
+            .child(section("Limits", self.cx))
+            .child(rows)
+            .child(max_rows)
+            .child(chars)
+            .child(cell)
+            .child(secs)
+            .child(section("Proposed scripts", self.cx))
+            .child(self.muted("An agent can propose a script that changes data. It opens in a tab, and runs only if you run it. The agent learns the rows affected or the error."))
+            .child(self.check("agent-proposal-rows", "Return a proposal's rows", |s| &mut s.agents.proposal_rows).tooltip("Also give the agent the rows and messages that the script returned, up to the limits above."))
+            .child(self.muted("Cobalt checks that a query only reads, and runs it where the database refuses or undoes a change. That doesn't replace permissions: for a production server, allow a connection whose login can only read."))
             .into_any_element()
     }
 

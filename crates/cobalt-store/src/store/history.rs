@@ -54,6 +54,9 @@ pub struct HistoryEntry {
     pub error: Option<String>,
     pub tab_id: Option<TabId>,
     pub starred: bool,
+    /// The coding agent that ran it, by the name it gave.
+    #[serde(default)]
+    pub agent: Option<String>,
 }
 
 /// What is known when an execution starts.
@@ -65,6 +68,8 @@ pub struct NewHistoryEntry {
     pub sql: String,
     pub started_at: DateTime<Utc>,
     pub tab_id: Option<TabId>,
+    /// The coding agent that runs it, by the name it gave.
+    pub agent: Option<String>,
 }
 
 impl NewHistoryEntry {
@@ -76,6 +81,7 @@ impl NewHistoryEntry {
             sql: sql.into(),
             started_at: Utc::now(),
             tab_id: None,
+            agent: None,
         }
     }
 }
@@ -123,7 +129,7 @@ impl HistoryQuery {
     }
 }
 
-const COLS: &str = "id, profile_id, server, database, sql, started_at, ended_at, duration_ms, rows, status, error, tab_id, starred";
+const COLS: &str = "id, profile_id, server, database, sql, started_at, ended_at, duration_ms, rows, status, error, tab_id, starred, agent";
 
 fn row_to_entry(row: &Row<'_>) -> rusqlite::Result<HistoryEntry> {
     let status_s: String = row.get(9)?;
@@ -141,6 +147,7 @@ fn row_to_entry(row: &Row<'_>) -> rusqlite::Result<HistoryEntry> {
         error: row.get(10)?,
         tab_id: opt_uuid(row.get(11)?)?.map(TabId),
         starred: row.get::<_, i64>(12)? != 0,
+        agent: row.get(13)?,
     })
 }
 
@@ -149,8 +156,8 @@ impl Store {
     pub fn add_history(&self, e: &NewHistoryEntry) -> Result<i64> {
         let conn = self.lock()?;
         conn.execute(
-            "INSERT INTO history (profile_id, server, database, sql, started_at, status, tab_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO history (profile_id, server, database, sql, started_at, status, tab_id, agent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 e.profile_id.map(|p| p.to_string()),
                 e.server,
@@ -159,6 +166,7 @@ impl Store {
                 fmt_ts(&e.started_at),
                 HistoryStatus::Running.as_str(),
                 e.tab_id.map(|t| t.to_string()),
+                e.agent,
             ],
         )?;
         Ok(conn.last_insert_rowid())

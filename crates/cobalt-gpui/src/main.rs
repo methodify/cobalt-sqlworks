@@ -40,6 +40,17 @@ use gpui_kit::*;
 const SINGLE_INSTANCE: bool = true;
 
 fn main() {
+    // a coding agent started this process: it talks over standard input and output, and opens no
+    // window (docs/design/mcp_server.md)
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        std::process::exit(match cobalt_store::AppPaths::new() {
+            Ok(paths) => cobalt_mcp::run(&paths.data_dir),
+            Err(e) => {
+                eprintln!("cobalt mcp: {e}");
+                1
+            }
+        });
+    }
     logs::init();
     use cobalt_workbench::instance;
     // the dev build takes part only when COBALT_INSTANCE is set

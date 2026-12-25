@@ -204,10 +204,23 @@ static OPEN: OnceLock<Mutex<HashMap<PathBuf, Weak<Database>>>> = OnceLock::new()
 /// file). A read-only instance refuses a writable open until its handles are gone; a writable
 /// instance serves read-only opens.
 pub fn open(root: &Path, path: &Path, read_only: bool) -> std::result::Result<Arc<Database>, String> {
+    open_with(root, path, read_only, false)
+}
+
+/// Open the database at `path` for a coding agent: read-only, and unable to reach any other file.
+/// Both hold for a whole instance, so this fails while the file is open for anything else.
+pub fn open_alone(root: &Path, path: &Path) -> std::result::Result<Arc<Database>, String> {
+    open_with(root, path, true, true)
+}
+
+fn open_with(root: &Path, path: &Path, read_only: bool, alone: bool) -> std::result::Result<Arc<Database>, String> {
     let loaded = load(root)?;
     let key = registry_key(path);
     let reg = OPEN.get_or_init(Default::default);
     if let Some(db) = reg.lock().get(&key).and_then(Weak::upgrade) {
+        if alone {
+            return Err(format!("{} is open in Cobalt, and an agent needs it to itself. Disconnect from it in Cobalt, then try again", path.display()));
+        }
         if db.read_only && !read_only {
             return Err(format!("{} is open read-only in this session (a connection opened it so); disconnect those tabs first to write to it", path.display()));
         }
@@ -224,6 +237,16 @@ pub fn open(root: &Path, path: &Path, read_only: bool) -> std::result::Result<Ar
             let k = CString::new("access_mode").unwrap();
             let v = CString::new("READ_ONLY").unwrap();
             (api.set_config)(config, k.as_ptr(), v.as_ptr());
+        }
+        if alone {
+            let set = [("enable_external_access", "false"), ("lock_configuration", "true")].iter().all(|(k, v)| {
+                let (k, v) = (CString::new(*k).unwrap(), CString::new(*v).unwrap());
+                (api.set_config)(config, k.as_ptr(), v.as_ptr()) == SUCCESS
+            });
+            if !set {
+                (api.destroy_config)(&mut config);
+                return Err("this DuckDB can't be kept from reading other files".into());
+            }
         }
         let mut handle: api::Database = std::ptr::null_mut();
         let mut err: *mut c_char = std::ptr::null_mut();

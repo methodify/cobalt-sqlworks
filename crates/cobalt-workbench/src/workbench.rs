@@ -56,6 +56,8 @@ pub struct Workbench {
     pub launch: Option<ops::LaunchArgs>,
     /// Command lines handed over by later launches (one Cobalt per user).
     pub instance: Option<crate::instance::Receiver>,
+    /// Coding agents that query through Cobalt.
+    pub agents: crate::agents::Agents,
 }
 
 /// What changed when settings were applied, for the front end to follow (fonts, theme, zoom).
@@ -114,6 +116,7 @@ impl Workbench {
                 tracing::info!(n, "scratch tables loaded");
             }
         }
+        let agents = crate::agents::Agents::start(&session.handle(), cobalt_mcp::pipe::address(&paths.data_dir), session.driver(), resolver.clone(), secrets.clone(), store.clone(), host.clone());
         let (auth_tx, auth_rx) = crossbeam_channel::unbounded();
         let (export_tx, export_rx) = crossbeam_channel::unbounded();
         let (update_tx, update_rx) = crossbeam_channel::unbounded();
@@ -147,6 +150,7 @@ impl Workbench {
             frames: 0,
             launch: ops::LaunchArgs::parse(std::env::args().skip(1)),
             instance: None,
+            agents,
         };
         if let Ok(Some((root, _))) = wb.store.fabric_cache_get(ops::FILES_ROOT_KEY) {
             if !root.is_empty() {
@@ -195,6 +199,10 @@ impl Workbench {
     /// completions, the update check, hot exit, housekeeping.
     pub fn tick(&mut self, dropped: &[PathBuf]) -> Tick {
         self.frames += 1;
+        {
+            let library = &self.state.library;
+            self.agents.sync(&self.settings, library.profiles.iter().map(|p| (p, library.servers.get(&p.id).and_then(|s| s.creds.as_ref()))));
+        }
         let mut out = Tick::default();
         let toasts = Toasts::default();
         let mut update_outcomes: Vec<crate::update::UpdateOutcome> = Vec::new();
@@ -205,7 +213,7 @@ impl Workbench {
             let handed: Vec<Vec<String>> = self.instance.as_ref().map(|r| std::iter::from_fn(|| r.rx.try_recv().ok()).collect()).unwrap_or_default();
             let events = self.session.drain();
             let local = Arc::clone(&self.local);
-            let Workbench { state, session, store, resolver, secrets, settings, paths, auth_tx, export_tx, fabric_tx, host, local: local_ref, auth_rx, export_rx, fabric_rx, update_tx, update_rx, update_started, spark_early_started, last_maintenance, snippets_checked, snippets_mtime, .. } = self;
+            let Workbench { state, session, store, resolver, secrets, settings, paths, auth_tx, export_tx, fabric_tx, host, local: local_ref, auth_rx, export_rx, fabric_rx, update_tx, update_rx, update_started, spark_early_started, last_maintenance, snippets_checked, snippets_mtime, agents, .. } = self;
             let cx = Ctx { session, store, resolver, secrets, settings, paths, auth_tx, export_tx, fabric_tx, host, toasts: &toasts, local: local_ref };
             // command-line launch (files to open, -S server -d database), once the UI exists
             if let Some(launch) = launch {
@@ -256,6 +264,7 @@ impl Workbench {
             }
             ops::handle_followups(state, &cx, followups);
             ops::write_views(state, &cx);
+            agents.follow_proposals(state, &cx);
             crate::fabric::studio_tick(state, &cx);
             if state.local_functions.is_empty() {
                 state.local_functions = Arc::new(local.functions());

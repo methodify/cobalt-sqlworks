@@ -28,6 +28,7 @@ pub struct State {
     changelog: Win,
     kernel_log: Win,
     shadows: Win,
+    agents: Win,
     /// The log length last shown (the view follows the end while lines arrive).
     log_len: usize,
     log_scroll: ScrollHandle,
@@ -46,13 +47,17 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     let mut out = Vec::new();
     let mut slot = 0;
     let s = &v.wb.state;
-    let flags = [s.about_open, s.shortcuts_open, s.changelog.open, s.kernel.log_open, s.shadows.open];
+    let flags = [s.about_open, s.shortcuts_open, s.changelog.open, s.kernel.log_open, s.shadows.open, s.agents_open];
     // focus follows each window as it opens and goes back to the editor as it closes
     for (i, open) in flags.into_iter().enumerate() {
         let mut w = std::mem::take(win(&mut v.overlays_ui.windows, i));
         let h = handle(&mut w.focus, cx);
         track_open(v, open, &mut w.was_open, &h, window, cx);
         *win(&mut v.overlays_ui.windows, i) = w;
+    }
+    if v.wb.state.agents_open {
+        out.push(agents(v, slot, cx));
+        slot += 1;
     }
     if v.wb.state.shadows.open {
         out.push(shadows(v, slot, cx));
@@ -83,12 +88,67 @@ fn win(st: &mut State, i: usize) -> &mut Win {
         1 => &mut st.shortcuts,
         2 => &mut st.changelog,
         3 => &mut st.kernel_log,
-        _ => &mut st.shadows,
+        4 => &mut st.shadows,
+        _ => &mut st.agents,
     }
 }
 
 fn focus_of(w: &Win) -> FocusHandle {
     w.focus.clone().expect("created in render")
+}
+
+/// The status bar's **Agent connected**: who is there, what they did, and Stop.
+fn agents(v: &mut CobaltView, slot: usize, cx: &mut Context<CobaltView>) -> AnyElement {
+    use cobalt_workbench::agents::Outcome;
+    let theme = cx.theme().clone();
+    let present = v.wb.agents.present();
+    let who = if present.is_empty() { "No agent is connected.".to_string() } else { format!("Connected: {}", present.join(", ")) };
+    let on = v.wb.settings.agents.enabled;
+    let mut list = v_flex().id("agents-list").flex_1().min_h_0().overflow_y_scroll().gap_1().pr_2();
+    let done = v.wb.agents.activity();
+    if done.is_empty() {
+        list = list.child(note("Nothing yet.", cx));
+    }
+    for (i, a) in done.iter().enumerate() {
+        let (glyph, color, text) = match &a.outcome {
+            Outcome::Running => (ph::CIRCLE_NOTCH, theme.primary, "running".to_string()),
+            Outcome::Done(t) => (ph::CHECK_CIRCLE, theme.success, t.clone()),
+            Outcome::Refused(t) => (ph::PROHIBIT, theme.warning, format!("Refused: {t}")),
+            Outcome::Failed(t) => (ph::X_CIRCLE, theme.danger, t.clone()),
+        };
+        let mut head = format!("{} {} · {}", a.at.format("%H:%M:%S"), a.agent, a.tool);
+        if !a.connection.is_empty() {
+            head.push_str(&format!(" · {}", a.connection));
+        }
+        if !text.is_empty() {
+            head.push_str(&format!(" · {text}"));
+        }
+        list = list.child(
+            v_flex()
+                .id(("agent-activity", i))
+                .role(Role::ListItem)
+                .aria_label(format!("{head} {}", a.what))
+                .test_support()
+                .text_xs()
+                .child(h_flex().gap_1().items_start().child(icon(glyph).text_color(color)).child(div().min_w_0().child(head)))
+                .when(!a.what.is_empty(), |d| d.child(div().pl_5().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(a.what.clone()))),
+        );
+    }
+    let body = v_flex()
+        .flex_1()
+        .min_h_0()
+        .gap_2()
+        .child(
+            h_flex().gap_2().child(div().flex_1().text_sm().child(who)).child(Button::new("agents-stop").small().danger().label("Stop").accessibility_label("Stop agents").disabled(!on).tooltip("Disconnect agents and cancel what they run. To let them back in, turn on Settings › Agents › Let coding agents use Cobalt.").on_click(cx.listener(|v, _, _, cx| {
+                let mut s = v.wb.settings.clone();
+                s.agents.enabled = false;
+                v.wb.apply_settings(s);
+                cx.notify();
+            }))),
+        )
+        .child(list);
+    let focus = focus_of(&v.overlays_ui.windows.agents);
+    floating(true, "agents-window", "Coding agents", (620., 420.), slot, &focus, |v| v.wb.state.agents_open = false, body, cx)
 }
 
 /// Help › About.

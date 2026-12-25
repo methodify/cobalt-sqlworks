@@ -144,6 +144,8 @@ impl Store {
                         sort_order = excluded.sort_order",
                 )?;
                 for (i, p) in lib.profiles.iter().enumerate() {
+                    // agents are allowed on this computer, one connection at a time
+                    let options = cobalt_core::ConnectionOptions { agents: false, ..p.options.clone() };
                     let group = match p.group {
                         Some(g) if known.contains(&g) => Some(g),
                         Some(_) => {
@@ -160,7 +162,7 @@ impl Store {
                         p.port.map(i64::from),
                         p.database,
                         serde_json::to_string(&p.auth)?,
-                        serde_json::to_string(&p.options)?,
+                        serde_json::to_string(&options)?,
                         p.color.map(|c| c.hex()),
                         p.read_only_guard as i64,
                         now,

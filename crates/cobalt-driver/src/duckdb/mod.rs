@@ -103,8 +103,8 @@ impl DuckDbConnection {
             return Err(DriverError::Connect(format!("{path} does not exist")));
         }
         ensure_library(root).map_err(|e| DriverError::Connect(format!("the DuckDB engine could not be installed: {e}")))?;
-        let read_only = profile.options.read_only || (exists && std::fs::metadata(p).map(|m| m.permissions().readonly()).unwrap_or(false));
-        let db = cobalt_duckdb::open(root, p, read_only).map_err(DriverError::Connect)?;
+        let read_only = profile.options.read_only || profile.options.agent_session || (exists && std::fs::metadata(p).map(|m| m.permissions().readonly()).unwrap_or(false));
+        let db = if profile.options.agent_session { cobalt_duckdb::open_alone(root, p) } else { cobalt_duckdb::open(root, p, read_only) }.map_err(DriverError::Connect)?;
         let conn = cobalt_duckdb::Connection::new(&db).map_err(DriverError::Connect)?;
         let version = conn.version().trim_start_matches('v').to_string();
         let interrupter = conn.interrupter();

@@ -276,6 +276,8 @@ pub struct EditorTab {
     /// The database the tab was last connected to; a reconnect after a dropped session goes back
     /// there rather than to the profile's default.
     pub last_database: Option<String>,
+    /// A coding agent proposed this script, and waits for the user's decision (`crate::agents`).
+    pub proposal: Option<uuid::Uuid>,
     /// How the last run was started, so a run that found its connection dead can be repeated once
     /// the tab is connected again.
     pub last_run_mode: Option<RunMode>,
@@ -724,6 +726,7 @@ impl EditorTab {
             untitled_index,
             pending_run: None,
             last_database: None,
+            proposal: None,
             last_run_mode: None,
             pending_export: None,
             pending_import: false,
@@ -1814,6 +1817,8 @@ pub struct AppState {
     pub history: HistoryView,
     pub settings_open: bool,
     pub about_open: bool,
+    /// What coding agents did (the status bar's **Agent connected**).
+    pub agents_open: bool,
     /// Help → What's new: the changelog, rendered in a window.
     pub changelog: ChangelogUi,
     pub shortcuts_open: bool,
@@ -1939,6 +1944,8 @@ pub struct HistoryRow {
     pub database: Option<String>,
     pub started: chrono::DateTime<chrono::Utc>,
     pub duration_ms: Option<i64>,
+    /// The coding agent that ran it, by the name it gave.
+    pub agent: Option<String>,
     pub rows: Option<i64>,
     pub status: String,
     pub error: Option<String>,
@@ -2174,6 +2181,7 @@ impl AppState {
             history: HistoryView::default(),
             settings_open: false,
             about_open: false,
+            agents_open: false,
             changelog: ChangelogUi::default(),
             update_check_requested: false,
             skip_version_request: None,

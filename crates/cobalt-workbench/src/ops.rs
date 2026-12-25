@@ -2248,17 +2248,21 @@ pub fn save_file(state: &mut AppState, cx: &Ctx, idx: usize, save_as: bool) {
 // Running
 // ---------------------------------------------------------------------------------------------
 
-/// On a connection with the read-only guard, the first statement of `script` that writes.
-pub fn guarded_write(p: &ConnectionProfile, script: &str) -> Option<String> {
+/// The dialect of a connection's own SQL.
+pub fn dialect_of(engine: cobalt_core::EngineFamily) -> cobalt_sql::Dialect {
     use cobalt_core::EngineFamily;
-    let dialect = match p.engine {
+    match engine {
         EngineFamily::Tds => cobalt_sql::Dialect::TSql,
         EngineFamily::Sqlite => cobalt_sql::Dialect::Sqlite,
         EngineFamily::DuckDb => cobalt_sql::Dialect::DuckDb,
         EngineFamily::Postgres => cobalt_sql::Dialect::Postgres,
         EngineFamily::Bacpac => cobalt_sql::Dialect::Local,
-    };
-    p.read_only_guard.then(|| cobalt_sql::readonly::first_write(script, dialect)).flatten()
+    }
+}
+
+/// On a connection with the read-only guard, the first statement of `script` that writes.
+pub fn guarded_write(p: &ConnectionProfile, script: &str) -> Option<String> {
+    p.read_only_guard.then(|| cobalt_sql::readonly::first_write(script, dialect_of(p.engine))).flatten()
 }
 
 /// The text a run mode executes: every selection (multi-cursor) in document order, the whole
@@ -4202,6 +4206,7 @@ pub fn refresh_history(state: &mut AppState, cx: &Ctx) {
                     error: e.error,
                     starred: e.starred,
                     profile_id: e.profile_id,
+                    agent: e.agent,
                 })
                 .collect();
             state.history.loaded = true;

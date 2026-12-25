@@ -9,6 +9,7 @@
 //! - `azure_stand_in {base, token}`: read Azure's subscriptions and servers from another address, without signing in (the check scripts)
 //! - `dacpac {action: extract|publish|state, profile?, database?, path?}`: open either dialog on a file, without the file dialog; `state` tells what the open one shows
 //! - `guard_profile {profile, on?}`: switch a connection's read-only guard; tabs already connected keep theirs
+//! - `agents {allow?: profile, on?}`: let coding agents query a connection; returns who is connected and what they did
 //! - `add_profile {name?, server, user, password, database?, trust_server_certificate?}` → profile id (SQL login; the password is stored in the OS keychain)
 //! - `remove_profile {profile: <name or id>}` → deletes the connection from the library (every profile with that name)
 //! - `edit {action: begin|off|set|insert|delete|undelete|save|discard|pending, set?, row?, col?, value?}` → Edit Data on the active tab's grid (the pending summary comes back)
@@ -472,6 +473,18 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
             }
             with_ctx(wb, front, ops::load_library);
             ActionResult::ok()
+        }
+        "agents" => {
+            if let Some(key) = arg_str(args, "allow") {
+                let Some(mut p) = find_profile(wb, &key) else { return ActionResult::BadArgs("profile not found".into()) };
+                p.options.agents = arg_bool(args, "on").unwrap_or(true);
+                if let Err(e) = wb.store.upsert_profile(&p) {
+                    return ActionResult::Rejected(format!("save failed: {e}"));
+                }
+                with_ctx(wb, front, ops::load_library);
+            }
+            let activity: Vec<Value> = wb.agents.activity().iter().map(|a| json!({"agent": a.agent, "tool": a.tool, "connection": a.connection, "what": a.what, "outcome": format!("{:?}", a.outcome)})).collect();
+            ActionResult::with(&json!({"enabled": wb.settings.agents.enabled, "present": wb.agents.present(), "problem": wb.agents.problem(), "activity": activity}))
         }
         "add_profile" => {
             // engine: "sqlite" | "duckdb" | "bacpac" with a `path` makes a file connection (read_only?, create?)

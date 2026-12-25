@@ -31,6 +31,7 @@ crates/cobalt-store     SQLite: connection library, history (FTS5), tab snapshot
 crates/cobalt-auth      Entra PKCE loopback / device code / az CLI / service principal, keyring
 crates/cobalt-export    CSV/TSV/JSON/JSONL/XML/Markdown/Excel/Parquet/Arrow; cobalt-export-delta = delta-rs
 crates/cobalt-workbench the UI-free core: state, ops, session actors (tokio), Fabric, Spark, notebooks; the front end reaches it through host::Host
+crates/cobalt-mcp       `cobalt mcp`: the MCP server a coding agent starts, and the private pipe to the running app (docs/design/mcp_server.md); the rules are in cobalt_workbench::agents
 crates/cobalt-gpui      the app (binary `cobalt`, GPUI; Slate 6, docs/design/gpui_port.md): app.rs (window), one module per area, front-end agent verbs; builds with Rust 1.100
 tools/cobalt-uia        drives any AccessKit app through Windows UI Automation (Slate 6 parity checks); scripts/uia/
 vendor/tiberius-ng      vendored TDS driver + COBALT-PATCH.md
@@ -40,7 +41,7 @@ assets/world.bin        outlines under the map view (scripts/make-world.py, from
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)
 site/                   GitHub Pages homepage (static; lists the latest release via the GitHub API)
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)
-scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/dacpac/bacpac.sh (checks on a test copy)
+scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/dacpac/bacpac/agents.sh (checks on a test copy)
 tests/seed.sql          test database for the Docker SQL Server
 tests/seed_postgres.sql test database for the Docker PostgreSQL
 ```
@@ -72,6 +73,8 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
   Azure; it never signs in.
 - Dacpac publish: `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver --test publish`; add `COBALT_TEST_SCHEMA=1` for the four
   sample databases (docs/design/schema_model.md). `scripts/gpui-dacpac.sh` checks the dialogs.
+- Coding agents: `cargo test -p cobalt-workbench --test agents` (with the same variables for SQL Server, PostgreSQL, and
+  DuckDB); `scripts/gpui-agents.sh` drives `cobalt mcp` as an agent would.
 - File databases: `cargo test -p cobalt-driver --test files`; set `COBALT_TEST_DUCKDB` to the app's data folder
   (it holds the DuckDB library) to include DuckDB.
 - Linux: `docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target-linux rust:1.100-bookworm

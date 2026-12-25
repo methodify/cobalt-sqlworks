@@ -413,6 +413,13 @@ pub struct ConnectionOptions {
     /// File databases: create the file when it does not exist.
     #[serde(default)]
     pub create_if_missing: bool,
+    /// Coding agents may query this connection through Cobalt (`docs/design/mcp_server.md`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agents: bool,
+    /// This session belongs to an agent: a DuckDB file opens in an instance of its own, which can't
+    /// reach other files. Set per session, never saved.
+    #[serde(skip)]
+    pub agent_session: bool,
     /// Networked databases: reach the server through this SSH server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<SshOptions>,
@@ -477,7 +484,7 @@ impl Default for ConnectionOptions {
             application_intent: ApplicationIntent::ReadWrite,
             mars: false,
             packet_size: None,
-            multi_subnet_failover: false, read_only: false, create_if_missing: false, ssh: None }
+            multi_subnet_failover: false, read_only: false, create_if_missing: false, agents: false, agent_session: false, ssh: None }
     }
 }
 

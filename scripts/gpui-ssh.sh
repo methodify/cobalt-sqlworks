@@ -60,7 +60,11 @@ check "…and runs a query" "$(st "print(t['run']['state'])")" done
 add ssh-ms 0 1433 sa
 click "name=SSH sign-in"; click "role=menuitem;name=Key file"
 fill "SSH key file" "$(pwd -W 2>/dev/null || pwd)/target/sshd/id_locked"; fill "SSH key passphrase" "open sesame"
-click "name=Advanced"; click "name=Trust server certificate"
+click "name=Advanced"
+# the form scrolls now: bring the box up from behind the buttons
+read -r x y <<< "$(centre "name=SSH user;role=edit")"
+A pointer --args "{\"action\":\"wheel\",\"x\":$x,\"y\":$y,\"dy\":-200,\"screen\":true}" >/dev/null; sleep 0.5
+click "name=Trust server certificate"
 click "name=Save & Connect"
 until_is "print(d['dialog'])" host_key
 click "name=Trust and connect"; sleep 3
