@@ -85,8 +85,30 @@ pub(crate) struct Viewers {
     open: HashMap<TabId, Viewer>,
 }
 
-/// The viewer window of tab `idx`, when a set of it has one open.
+/// The viewer over the app for tab `idx`, when a set of it has one open.
 pub(crate) fn render(v: &mut CobaltView, idx: usize, slot: usize, cx: &mut Context<CobaltView>) -> Option<AnyElement> {
+    let tab = v.wb.state.tabs.get(idx)?.id;
+    if crate::popout::is_out(v, tab, crate::popout::Kind::Cell) {
+        return None;
+    }
+    let (set, title, body) = content(v, idx, cx)?;
+    Some(float_window(
+        SharedString::from("cell-viewer"),
+        title,
+        slot,
+        560.,
+        body,
+        move |v, _, _| {
+            if let Some(vw) = view_mut(v, idx, set) {
+                vw.grid.viewer = None;
+            }
+        },
+        cx,
+    ))
+}
+
+/// What the viewer of tab `idx` shows: the result set, a title, and the value or the record.
+pub(crate) fn content(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> Option<(usize, &'static str, AnyElement)> {
     let t = v.wb.state.tabs.get(idx)?;
     let tab = t.id;
     let req = t.run.as_ref().and_then(|r| r.result_sets.iter().enumerate().find_map(|(i, s)| s.grid.viewer.map(|(row, col)| (i, row, col))));
@@ -109,6 +131,7 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, slot: usize, cx: &mut Conte
         nv.record = record;
         v.grid_ui.viewers.open.insert(tab, nv);
     }
+    let can_pop = crate::popout::offered(v, tab, crate::popout::Kind::Cell);
     let vs = v.grid_ui.viewers.open.get_mut(&tab)?;
     if want_record {
         vs.record = true;
@@ -129,7 +152,7 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, slot: usize, cx: &mut Conte
     let mut head = h_flex().gap_1().text_xs();
     if record {
         head = head
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Row {}", row + 1)))
+            .child(div().id("viewer-at").role(Role::Status).aria_label(format!("viewer record, row {}", row + 1)).test_support().font_weight(FontWeight::SEMIBOLD).child(format!("Row {}", row + 1)))
             .child(div().text_color(theme.muted_foreground).child(format!("of {}", count(nrows as u64))))
             .child(icon_button("record-prev", ph::CARET_LEFT, "Previous row", "record previous row").disabled(row == 0).on_click(cx.listener(move |v, _, _, cx| {
                 goto(v, idx_row_dec(row), col, true);
@@ -140,7 +163,7 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, slot: usize, cx: &mut Conte
                 cx.notify();
             })));
     } else {
-        head = head.child(div().font_weight(FontWeight::SEMIBOLD).child(col_name.clone())).child(div().text_color(theme.muted_foreground).child(format!("row {}  ·  {type_label}", row + 1)));
+        head = head.child(div().id("viewer-at").role(Role::Status).aria_label(format!("viewer cell {col_name}, row {}", row + 1)).test_support().font_weight(FontWeight::SEMIBOLD).child(col_name.clone())).child(div().text_color(theme.muted_foreground).child(format!("row {}  ·  {type_label}", row + 1)));
     }
     head = head.child(div().flex_1());
     if !record {
@@ -179,7 +202,10 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, slot: usize, cx: &mut Conte
                 let text = if x.record { x.row_json() } else { x.shown().to_string() };
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
-        })));
+        })))
+        .when(can_pop, |d| {
+            d.child(icon_button("viewer-pop-out", ph::ARROW_SQUARE_OUT, "Pop out: a window of its own that follows the cell you select", "pop out cell viewer").on_click(cx.listener(move |v, _, window, cx| crate::popout::open(v, tab, crate::popout::Kind::Cell, window, cx))))
+        });
 
     let body: AnyElement = if record {
         const MAX_CHARS: usize = 300;
@@ -247,19 +273,7 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, slot: usize, cx: &mut Conte
             .into_any_element()
     };
     let title = if record { "Record" } else { "Cell value" };
-    Some(float_window(
-        SharedString::from("cell-viewer"),
-        title,
-        slot,
-        560.,
-        v_flex().gap_2().child(head).child(body).into_any_element(),
-        move |v, _, _| {
-            if let Some(vw) = view_mut(v, idx, set) {
-                vw.grid.viewer = None;
-            }
-        },
-        cx,
-    ))
+    Some((set, title, v_flex().gap_2().child(head).child(body).into_any_element()))
 }
 
 fn idx_row_dec(row: usize) -> usize {

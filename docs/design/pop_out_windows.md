@@ -1,6 +1,8 @@
 # Pop-out windows: which views can leave the main window
 
-*Status: proposed 2026-12-23 (w-6d60). Nothing is built. Section 5 lists what needs a decision.*
+*Status: slice A (the plan and the cell viewer) built 2026-12-24 (w-6d60); the code is in
+`crates/cobalt-gpui/src/popout.rs`. The operator agreed to the recommendations in section 5 on
+2026-12-23. Slices B (w-ce6d) and C (w-6acc) wait for a decision.*
 
 You press **Pop out** on a plan, and it moves to its own window, which you can put on a second
 monitor while you edit the query. Next time, it opens where you left it.
@@ -58,6 +60,9 @@ step. These parts assume a single window today and need work:
 - menus, tooltips, and toasts, which must appear in the window you are using
 - redrawing: a finished query must update every window that shows it
 - the agent channel and the check scripts, which look for one window
+- background work: GPUI's `update_in` uses the window that drew the state last, so the loops that run
+  the app name the main window themselves
+- text boxes: one belongs to the window that made it, so each pop-out window has its own
 
 Slices: **A** the window itself, the cell viewer, and the plan; **B** result sets with the chart,
 pivot, and graph; **C** dashboards.

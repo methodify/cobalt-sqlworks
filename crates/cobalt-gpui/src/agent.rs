@@ -131,6 +131,23 @@ use futures_util::StreamExt as _;
 use gpui_kit::*;
 use gpui_kit::component::ActiveTheme as _;
 
+impl From<ActionResult> for Reply {
+    fn from(r: ActionResult) -> Self {
+        match r {
+            ActionResult::Ok(v) => Reply::Invoked(v.unwrap_or(serde_json::Value::Null)),
+            ActionResult::BadArgs(m) => Reply::Err("bad_args", m),
+            ActionResult::Rejected(m) => Reply::Err("action_rejected", m),
+            ActionResult::Unhandled => Reply::Err("unknown_action", "unknown action".into()),
+        }
+    }
+}
+
+fn viewport(window: &Window) -> ActionResult {
+    let b = window.bounds();
+    let v = window.viewport_size();
+    ActionResult::with(&serde_json::json!({"origin": [b.origin.x.as_f32(), b.origin.y.as_f32()], "size": [v.width.as_f32(), v.height.as_f32()], "scale": window.scale_factor()}))
+}
+
 /// What a verb asked of the window; done once the verb returns (the window is borrowed by then).
 #[derive(Default)]
 struct GpuiFront {
@@ -173,7 +190,8 @@ impl CobaltView {
     pub fn listen_agent(&mut self, mut rx: UnboundedReceiver<Request>, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             while let Some(req) = rx.next().await {
-                let ok = this.update_in(cx, |v, window, cx| v.agent_request(req, window, cx)).is_ok();
+                // not `update_in`: that is the window that drew last, which can be a pop-out
+                let ok = cx.update(|window, cx| this.update(cx, |v, cx| v.agent_request(req, window, cx))).is_ok_and(|r| r.is_ok());
                 if !ok {
                     break;
                 }
@@ -190,6 +208,30 @@ impl CobaltView {
                 let _ = reply.send(Reply::Snapshot(verbs::state_json(&self.wb, &front)));
             }
             Request::Invoke { action, args, reply } => {
+                // {window: "plan" | "cell"} sends input to a pop-out window
+                if let Some(name) = args.as_ref().and_then(|a| a.get("window")).and_then(|w| w.as_str()).filter(|_| matches!(action.as_str(), "press" | "pointer" | "viewport")) {
+                    let Some(h) = crate::popout::handle(self, name) else {
+                        let _ = reply.send(Reply::from(ActionResult::BadArgs(format!("no {name} window is open"))));
+                        return;
+                    };
+                    cx.defer(move |cx| {
+                        let r = h.update(cx, |_, window, cx| match action.as_str() {
+                            "press" => keystroke(args.as_ref()).map(|k| {
+                                window.dispatch_keystroke(k, cx);
+                                ActionResult::ok()
+                            }),
+                            "pointer" => pointer(args.as_ref(), window).map(|events| {
+                                for e in events {
+                                    window.dispatch_event(e, cx);
+                                }
+                                ActionResult::ok()
+                            }),
+                            _ => Ok(viewport(window)),
+                        });
+                        let _ = reply.send(Reply::from(r.unwrap_or_else(|e| Err(e.to_string())).unwrap_or_else(ActionResult::BadArgs)));
+                    });
+                    return;
+                }
                 let r = match action.as_str() {
                     // the GPUI build's own verbs
                     // keys go through GPUI's own dispatch (the key bindings, the focused element, the
@@ -215,11 +257,7 @@ impl CobaltView {
                     }
                     // the window's place and scale, to turn UI Automation's screen rectangles into
                     // the window coordinates `pointer` takes
-                    "viewport" => {
-                        let b = window.bounds();
-                        let v = window.viewport_size();
-                        ActionResult::with(&serde_json::json!({"origin": [b.origin.x.as_f32(), b.origin.y.as_f32()], "size": [v.width.as_f32(), v.height.as_f32()], "scale": window.scale_factor()}))
-                    }
+                    "viewport" => viewport(window),
                     // mouse input through GPUI's own dispatch (hit testing, drags, context menus)
                     "pointer" => match pointer(args.as_ref(), window) {
                         Ok(events) => {
@@ -272,10 +310,8 @@ impl CobaltView {
                     _ => verbs::dispatch(&mut self.wb, &mut front, &action, args.as_ref()),
                 };
                 let out = match r {
-                    ActionResult::Ok(v) => Reply::Invoked(v.unwrap_or(serde_json::Value::Null)),
-                    ActionResult::BadArgs(m) => Reply::Err("bad_args", m),
-                    ActionResult::Rejected(m) => Reply::Err("action_rejected", m),
                     ActionResult::Unhandled => Reply::Err("unknown_action", format!("unknown action {action:?}")),
+                    r => Reply::from(r),
                 };
                 let _ = reply.send(out);
             }

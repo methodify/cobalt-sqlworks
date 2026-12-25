@@ -232,6 +232,7 @@ pub struct CobaltView {
     pub(crate) completion_ui: crate::completion::State,
     pub(crate) fonts_ui: crate::fonts::State,
     pub(crate) plan_ui: crate::plan::State,
+    pub(crate) popouts: crate::popout::State,
     pub(crate) messages_ui: crate::messages::State,
     /// Files dropped on the window since the last pump.
     dropped: Vec<std::path::PathBuf>,
@@ -246,6 +247,7 @@ impl CobaltView {
         let mut view = Self {
             wb,
             plan_ui: Default::default(),
+            popouts: Default::default(),
             messages_ui: Default::default(),
             tabs: HashMap::new(),
             toasts: Vec::new(),
@@ -303,22 +305,26 @@ impl CobaltView {
                 while let Ok(w) = wakes.try_recv() {
                     handle(w);
                 }
-                let ok = this
-                    .update_in(cx, |v, window, cx| {
-                        for t in copies.drain(..) {
-                            cx.write_to_clipboard(ClipboardItem::new_string(t));
-                        }
-                        if let Some(d) = after {
-                            v.schedule_wake(d, cx);
-                        }
-                        // The pump itself asks for timed wakes (a dashboard's clock), so running it
-                        // for one would ask again at once and never let the window go.
-                        if now {
-                            v.pump(window, cx);
-                            cx.notify();
-                        }
+                // not `update_in`: that is the window that drew last, which can be a pop-out, and
+                // the pump makes editors and closes the window for an update
+                let ok = cx
+                    .update(|window, cx| {
+                        this.update(cx, |v, cx| {
+                            for t in copies.drain(..) {
+                                cx.write_to_clipboard(ClipboardItem::new_string(t));
+                            }
+                            if let Some(d) = after {
+                                v.schedule_wake(d, cx);
+                            }
+                            // The pump itself asks for timed wakes (a dashboard's clock), so running it
+                            // for one would ask again at once and never let the window go.
+                            if now {
+                                v.pump(window, cx);
+                                cx.notify();
+                            }
+                        })
                     })
-                    .is_ok();
+                    .is_ok_and(|r| r.is_ok());
                 if !ok {
                     break;
                 }
@@ -354,7 +360,7 @@ impl CobaltView {
         // closing for an update: shut down as the window's close button does (save the tabs and
         // the window, stop the sessions, start the downloaded installer), then close
         if tick.close {
-            crate::save_window(&self.wb.store, window);
+            crate::save_window(&self.wb.store, "window", window);
             self.shutdown(cx);
             window.remove_window();
         }
@@ -403,6 +409,7 @@ impl CobaltView {
         crate::completion::refresh(self, cx);
         crate::editkeys::watch_typing(self, cx);
         crate::dialogs::watch_alt_keys(self, window, cx);
+        crate::popout::follow(self, cx);
         if self.wb.is_live() {
             self.schedule_wake(Duration::from_millis(100), cx);
         }
@@ -806,6 +813,13 @@ impl CobaltView {
             Command::PlanZoomIn => return crate::plan::zoom_active(self, 1.2, cx),
             Command::PlanZoomOut => return crate::plan::zoom_active(self, 1.0 / 1.2, cx),
             Command::PlanZoomFit => return crate::plan::zoom_active(self, 0.0, cx),
+            Command::PopOutPlan | Command::PopOutCell => {
+                let kind = if cmd == Command::PopOutPlan { crate::popout::Kind::Plan } else { crate::popout::Kind::Cell };
+                if let Some(tab) = self.wb.state.active().map(|t| t.id) {
+                    crate::popout::open(self, tab, kind, window, cx);
+                }
+                return;
+            }
             Command::SendFeedback => return crate::overlays::feedback::open(self, window, cx),
             // the find bar needs the keyboard too, so the shown set's is opened here
             Command::FindInResults => {
@@ -829,7 +843,7 @@ impl CobaltView {
     fn front_command(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.active_index() else {
             if cmd == Command::Quit {
-                crate::save_window(&self.wb.store, window);
+                crate::save_window(&self.wb.store, "window", window);
                 self.wb.shutdown();
                 window.remove_window();
             }
@@ -840,7 +854,7 @@ impl CobaltView {
         let lang = on.as_ref().map(|t| t.lang).unwrap_or("");
         match cmd {
             Command::Quit => {
-                crate::save_window(&self.wb.store, window);
+                crate::save_window(&self.wb.store, "window", window);
                 self.shutdown(cx);
                 window.remove_window();
             }
@@ -1926,6 +1940,7 @@ impl CobaltView {
                 col.into_any_element()
             }
             ResultsTab::Messages => crate::messages::render(self, i, true, cx),
+            ResultsTab::Plan if crate::popout::is_out(self, self.wb.state.tabs[i].id, crate::popout::Kind::Plan) => crate::popout::placeholder(self.wb.state.tabs[i].id, crate::popout::Kind::Plan, cx),
             ResultsTab::Plan => self.render_plans(i, window, cx),
         };
         // never wider than the group: a wide child (a chart's strip, a long message) scrolls or
@@ -1934,7 +1949,7 @@ impl CobaltView {
     }
 
     /// The Plan pane: the viewer on the plan in view. A Spark `EXPLAIN` shows as text.
-    fn render_plans(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_plans(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let Some(run) = self.wb.state.tabs[tab].run.as_ref() else { return div().into_any_element() };
         if run.plans.is_empty() {
@@ -2478,7 +2493,7 @@ impl CobaltView {
         self.choose_scroll.scroll_to_item(self.choose_ix);
     }
 
-    fn render_toasts(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_toasts(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         v_flex().absolute().bottom(px(32.)).right(px(12.)).gap_2().children(self.toasts.iter().enumerate().map(|(i, t)| {
             let color = match t.kind {
@@ -2586,6 +2601,7 @@ impl Render for CobaltView {
 impl CobaltView {
     /// The window is closing: save tabs, stop sessions.
     pub fn shutdown(&mut self, cx: &mut Context<Self>) {
+        crate::popout::close_all(self, cx);
         self.pull_editors(cx);
         self.wb.shutdown();
     }

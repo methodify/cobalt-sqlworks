@@ -12,6 +12,11 @@
     runs only if you choose **Run**. The agent learns the rows affected or the error.
   - **See and stop it.** While an agent is connected, the status bar shows **Agent connected**. Click
     it for what the agent did, and for **Stop**. Its queries are in your history, under its name.
+- **Put a plan or the cell viewer in its own window.** Choose **Pop out** in the plan's toolbar or in
+  the cell viewer, and move the window to another monitor while you edit the query. A new run shows
+  its plan in the same window, and the cell viewer follows the cell you select. Close the window, and
+  the view is back where it was. Cobalt remembers each window's place. To hide the buttons, turn off
+  **Settings > Advanced > Features > Pop-out windows**.
 - **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and
   opens a new issue in your browser with your note filled in. Paste the picture, then submit. Nothing
   is public until you do. You need a GitHub account.

@@ -89,7 +89,7 @@ impl CobaltView {
                 Some(CopyWithHeaders), Some(CopyHeaders), Some(CopyAsMarkdown), Some(CopyAsJson), Some(CopyAsCsv), Some(CopyAsInsert), Some(CopyAsInList), None,
                 Some(SaveResultsCsv), Some(SaveResultsExcel), Some(SaveResultsJson), Some(SaveResultsXml), Some(SaveResultsMarkdown), Some(SaveResultsParquet), Some(SaveResultsArrow), Some(SaveResultsDelta), None,
                 Some(SaveAsTable), Some(OpenInExcel), Some(ProfileColumns), None,
-                Some(ToggleResults), Some(MaximizeResultSet), Some(ClearFilters), Some(OpenCellViewer),
+                Some(ToggleResults), Some(MaximizeResultSet), Some(ClearFilters), Some(OpenCellViewer), Some(PopOutCell),
             ],
         );
         let view = menu(

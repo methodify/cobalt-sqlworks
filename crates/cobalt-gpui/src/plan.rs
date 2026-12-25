@@ -56,7 +56,8 @@ pub struct PlanAt {
 /// What drawing keeps between frames.
 #[derive(Default)]
 pub struct State {
-    inputs: Inputs,
+    /// The text boxes of the window that is drawing (a pop-out window swaps its own in).
+    pub(crate) inputs: Inputs,
     /// The properties filter, per tab.
     filter: HashMap<TabId, String>,
     canvases: HashMap<(TabId, bool), CanvasUi>,
@@ -334,6 +335,7 @@ fn toolbar(v: &mut CobaltView, at: PlanAt, window: &mut Window, cx: &mut Cx) -> 
     let theme = cx.theme().clone();
     let flame_on = v.wb.settings.features.plan_flame_chart;
     let compare_list = picks(v, at);
+    let can_pop = crate::popout::offered(v, at.tab, crate::popout::Kind::Plan);
     let ui = &mut v.plan_ui;
     let Some(run) = v.wb.state.tabs.iter_mut().find(|t| t.id == at.tab).and_then(|t| t.run.as_mut()) else { return div().into_any_element() };
     let plans = run.plans.len();
@@ -431,6 +433,9 @@ fn toolbar(v: &mut CobaltView, at: PlanAt, window: &mut Window, cx: &mut Cx) -> 
             }
         })))
         .child(div().flex_1());
+    if can_pop {
+        bar = bar.child(icon_button("plan-pop-out", ph::ARROW_SQUARE_OUT, "Pop out: move the plan to its own window", "pop out plan").on_click(cx.listener(move |v, _, window, cx| crate::popout::open(v, at.tab, crate::popout::Kind::Plan, window, cx))));
+    }
     if pv.compare.is_none() {
         if flame_on {
             bar = bar.child(toggle("plan-flame", ph::FIRE, "Flame chart", "Where the time went: a bar per operator, as wide as the time it and everything below it took", pv.show_flame).on_click(edit(at, |pv| pv.show_flame = !pv.show_flame, cx)));
@@ -583,7 +588,14 @@ fn finding(i: usize, f: &cobalt_plan::Finding, at: PlanAt, theme: &Theme, cx: &m
 
 /// The Plan: Zoom In, Zoom Out and Zoom to Fit commands, on the active tab's plan.
 pub fn zoom_active(v: &mut CobaltView, factor: f32, cx: &mut Cx) {
-    let at = v.wb.state.active().and_then(|t| Some(PlanAt { tab: t.id, plan: t.run.as_ref()?.shown_plan, other: false }));
+    if let Some(tab) = v.wb.state.active().map(|t| t.id) {
+        zoom_tab(v, tab, factor, cx);
+    }
+}
+
+/// Zoom the plan tab `tab` shows.
+pub(crate) fn zoom_tab(v: &mut CobaltView, tab: TabId, factor: f32, cx: &mut Cx) {
+    let at = v.wb.state.tabs.iter().find(|t| t.id == tab).and_then(|t| Some(PlanAt { tab: t.id, plan: t.run.as_ref()?.shown_plan, other: false }));
     if let Some(at) = at {
         zoom(v, at, factor, cx);
     }

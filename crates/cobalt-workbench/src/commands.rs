@@ -125,6 +125,7 @@ pub enum Command {
     SaveResultsDelta,
     MaximizeResultSet,
     OpenCellViewer,
+    PopOutCell,
     ClearFilters,
     // plan
     OpenPlanFile,
@@ -136,6 +137,7 @@ pub enum Command {
     PlanZoomIn,
     PlanZoomOut,
     PlanZoomFit,
+    PopOutPlan,
     // view
     Palette,
     ToggleSidebar,
@@ -310,6 +312,7 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::SaveResultsDelta, id: "results.save_delta", label: "Save Results as Delta Table…", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::MaximizeResultSet, id: "results.maximize", label: "Maximize / Restore Result Set", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::OpenCellViewer, id: "results.cell_viewer", label: "Open Cell in Viewer", category: Category::Results, default_key: None },
+    CommandInfo { cmd: Command::PopOutCell, id: "results.pop_out_cell", label: "Open Cell in Its Own Window", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::ClearFilters, id: "results.clear_filters", label: "Clear All Filters and Sorts", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::OpenPlanFile, id: "plan.open", label: "Open Execution Plan File…", category: Category::Plan, default_key: None },
     CommandInfo { cmd: Command::OpenSqliteDatabase, id: "file.open_sqlite", label: "Open Database File… (SQLite, DuckDB, Bacpac)", category: Category::File, default_key: None },
@@ -320,6 +323,7 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::PlanZoomIn, id: "plan.zoom_in", label: "Plan: Zoom In", category: Category::Plan, default_key: None },
     CommandInfo { cmd: Command::PlanZoomOut, id: "plan.zoom_out", label: "Plan: Zoom Out", category: Category::Plan, default_key: None },
     CommandInfo { cmd: Command::PlanZoomFit, id: "plan.zoom_fit", label: "Plan: Zoom to Fit", category: Category::Plan, default_key: None },
+    CommandInfo { cmd: Command::PopOutPlan, id: "plan.pop_out", label: "Plan: Open in Its Own Window", category: Category::Plan, default_key: None },
     CommandInfo { cmd: Command::Palette, id: "view.palette", label: "Command Palette…", category: Category::View, default_key: Some("Ctrl+Shift+P") },
     CommandInfo { cmd: Command::ToggleSidebar, id: "view.toggle_sidebar", label: "Toggle Sidebar", category: Category::View, default_key: Some("Ctrl+B") },
     CommandInfo { cmd: Command::ShowServers, id: "view.servers", label: "Show Servers", category: Category::View, default_key: Some("Ctrl+Shift+E") },

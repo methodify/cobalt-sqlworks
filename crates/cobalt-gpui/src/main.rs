@@ -28,6 +28,7 @@ mod overlays;
 mod pages;
 mod panes;
 mod plan;
+mod popout;
 mod servers;
 mod setviews;
 mod tabbody;
@@ -81,7 +82,7 @@ fn main() {
         // the window as it was when Cobalt last closed (COBALT_WINDOW, for scripts, wins)
         let (bounds, maximized) = match size {
             Some((w, h)) => (Bounds::centered(None, gpui::size(px(w), px(h)), cx), false),
-            None => saved_window(&store, cx),
+            None => saved_window(&store, "window", cx).unwrap_or_else(|| (Bounds::centered(None, gpui::size(px(1400.), px(900.)), cx), false)),
         };
         let mut wb = Some(wb);
         let mut toasts = Some(toasts);
@@ -102,7 +103,7 @@ fn main() {
                 // save the tabs and stop the sessions when the window closes
                 let v = view.clone();
                 window.on_window_should_close(cx, move |window, cx| {
-                    save_window(&v.read(cx).wb.store, window);
+                    save_window(&v.read(cx).wb.store, "window", window);
                     v.update(cx, |v, cx| v.shutdown(cx));
                     true
                 });
@@ -113,36 +114,36 @@ fn main() {
     });
 }
 
-/// The window's place and size as saved in the store (`kv` key `window`): x, y, width, height
+/// A window's place and size as saved in the store (`kv` key `window`, and `window.plan` and
+/// `window.cell` for the pop-out windows): x, y, width, height
 /// (logical pixels) and whether it was maximized.
 type SavedWindow = (f32, f32, f32, f32, bool);
 
-/// The saved window, if it still fits on a display (a monitor may have gone since); else the
-/// default size, centred.
-fn saved_window(store: &cobalt_store::Store, cx: &App) -> (Bounds<Pixels>, bool) {
-    let default = (Bounds::centered(None, gpui::size(px(1400.), px(900.)), cx), false);
-    let Some((x, y, w, h, maximized)) = store.get_kv::<SavedWindow>("window").ok().flatten() else { return default };
-    if w < 400. || h < 300. {
-        return default;
+/// The window saved under `key`; centred when it no longer fits on a display (a monitor may have
+/// gone since). `None` when there is none, or it is too small to use.
+pub(crate) fn saved_window(store: &cobalt_store::Store, key: &str, cx: &App) -> Option<(Bounds<Pixels>, bool)> {
+    let (x, y, w, h, maximized) = store.get_kv::<SavedWindow>(key).ok().flatten()?;
+    if w < 300. || h < 200. {
+        return None;
     }
     let b = Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(w), px(h)));
     // its title bar must be on a display, so it can be dragged back
     let title = Bounds::new(b.origin, gpui::size(b.size.width, px(30.)));
     if cx.displays().iter().any(|d| d.bounds().intersects(&title)) {
-        (b, maximized)
+        Some((b, maximized))
     } else {
-        (Bounds::centered(None, b.size, cx), maximized)
+        Some((Bounds::centered(None, b.size, cx), maximized))
     }
 }
 
-/// Remember the window's place and size (its restored size when maximized) for the next start.
-pub(crate) fn save_window(store: &cobalt_store::Store, window: &Window) {
+/// Remember a window's place and size (its restored size when maximized) for the next time.
+pub(crate) fn save_window(store: &cobalt_store::Store, key: &str, window: &Window) {
     let (b, maximized) = match window.window_bounds() {
         WindowBounds::Windowed(b) => (b, false),
         WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
     };
     let s: SavedWindow = (b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(), maximized);
-    if let Err(e) = store.set_kv("window", &s) {
+    if let Err(e) = store.set_kv(key, &s) {
         tracing::warn!("window size not saved: {e}");
     }
 }

@@ -82,11 +82,13 @@ pub struct FeatureSettings {
     pub dacpac: bool,
     /// Open a bacpac file as a read-only database. Connections that exist keep working.
     pub bacpac: bool,
+    /// Move a plan or the cell viewer to a window of its own.
+    pub pop_out_windows: bool,
 }
 
 impl Default for FeatureSettings {
     fn default() -> Self {
-        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true, result_map: true, ssh_tunnels: true, azure_discovery: true, feedback: true, dacpac: true, bacpac: true }
+        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true, result_map: true, ssh_tunnels: true, azure_discovery: true, feedback: true, dacpac: true, bacpac: true, pop_out_windows: true }
     }
 }
 

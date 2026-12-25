@@ -22,7 +22,7 @@ pub(super) fn cancel_button(v: &mut CobaltView, cx: &mut Cx) -> Button {
 }
 
 /// A line a screen reader and the check scripts can find.
-pub(super) fn status(id: &'static str, s: impl Into<SharedString>) -> Stateful<Div> {
+pub(super) fn status(id: impl Into<ElementId>, s: impl Into<SharedString>) -> Stateful<Div> {
     let s: SharedString = s.into();
     div().id(id).role(Role::Status).aria_label(s.clone()).test_support().text_sm().child(s)
 }
@@ -97,7 +97,7 @@ fn rows(v: &CobaltView, search: &str, cx: &mut Cx) -> Vec<AnyElement> {
     let detail = |s: String| div().text_xs().text_color(muted).child(s);
     let caret = |open: bool| icon(if open { ph::CARET_DOWN } else { ph::CARET_RIGHT });
     let mut out: Vec<AnyElement> = Vec::new();
-    let line = |indent: f32, s: String, failed: bool| status("azure-line", s).pl(px(indent)).py_1().text_xs().text_color(if failed { danger } else { muted }).into_any_element();
+    let line = |at: usize, indent: f32, s: String, failed: bool| status(("azure-line", at), s).pl(px(indent)).py_1().text_xs().text_color(if failed { danger } else { muted }).into_any_element();
     for (i, s) in a.subscriptions.get().into_iter().flatten().enumerate() {
         let open = a.expanded.contains(&s.id);
         let id = s.id.clone();
@@ -108,16 +108,19 @@ fn rows(v: &CobaltView, search: &str, cx: &mut Cx) -> Vec<AnyElement> {
         let servers = match a.servers.get(&s.id) {
             Some(Loadable::Loaded(l)) => l,
             Some(Loadable::Failed(e)) => {
-                out.push(line(28., e.clone(), true));
+                let at = out.len();
+                out.push(line(at, 28., e.clone(), true));
                 continue;
             }
             _ => {
-                out.push(line(28., "Loading servers…".into(), false));
+                let at = out.len();
+                out.push(line(at, 28., "Loading servers…".into(), false));
                 continue;
             }
         };
         if servers.is_empty() {
-            out.push(line(28., "No Azure SQL servers".into(), false));
+            let at = out.len();
+            out.push(line(at, 28., "No Azure SQL servers".into(), false));
         }
         for (j, sv) in servers.iter().enumerate() {
             let dbs = a.databases.get(&sv.id);
@@ -140,7 +143,10 @@ fn rows(v: &CobaltView, search: &str, cx: &mut Cx) -> Vec<AnyElement> {
                 continue;
             }
             match dbs {
-                Some(Loadable::Loaded(l)) if l.is_empty() => out.push(line(52., "No databases".into(), false)),
+                Some(Loadable::Loaded(l)) if l.is_empty() => {
+                    let at = out.len();
+                    out.push(line(at, 52., "No databases".into(), false));
+                }
                 Some(Loadable::Loaded(l)) => {
                     for (k, d) in l.iter().enumerate().filter(|(_, d)| own || hit(&d.name)) {
                         let (sub, host, db) = (s.id.clone(), sv.host.clone(), d.name.clone());
@@ -159,8 +165,14 @@ fn rows(v: &CobaltView, search: &str, cx: &mut Cx) -> Vec<AnyElement> {
                         );
                     }
                 }
-                Some(Loadable::Failed(e)) => out.push(line(52., e.clone(), true)),
-                _ => out.push(line(52., "Loading databases…".into(), false)),
+                Some(Loadable::Failed(e)) => {
+                    let at = out.len();
+                    out.push(line(at, 52., e.clone(), true));
+                }
+                _ => {
+                    let at = out.len();
+                    out.push(line(at, 52., "Loading databases…".into(), false));
+                }
             }
         }
     }

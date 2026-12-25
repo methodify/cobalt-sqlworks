@@ -14,7 +14,9 @@ slot="${COBALT_SLOT:-}"
 tag="uia${slot:+-$slot}"
 home="$PWD/target/uia-home${slot:+-$slot}"
 src="$APPDATA/Cobalt/Cobalt SQL Works"
-rm -rf "$home"; mkdir -p "$home/config" "$home/data"
+# a copy that has only now been stopped can still hold its files
+for _ in $(seq 30); do rm -rf "$home" 2>/dev/null; [ -e "$home" ] || break; sleep 0.5; done
+mkdir -p "$home/config" "$home/data"
 cp "$src/config/settings.toml" "$home/config/" 2>/dev/null || true
 cp "$src/config/snippets.toml" "$home/config/" 2>/dev/null || true
 if [ -f "$src/data/cobalt.db" ]; then
@@ -25,7 +27,7 @@ dst = sqlite3.connect(sys.argv[2])
 src.backup(dst)
 for t in ["tab_snapshots", "history", "fabric_cache", "fabric_recent", "fabric_pins", "catalog_cache", "recent_connections"]:
     dst.execute(f"DELETE FROM {t}")
-dst.execute("DELETE FROM kv WHERE key IN ('layout', 'window', 'fabric.account_profile')")
+dst.execute("DELETE FROM kv WHERE key IN ('layout', 'window', 'window.plan', 'window.cell', 'fabric.account_profile')")
 dst.commit()
 PY
 fi
