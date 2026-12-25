@@ -17,6 +17,8 @@ pub enum EngineFamily {
     Postgres,
     /// A bacpac file, read in place; `server` is the path.
     Bacpac,
+    /// Azure Data Explorer or a Fabric Eventhouse: KQL over HTTPS (`server` is the cluster's address).
+    Kusto,
 }
 
 impl EngineFamily {
@@ -31,6 +33,7 @@ impl EngineFamily {
             EngineFamily::DuckDb => "DuckDB",
             EngineFamily::Postgres => "PostgreSQL",
             EngineFamily::Bacpac => "Bacpac",
+            EngineFamily::Kusto => "Kusto",
         }
     }
     /// Identifiers are quoted with `"double quotes"` (not `[brackets]`).
@@ -42,7 +45,7 @@ impl EngineFamily {
         match self {
             EngineFamily::Tds | EngineFamily::Bacpac => "dbo",
             EngineFamily::Postgres => "public",
-            EngineFamily::Sqlite | EngineFamily::DuckDb => "",
+            EngineFamily::Sqlite | EngineFamily::DuckDb | EngineFamily::Kusto => "",
         }
     }
 }
@@ -132,8 +135,20 @@ impl ConnectionProfile {
         p
     }
 
-    /// Fabric hosts look like `xxx.datawarehouse.fabric.microsoft.com` or `*.pbidedicated.windows.net`.
+    /// A Kusto cluster (Azure Data Explorer, Fabric Eventhouse).
+    pub fn kusto(server: impl Into<String>, database: Option<String>, auth: AuthMethod) -> Self {
+        let mut p = Self::new(server, auth);
+        p.engine = EngineFamily::Kusto;
+        p.database = database.filter(|d| !d.trim().is_empty());
+        p
+    }
+
+    /// Fabric SQL hosts look like `xxx.datawarehouse.fabric.microsoft.com` or `*.pbidedicated.windows.net`.
     pub fn looks_like_fabric(&self) -> bool {
+        // an Eventhouse is in Fabric too, but isn't SQL
+        if self.engine == EngineFamily::Kusto {
+            return false;
+        }
         let s = self.server.to_ascii_lowercase();
         s.contains(".fabric.microsoft.com") || s.contains(".pbidedicated.windows.net")
     }
@@ -368,7 +383,7 @@ pub enum ResolvedCredentials {
     /// A file database: nothing to present.
     None,
     SqlLogin { user: String, password: Secret },
-    /// A bearer access token for `https://database.windows.net/`.
+    /// A bearer access token for the engine's service (SQL, Kusto).
     EntraToken { token: Secret, expires_at: Option<chrono::DateTime<chrono::Utc>> },
     WindowsIntegrated,
 }

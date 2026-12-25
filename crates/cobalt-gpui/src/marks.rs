@@ -73,11 +73,12 @@ pub fn follow(v: &mut CobaltView, i: usize, window: &mut Window, cx: &mut Contex
     let hash = hash_text(&t.text);
 
     // as in the egui app, only the editor with the keyboard shows its statement
-    if on && t.syntax().is_sql() && editor.read(cx).focus_handle(cx).is_focused(window) {
+    let syntax = t.syntax();
+    if on && (syntax.is_sql() || syntax == cobalt_workbench::editor_text::Syntax::Kql) && editor.read(cx).focus_handle(cx).is_focused(window) {
         let caret = char_to_byte(&t.text, t.editor.cursor);
         if marks.seen != Some((hash, caret)) {
             marks.seen = Some((hash, caret));
-            t.editor.statement_range = cobalt_sql::statements::statement_at_in_script(&t.text, caret).map(|s| (s.start, s.end));
+            t.editor.statement_range = cobalt_workbench::ops::statement_at(&t.text, caret, syntax).map(|(s, e, _)| (s, e));
             *marks.band.borrow_mut() = t.editor.statement_range.map(|(s, e)| rows_of(&t.text, s, e));
         }
     } else if marks.seen.take().is_some() {

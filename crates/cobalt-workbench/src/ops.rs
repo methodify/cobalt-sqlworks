@@ -326,6 +326,7 @@ pub fn open_connection_dialog_from(state: &mut AppState, cx: &Ctx, profile: Conn
         cobalt_core::EngineFamily::DuckDb => 2,
         cobalt_core::EngineFamily::Postgres => 3,
         cobalt_core::EngineFamily::Bacpac => 4,
+        cobalt_core::EngineFamily::Kusto => KUSTO_INDEX,
         cobalt_core::EngineFamily::Tds => 0,
     };
     let ssh = profile.options.ssh.clone().unwrap_or_default();
@@ -436,6 +437,9 @@ pub fn auth_from_dialog(d: &ConnectionDialog) -> AuthMethod {
     }
 }
 
+/// Kusto's place in the dialog's list of engines.
+pub const KUSTO_INDEX: usize = 5;
+
 /// The engine picked in the dialog.
 fn engine_of(d: &ConnectionDialog) -> cobalt_core::EngineFamily {
     match d.engine_index {
@@ -443,6 +447,7 @@ fn engine_of(d: &ConnectionDialog) -> cobalt_core::EngineFamily {
         2 => cobalt_core::EngineFamily::DuckDb,
         3 => cobalt_core::EngineFamily::Postgres,
         4 => cobalt_core::EngineFamily::Bacpac,
+        KUSTO_INDEX => cobalt_core::EngineFamily::Kusto,
         _ => cobalt_core::EngineFamily::Tds,
     }
 }
@@ -472,8 +477,8 @@ fn forget_others(ssh: &mut cobalt_core::SshOptions, trusted: Option<&(String, u1
 /// The SSH settings in the dialog, checked; the typed secret is in `typed`. `None` = no tunnel.
 pub fn ssh_from_dialog(d: &ConnectionDialog) -> Result<Option<cobalt_core::SshOptions>, String> {
     use cobalt_core::SshAuth;
-    // 1 and 2 are files
-    if !d.use_ssh || matches!(d.engine_index, 1 | 2) {
+    // 1 and 2 are files; Kusto is a web service
+    if !d.use_ssh || matches!(d.engine_index, 1 | 2 | KUSTO_INDEX) {
         return Ok(None);
     }
     let mut ssh = d.ssh.clone();
@@ -569,6 +574,12 @@ pub fn save_connection_dialog(state: &mut AppState, cx: &Ctx) -> Option<Connecti
     if p.engine == cobalt_core::EngineFamily::Postgres && !matches!(p.auth, AuthMethod::SqlLogin { .. }) {
         d.error = Some(("PostgreSQL connections sign in with a user name and password.".into(), None));
         return None;
+    }
+    if p.engine == cobalt_core::EngineFamily::Kusto {
+        if let Err(e) = kusto_target(&mut p) {
+            d.error = Some((e, None));
+            return None;
+        }
     }
     if p.looks_like_fabric() && matches!(p.auth, AuthMethod::SqlLogin { .. } | AuthMethod::WindowsIntegrated) {
         d.error = Some(("Fabric endpoints require Microsoft Entra ID authentication.".into(), None));
@@ -702,7 +713,9 @@ pub fn table_to_sqlite(state: &mut AppState, cx: &Ctx, profile: ProfileId, obj: 
 /// "Copy to … file…": the table into a SQLite (`sqlite`) or DuckDB (`duckdb`) file.
 pub fn table_to_file(state: &mut AppState, cx: &Ctx, profile: ProfileId, obj: &ObjectRef, ext: &str) {
     let target = quoted_object(state.library.profile(profile), obj);
-    let sql = format!("SELECT *\nFROM {target}");
+    // every row, past the 500,000 a query returns by itself
+    let kusto = state.library.profile(profile).is_some_and(|p| p.engine == cobalt_core::EngineFamily::Kusto);
+    let sql = if kusto { format!("set notruncation;\n{target}") } else { format!("SELECT *\nFROM {target}") };
     let label = if ext == "duckdb" { "DuckDB" } else { "SQLite" };
     let idx = new_query_tab(state, cx, Some(profile), Some(obj.database.clone()), Some((format!("{} to {label}", obj.name), sql)), false);
     open_run_to_file(state, cx, idx, RunMode::All);
@@ -797,6 +810,9 @@ pub fn duckdb_root(cx: &Ctx) -> PathBuf {
 /// `[schema].[name]` for T-SQL, `"name"` for a file database (`"schema"."name"` when a DuckDB
 /// object sits outside `main`), `"schema"."name"` on PostgreSQL.
 pub fn quoted_object(profile: Option<&ConnectionProfile>, obj: &cobalt_core::ObjectRef) -> String {
+    if profile.is_some_and(|p| p.engine == cobalt_core::EngineFamily::Kusto) {
+        return cobalt_sql::kql::object_source(obj);
+    }
     if profile.map(|p| p.engine.double_quotes()).unwrap_or(false) {
         let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
         let pg = profile.map(|p| matches!(p.engine, cobalt_core::EngineFamily::Postgres | cobalt_core::EngineFamily::Bacpac)).unwrap_or(false);
@@ -1066,7 +1082,7 @@ pub fn cred_refresher(resolver: Arc<CredentialResolver>) -> crate::session::Cred
                 AuthMethod::EntraInteractive { tenant, .. } | AuthMethod::EntraDeviceCode { tenant } => {
                     // the account too: the connection may have been changed to another one since
                     let hint = if let AuthMethod::EntraInteractive { account_hint, .. } = &profile.auth { account_hint.as_deref() } else { None };
-                    match resolver.account_token_silent(profile.id, cobalt_auth::provider::SQL_RESOURCE, tenant.as_deref(), hint).await {
+                    match resolver.account_token_silent(profile.id, &resolver.resource_for(&profile), tenant.as_deref(), hint).await {
                         Ok(Some(ts)) => Ok(ResolvedCredentials::EntraToken { token: ts.access.token, expires_at: Some(ts.access.expires_at) }),
                         Ok(None) => Err("the sign-in has expired; sign in again".to_string()),
                         Err(e) => Err(e.to_string()),
@@ -1216,12 +1232,39 @@ pub fn on_test_result(state: &mut AppState, cx: &Ctx, done: &AuthDone) -> bool {
     true
 }
 
+/// A Kusto profile as the dialog has it, with the address taken apart and a sign-in that fits it.
+fn kusto_target(p: &mut ConnectionProfile) -> Result<(), String> {
+    let address = cobalt_driver::kusto::Address::parse(&p.server).map_err(|e| match e {
+        cobalt_driver::DriverError::Connect(e) => e,
+        e => e.to_string(),
+    })?;
+    // `https://cluster/database`, as other tools show it
+    if p.database.is_none() {
+        p.database = address.database;
+    }
+    p.server = address.base;
+    p.port = None;
+    // an emulator has no accounts
+    if address.loopback {
+        p.auth = AuthMethod::None;
+    } else if matches!(p.auth, AuthMethod::SqlLogin { .. } | AuthMethod::WindowsIntegrated | AuthMethod::None) {
+        return Err("Kusto connections sign in with Microsoft Entra.".into());
+    }
+    Ok(())
+}
+
 pub fn test_connection(state: &mut AppState, cx: &Ctx) {
     let Dialog::Connection(d) = &mut state.dialog else { return };
     let mut p = d.profile.clone();
     p.engine = engine_of(d);
     p.port = if p.is_file() { None } else { d.port_text.trim().parse().ok() };
     p.auth = auth_from_dialog(d);
+    if p.engine == cobalt_core::EngineFamily::Kusto {
+        if let Err(e) = kusto_target(&mut p) {
+            d.test_result = Some(Err(e));
+            return;
+        }
+    }
     p.options.ssh = match ssh_from_dialog(d) {
         Ok(ssh) => ssh,
         Err(e) => {
@@ -1578,7 +1621,10 @@ pub fn tree_action(state: &mut AppState, cx: &Ctx, action: TreeAction) {
             let bacpac = state.library.profile(profile).is_some_and(|p| p.engine == cobalt_core::EngineFamily::Bacpac);
             let cols = cols.map(|c| c.into_iter().filter(|c| !bacpac || !c.is_computed).collect::<Vec<_>>());
             let target = quoted_object(state.library.profile(profile), &obj);
-            let sql = if file {
+            let kusto = state.library.profile(profile).is_some_and(|p| p.engine == cobalt_core::EngineFamily::Kusto);
+            let sql = if kusto {
+                format!("{target}\n| take {n}")
+            } else if file {
                 let qc = |c: &str| format!("\"{}\"", c.replace('"', "\"\""));
                 match cols {
                     Some(cols) if !cols.is_empty() => format!("SELECT\n    {}\nFROM {target}\nLIMIT {n}", cols.iter().map(|c| qc(&c.name)).collect::<Vec<_>>().join(",\n    ")),
@@ -2257,12 +2303,22 @@ pub fn dialect_of(engine: cobalt_core::EngineFamily) -> cobalt_sql::Dialect {
         EngineFamily::DuckDb => cobalt_sql::Dialect::DuckDb,
         EngineFamily::Postgres => cobalt_sql::Dialect::Postgres,
         EngineFamily::Bacpac => cobalt_sql::Dialect::Local,
+        EngineFamily::Kusto => cobalt_sql::Dialect::Kql,
     }
 }
 
 /// On a connection with the read-only guard, the first statement of `script` that writes.
 pub fn guarded_write(p: &ConnectionProfile, script: &str) -> Option<String> {
     p.read_only_guard.then(|| cobalt_sql::readonly::first_write(script, dialect_of(p.engine))).flatten()
+}
+
+/// The statement at a caret: its bytes and line. In KQL, the query or command (blank lines
+/// separate them).
+pub fn statement_at(text: &str, cursor: usize, syntax: crate::editor_text::Syntax) -> Option<(usize, usize, u32)> {
+    if syntax == crate::editor_text::Syntax::Kql {
+        return cobalt_sql::kql::block_at(text, cursor).map(|b| (b.start, b.end, b.line));
+    }
+    cobalt_sql::statements::statement_at_in_script(text, cursor).map(|s| (s.start, s.end, s.line))
 }
 
 /// The text a run mode executes: every selection (multi-cursor) in document order, the whole
@@ -2275,8 +2331,8 @@ pub(crate) fn script_for(t: &EditorTab, mode: RunMode) -> Option<(String, u32)> 
             Some(sel) => sel,
             None => {
                 let cursor = char_to_byte(&t.text, t.editor.cursor);
-                match cobalt_sql::statements::statement_at_in_script(&t.text, cursor) {
-                    Some(s) => (t.text[s.start..s.end].to_string(), s.line),
+                match statement_at(&t.text, cursor, t.syntax()) {
+                    Some((start, end, line)) => (t.text[start..end].to_string(), line),
                     None => (t.text.clone(), 1),
                 }
             }
@@ -2299,7 +2355,7 @@ fn run_range(t: &EditorTab, mode: RunMode) -> Option<(usize, usize)> {
     match mode {
         RunMode::Current => {
             let cursor = char_to_byte(&t.text, t.editor.cursor);
-            Some(cobalt_sql::statements::statement_at_in_script(&t.text, cursor).map(|s| (s.start, s.end)).unwrap_or((0, t.text.len())))
+            Some(statement_at(&t.text, cursor, t.syntax()).map(|(start, end, _)| (start, end)).unwrap_or((0, t.text.len())))
         }
         _ => Some((0, t.text.len())),
     }
@@ -2326,7 +2382,7 @@ fn views_base(text: &str, start: usize) -> usize {
 
 /// The `-- cobalt` directives a run of `t` applies: (views, base offset in the editor text).
 fn run_views(t: &EditorTab, mode: RunMode) -> Option<(Arc<cobalt_sql::directives::ScriptViews>, usize, usize)> {
-    if t.syntax() == crate::editor_text::Syntax::Dax || !t.text.contains("cobalt") {
+    if matches!(t.syntax(), crate::editor_text::Syntax::Dax | crate::editor_text::Syntax::Kql) || !t.text.contains("cobalt") {
         return None;
     }
     let (start, end) = run_range(t, mode)?;
@@ -2723,6 +2779,8 @@ pub fn handle_followups(state: &mut AppState, cx: &Ctx, followups: Vec<Followup>
 pub fn open_import_dialog(state: &mut AppState, cx: &Ctx, idx: usize, path: Option<PathBuf>) {
     let Some(t) = state.tabs.get(idx) else { return };
     let connected = t.conn.is_connected();
+    // rows go into Kusto through its ingestion, so a file is for the local engine there
+    let kusto = t.syntax() == crate::editor_text::Syntax::Kql;
     let _ = cx;
     let path = match path {
         Some(p) => p,
@@ -2735,7 +2793,7 @@ pub fn open_import_dialog(state: &mut AppState, cx: &Ctx, idx: usize, path: Opti
         tab_index: idx,
         source: ImportSource::File,
         path: path.to_string_lossy().to_string(),
-        destination: if connected { 0 } else { 1 },
+        destination: if connected && !kusto { 0 } else { 1 },
         delimiter: String::new(),
         has_header: true,
         inspection: None,
@@ -2995,6 +3053,10 @@ pub fn start_import(state: &mut AppState, cx: &Ctx) {
     let Some(t) = state.tabs.get(d.tab_index) else { return };
     if !t.conn.is_connected() {
         d.result = Some(Err("The tab is not connected.".into()));
+        return;
+    }
+    if t.syntax() == crate::editor_text::Syntax::Kql {
+        d.result = Some(Err("Cobalt doesn't load files into Kusto. Choose the local engine, or another connection.".into()));
         return;
     }
     let tab_id = t.id;

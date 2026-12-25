@@ -472,10 +472,11 @@ fn describe(view: &WeakEntity<CobaltView>, profile: ProfileId, obj: &ObjectRef, 
     }
     let Some(view) = view.upgrade() else { return div().into_any_element() };
     let oid = obj.object_id.unwrap_or(0);
+    let kusto = menu::is_kusto(&view.read(cx).wb.state, profile);
     let (cols, stats) = {
         let dbn = view.read(cx).wb.state.library.servers.get(&profile).and_then(|n| n.db_nodes.get(&obj.database));
         let cols = match dbn.and_then(|d| d.columns.get(&oid)) {
-            Some(Loadable::Loaded(c)) => Cols::Loaded(c.iter().map(|c| (c.name.clone(), c.sql_type.to_string(), c.nullable, c.is_identity)).collect()),
+            Some(Loadable::Loaded(c)) => Cols::Loaded(c.iter().map(|c| (c.name.clone(), if kusto { cobalt_sql::kql::type_name(&c.sql_type) } else { c.sql_type.to_string() }, c.nullable, c.is_identity)).collect()),
             Some(Loadable::Failed(e)) => Cols::Failed(e.lines().next().unwrap_or("").to_string()),
             _ => Cols::Loading,
         };
@@ -490,7 +491,7 @@ fn describe(view: &WeakEntity<CobaltView>, profile: ProfileId, obj: &ObjectRef, 
     let head = h_flex()
         .gap_2()
         .child(div().font_weight(FontWeight::BOLD).child(obj.qualified()))
-        .child(div().text_xs().text_color(pal.muted).child(obj.kind.label()))
+        .child(div().text_xs().text_color(pal.muted).child(if kusto { tree::kusto_label(obj.kind) } else { obj.kind.label() }))
         .when_some(stats, |d, s| d.child(div().text_xs().text_color(pal.faint).child(s)));
     let body = match cols {
         Cols::Loaded(cols) => {
@@ -503,12 +504,12 @@ fn describe(view: &WeakEntity<CobaltView>, profile: ProfileId, obj: &ObjectRef, 
                         .text_xs()
                         .child(div().min_w(px(140.)).font_family(crate::fonts::mono()).when(identity, |d| d.text_color(pal.accent)).child(name))
                         .child(div().min_w(px(110.)).font_family(crate::fonts::mono()).text_color(pal.muted).child(ty))
-                        .child(div().text_color(pal.faint).child(if nullable { "null" } else { "not null" }))
+                        .when(!kusto, |d| d.child(div().text_color(pal.faint).child(if nullable { "null" } else { "not null" })))
                 }))
                 .when(n > 60, |d| d.child(div().text_xs().text_color(pal.faint).child(format!("… and {} more (expand Columns)", n - 60))))
         }
         Cols::Failed(e) => v_flex().child(div().text_xs().text_color(pal.error).child(e)),
         Cols::Loading => v_flex().child(div().text_xs().text_color(pal.muted).child("Loading columns…")),
     };
-    v_flex().max_w(px(460.)).gap_1().child(head).child(body).child(div().text_xs().text_color(pal.faint).child("Double-click: SELECT TOP 1000")).into_any_element()
+    v_flex().max_w(px(460.)).gap_1().child(head).child(body).child(div().text_xs().text_color(pal.faint).child(if kusto { "Double-click: take 1000" } else { "Double-click: SELECT TOP 1000" })).into_any_element()
 }

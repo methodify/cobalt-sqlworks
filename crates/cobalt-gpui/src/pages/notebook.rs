@@ -1298,13 +1298,14 @@ impl NbUi {
     /// The cell with the keyboard, else the selected one; never a rendered Markdown cell's editor.
     pub(super) fn target(&self, t: &EditorTab, window: &Window, cx: &App) -> Option<Target> {
         let nb = t.notebook.as_deref()?;
+        let kql = t.syntax() == cobalt_workbench::editor_text::Syntax::Kql;
         let shown = |i: usize| {
             let c = nb.cells.get(i)?;
             if nb.nb.cells.get(i)?.kind == CellKind::Markdown && !c.md_editing {
                 return None;
             }
             let ui = self.cells.get(&(t.id, c.id.clone()))?;
-            Some(Target { key: EditorKey { tab: t.id, cell: Some(c.id.clone()) }, editor: ui.editor.clone(), lang: ui.lang })
+            Some(Target { key: EditorKey { tab: t.id, cell: Some(c.id.clone()) }, editor: ui.editor.clone(), lang: if kql && ui.lang == "sql" { "kql" } else { ui.lang } })
         };
         (0..nb.cells.len()).filter_map(shown).find(|x| x.editor.read(cx).focus_handle(cx).is_focused(window)).or_else(|| shown(nb.selected))
     }

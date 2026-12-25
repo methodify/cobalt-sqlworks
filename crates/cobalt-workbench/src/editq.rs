@@ -123,6 +123,9 @@ pub fn begin(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) -> Result<(
     if t.conn.capabilities().map(|c| c.read_only).unwrap_or(false) || p.options.read_only {
         return Err("This connection is read-only (a SQL analytics endpoint, or opened read-only); its data cannot be edited.".into());
     }
+    if p.engine == cobalt_core::EngineFamily::Kusto {
+        return Err("Kusto keeps rows as they arrived, so they can't be edited.".into());
+    }
     let path = std::path::PathBuf::from(&p.server);
     let Some(run) = t.run.as_ref() else { return Err("Run a SELECT over one table first.".into()) };
     if run.is_live() {

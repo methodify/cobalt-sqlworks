@@ -136,7 +136,7 @@ fn object(state: &AppState, theme: &Theme, p: &ConnectionProfile, db: &str, obj:
         icon_color: Some(theme.muted_foreground),
         click,
         dbl,
-        tip: table_like.then(|| "Double-click: SELECT TOP 1000".to_string()),
+        tip: table_like.then(|| "Double-click: the first 1,000 rows".to_string()),
         menu,
         ..Row::tree(depth, obj.kind.label(), obj.qualified())
     }));

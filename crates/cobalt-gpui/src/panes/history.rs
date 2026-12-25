@@ -61,7 +61,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     let mut items: Vec<AnyElement> = Vec::new();
     for (i, e) in state.history.entries.iter().enumerate() {
         let selected = state.history.selected == Some(e.id);
-        let first_line: String = e.sql.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("--")).unwrap_or("").chars().take(90).collect();
+        let first_line: String = e.sql.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("--") && !l.starts_with("//")).unwrap_or("").chars().take(90).collect();
         let (icon, color) = match e.status.as_str() {
             "success" => (ph::CHECK_CIRCLE, theme.success),
             "error" => (ph::X_CIRCLE, theme.danger),

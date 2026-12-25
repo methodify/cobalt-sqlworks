@@ -14,6 +14,7 @@
 //! | [`snippets`] | Built-in snippets and tab-stop expansion. |
 //! | [`casing`] | Upper/lower-case keywords without touching identifiers or strings. |
 //! | [`dax`] | DAX completion over a [`cobalt_core::tabular::ModelCatalog`], DAX snippets, `DEFINE` / `EVALUATE` splitting. |
+//! | [`kql`] | KQL for Kusto connections: lexing, blocks, completion, what writes. |
 //! | [`dax_functions`] | The built-in DAX function names by category. |
 //!
 //! All public items are re-exported at the crate root.
@@ -28,6 +29,7 @@ pub mod directives;
 pub mod dax;
 pub mod dax_functions;
 pub mod format;
+pub mod kql;
 pub mod lexer;
 pub mod params;
 pub mod readonly;

@@ -8,14 +8,14 @@
 //! - Azure CLI, Windows integrated, service principal: straight through.
 
 use crate::entra::{
-    azure_cli_token, client_certificate_token, client_secret_token, device_code_login,
+    azure_cli_token_for_scope, client_certificate_token, client_secret_token, device_code_login,
     interactive_login, managed_identity_token, refresh, CancelToken, DeviceCodePrompt,
     EntraAccount, EntraConfig, TokenSet,
 };
 use crate::secrets::SecretStore;
 use crate::{AuthError, Result};
 use cobalt_core::{
-    AuthMethod, ConnectionProfile, ProfileId, ResolvedCredentials, Secret, SecretRef,
+    AuthMethod, ConnectionProfile, EngineFamily, ProfileId, ResolvedCredentials, Secret, SecretRef,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -79,6 +79,8 @@ fn norm(hint: Option<&str>) -> Option<String> {
 
 /// Resource whose `.default` scope a token is minted for.
 pub const SQL_RESOURCE: &str = "https://database.windows.net/";
+/// Kusto: Azure Data Explorer and Fabric Eventhouses.
+pub const KUSTO_RESOURCE: &str = "https://kusto.kusto.windows.net";
 pub const FABRIC_API_RESOURCE: &str = "https://api.fabric.microsoft.com";
 pub const ONELAKE_RESOURCE: &str = "https://storage.azure.com/";
 /// The Power BI service: semantic model queries (the Arrow query API and the XMLA endpoint).
@@ -132,6 +134,14 @@ impl CredentialResolver {
 
     pub fn config(&self) -> EntraConfig {
         self.cfg.read().unwrap().clone()
+    }
+
+    /// The service a profile's tokens are for.
+    pub fn resource_for(&self, profile: &ConnectionProfile) -> String {
+        match profile.engine {
+            EngineFamily::Kusto => KUSTO_RESOURCE.into(),
+            _ => self.config().sql_resource,
+        }
     }
 
     /// Replace the Entra settings (after the user edits Settings → Connections).
@@ -282,7 +292,8 @@ impl CredentialResolver {
                     .as_deref()
                     .or(self.config().tenant.as_deref())
                     .map(str::to_owned);
-                let t = azure_cli_token(tenant.as_deref()).await?;
+                let scope = self.config().with_resource(&self.resource_for(profile)).sql_scope();
+                let t = azure_cli_token_for_scope(tenant.as_deref(), &scope).await?;
                 Ok(ResolvedCredentials::EntraToken {
                     token: t.token,
                     expires_at: Some(t.expires_at),
@@ -290,7 +301,8 @@ impl CredentialResolver {
             }
             AuthMethod::WindowsIntegrated => Ok(ResolvedCredentials::WindowsIntegrated),
             AuthMethod::ManagedIdentity { client_id } => {
-                let t = managed_identity_token(SQL_RESOURCE, client_id.as_deref()).await?;
+                let resource = if profile.engine == EngineFamily::Kusto { KUSTO_RESOURCE } else { SQL_RESOURCE };
+                let t = managed_identity_token(resource, client_id.as_deref()).await?;
                 Ok(ResolvedCredentials::EntraToken {
                     token: t.token,
                     expires_at: Some(t.expires_at),
@@ -303,7 +315,7 @@ impl CredentialResolver {
                 certificate,
             } => {
                 if let Some(path) = certificate.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-                    let cfg = self.config();
+                    let cfg = self.config().with_resource(&self.resource_for(profile));
                     let t = client_certificate_token(&cfg, tenant, client_id, std::path::Path::new(path)).await?;
                     return Ok(ResolvedCredentials::EntraToken {
                         token: t.token,
@@ -318,7 +330,7 @@ impl CredentialResolver {
                     Some(s) => s,
                     None => prompt.password(profile)?.ok_or(AuthError::Cancelled)?,
                 };
-                let cfg = self.config();
+                let cfg = self.config().with_resource(&self.resource_for(profile));
                 let t = client_secret_token(&cfg, tenant, client_id, &secret).await?;
                 Ok(ResolvedCredentials::EntraToken {
                     token: t.token,
@@ -378,7 +390,7 @@ impl CredentialResolver {
         flow: UserFlow,
         prompt: &dyn Prompter,
     ) -> Result<ResolvedCredentials> {
-        let resource = self.config().sql_resource.clone();
+        let resource = self.resource_for(profile);
         let ts = self.resource_token(profile.id, &resource, tenant, login_hint, flow, prompt).await?;
         Ok(token_creds(&ts))
     }

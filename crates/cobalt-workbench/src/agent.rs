@@ -506,6 +506,16 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                 return ActionResult::with(&json!({"id": p.id.to_string()}));
             }
             let Some(server) = arg_str(args, "server") else { return ActionResult::BadArgs("server is required".into()) };
+            if engine.as_deref() == Some("kusto") {
+                // {engine: kusto, server: a cluster on this computer, database?, name?}
+                let mut p = ConnectionProfile::kusto(server, arg_str(args, "database"), AuthMethod::None);
+                p.name = arg_str(args, "name");
+                if let Err(e) = wb.store.upsert_profile(&p) {
+                    return ActionResult::Rejected(format!("save failed: {e}"));
+                }
+                with_ctx(wb, front, ops::load_library);
+                return ActionResult::with(&json!({"profile_id": p.id.to_string()}));
+            }
             let user = arg_str(args, "user").unwrap_or_default();
             let password = arg_str(args, "password").unwrap_or_default();
             if engine.as_deref() == Some("postgres") {

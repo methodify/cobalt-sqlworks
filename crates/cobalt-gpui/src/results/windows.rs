@@ -388,7 +388,7 @@ fn builder(v: &mut CobaltView, idx: usize, set: usize, slot: usize, window: &mut
     let theme = cx.theme().clone();
     let t = &v.wb.state.tabs[idx];
     // the builder can rewrite a query tab's SQL (not a notebook cell, Spark or DAX)
-    let can_query = t.profile.is_some() && t.spark.is_none() && t.tabular.is_none() && t.notebook.is_none();
+    let can_query = t.profile.as_ref().is_some_and(|p| p.engine != cobalt_core::EngineFamily::Kusto) && t.spark.is_none() && t.tabular.is_none() && t.notebook.is_none();
     let vw = view(v, idx, set)?;
     // closing hides the window and keeps the conditions (Filter builder… shows it again)
     if !vw.grid.builder.as_ref()?.open {
@@ -446,7 +446,7 @@ fn builder(v: &mut CobaltView, idx: usize, set: usize, slot: usize, window: &mut
                         .xsmall()
                         .label("Apply to Query")
                         .accessibility_label("filter builder apply to query")
-                        .tooltip(if can_query { "Write the conditions into the query's WHERE clause and run it again, so the server filters" } else { "Only a query tab on a connection can be rewritten" })
+                        .tooltip(if can_query { "Write the conditions into the query's WHERE clause and run it again, so the server filters" } else { "Only a SQL query on a connection can be rewritten" })
                         .disabled(!can_query)
                         .on_click(cx.listener(move |v, _, _, cx| act(v, idx, ResultsAction::ApplyBuilder { set, to_query: true }, cx))),
                 )
@@ -567,13 +567,14 @@ fn row_form(v: &mut CobaltView, idx: usize, set: usize, slot: usize, window: &mu
     for (c, col) in rs.columns.iter().enumerate() {
         let k = input_key(v, idx, set, &format!("rf-{c}"));
         let (inputs, state) = (&mut v.grid_ui.inputs, &mut v.wb.state);
+        let kql = state.tabs[idx].syntax() == cobalt_workbench::editor_text::Syntax::Kql;
         let vw = state.tabs[idx].run.as_mut()?.result_sets.get_mut(set)?;
         let editable = vw.edits.as_ref().map(|e| e.editable.contains(&c)).unwrap_or(false);
         let current: Option<String> = match vw.edits.as_ref() {
             Some(e) => e.current(&rs, &plain, row, c),
             None => (!rs.is_null(row, c)).then(|| rs.cell_text(row, c, &plain).to_string()),
         };
-        let mut meta = col.sql_type.to_string();
+        let mut meta = if kql { cobalt_sql::kql::type_name(&col.sql_type) } else { col.sql_type.to_string() };
         if !col.nullable {
             meta.push_str(" · not null");
         }

@@ -97,7 +97,7 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
                 it("New Query", TreeAction::NewQuery { profile: *profile, database: Some(database.clone()) }),
                 it("Refresh", TreeAction::RefreshDatabase { profile: *profile, database: database.clone() }),
             ];
-            if !is_bacpac(state, *profile) {
+            if !is_bacpac(state, *profile) && !is_kusto(state, *profile) {
                 v.push(it("Import data from file…", TreeAction::ImportFile { profile: *profile, database: database.clone() }));
             }
             if dacpacs && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::dacpac::supports) {
@@ -107,7 +107,7 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
             v.push(it("Copy name", TreeAction::CopyText(database.clone())));
             v
         }
-        RowKind::Folder { profile, database, folder } => {
+        RowKind::Folder { profile, database, folder, .. } => {
             if matches!(folder, Folder::Programmability | Folder::Schemas) {
                 return vec![];
             }
@@ -116,7 +116,7 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
         }
         RowKind::Schema { schema, group: false, .. } => vec![it("Copy name", TreeAction::CopyText(schema.clone()))],
         RowKind::Object { profile, obj, .. } => object(state, *profile, obj),
-        RowKind::Column { name } => vec![it("Copy name", TreeAction::CopyText(name.clone())), it("Insert into editor", TreeAction::InsertIntoEditor(cobalt_core::quote_ident(name)))],
+        RowKind::Column { name, kql } => vec![it("Copy name", TreeAction::CopyText(name.clone())), it("Insert into editor", TreeAction::InsertIntoEditor(if *kql { cobalt_sql::kql::quote_name(name) } else { cobalt_core::quote_ident(name) }))],
         RowKind::Key { name } | RowKind::Index { name } => vec![it("Copy name", TreeAction::CopyText(name.clone()))],
         _ => vec![],
     }
@@ -128,13 +128,16 @@ fn server(state: &AppState, id: cobalt_core::ProfileId) -> Vec<Item> {
     let node = lib.servers.get(&id);
     let connected = node.map(|n| n.creds.is_some()).unwrap_or(false);
     let bacpac = p.engine == EngineFamily::Bacpac;
+    let kusto = p.engine == EngineFamily::Kusto;
     let mut v = vec![it("New Query", TreeAction::NewQuery { profile: id, database: None }), it("Dashboard", TreeAction::Dashboard(id))];
     if connected {
         let show_sys = node.map(|n| n.show_system_dbs).unwrap_or(false);
         v.push(it("Disconnect", TreeAction::DisconnectServer(id)));
         v.push(it("Refresh", TreeAction::RefreshServer(id)));
-        v.push(it(if show_sys { "Hide system databases" } else { "Show system databases" }, TreeAction::ToggleSystemDbs(id)));
-        if !p.is_file() || bacpac {
+        if !kusto {
+            v.push(it(if show_sys { "Hide system databases" } else { "Show system databases" }, TreeAction::ToggleSystemDbs(id)));
+        }
+        if (!p.is_file() || bacpac) && !kusto {
             v.push(it("Group objects by schema", TreeAction::ToggleGroupBySchema(id)).checked(node.map(|n| n.group_by_schema).unwrap_or(false)));
         }
     } else {
@@ -162,18 +165,23 @@ fn is_bacpac(state: &AppState, profile: cobalt_core::ProfileId) -> bool {
     state.library.profile(profile).is_some_and(|p| p.engine == EngineFamily::Bacpac)
 }
 
+pub(super) fn is_kusto(state: &AppState, profile: cobalt_core::ProfileId) -> bool {
+    state.library.profile(profile).is_some_and(|p| p.engine == EngineFamily::Kusto)
+}
+
 fn object(state: &AppState, profile: cobalt_core::ProfileId, obj: &cobalt_core::ObjectRef) -> Vec<Item> {
     let p = state.library.profile(profile);
     let is_file = p.map(|p| p.is_file()).unwrap_or(false);
     let k = obj.kind;
     let bacpac = is_bacpac(state, profile);
+    let kusto = is_kusto(state, profile);
     // the rows of a bacpac are those of its tables
     let table_like = k == ObjectKind::Table || k == ObjectKind::View && !bacpac;
     let mut v = Vec::new();
-    if table_like || matches!(k, ObjectKind::Synonym | ObjectKind::TableFunction) && !bacpac {
+    if table_like || matches!(k, ObjectKind::Synonym | ObjectKind::TableFunction) && !bacpac && !(kusto && k == ObjectKind::TableFunction) {
         v.push(it("Select Top 1000 Rows", TreeAction::SelectTop { profile, obj: obj.clone() }));
     }
-    if table_like {
+    if table_like && !kusto {
         v.push(it("Explore (pivot builder, no SQL)", TreeAction::Explore { profile, obj: obj.clone() }));
     }
     v.push(it("New Query", TreeAction::NewQuery { profile, database: Some(obj.database.clone()) }));
@@ -181,7 +189,7 @@ fn object(state: &AppState, profile: cobalt_core::ProfileId, obj: &cobalt_core::
         v.push(it("Copy to SQLite file…", TreeAction::CopyToSqlite { profile, obj: obj.clone() }));
         v.push(it("Copy to DuckDB file…", TreeAction::CopyToDuckDb { profile, obj: obj.clone() }));
     }
-    if k == ObjectKind::Table && !bacpac {
+    if k == ObjectKind::Table && !bacpac && !kusto {
         v.push(it("Edit Data", TreeAction::EditData { profile, obj: obj.clone() }));
     }
     if is_file && table_like {
@@ -191,6 +199,11 @@ fn object(state: &AppState, profile: cobalt_core::ProfileId, obj: &cobalt_core::
     let kinds: &[(ScriptKind, &str)] = match k {
         ObjectKind::Table if bacpac => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Select, "SELECT")],
         _ if bacpac => &[(ScriptKind::Create, "CREATE")],
+        // its create command alters one that exists
+        ObjectKind::TableFunction if kusto => &[(ScriptKind::Create, "CREATE OR ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Execute, "query")],
+        ObjectKind::Synonym if kusto => &[(ScriptKind::Drop, "DROP"), (ScriptKind::Select, "query")],
+        ObjectKind::Table if kusto => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "query")],
+        ObjectKind::View if kusto => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "query")],
         ObjectKind::Table => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
         ObjectKind::View => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
         ObjectKind::Procedure | ObjectKind::ScalarFunction | ObjectKind::TableFunction | ObjectKind::AggregateFunction => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Execute, "EXECUTE")],

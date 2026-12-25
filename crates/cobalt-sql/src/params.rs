@@ -27,7 +27,7 @@ pub fn find(script: &str, dialect: Dialect) -> Vec<Param> {
                 }
             }
         }
-        Dialect::Dax | Dialect::Spark => {}
+        Dialect::Dax | Dialect::Spark | Dialect::Kql => {}
         _ => {
             for (_, name) in placeholders(script, dialect) {
                 push(name);
@@ -164,7 +164,7 @@ pub fn bind(script: &str, dialect: Dialect, values: &[(String, Option<String>)])
             out.push_str(&script[last..]);
             out
         }
-        Dialect::Dax | Dialect::Spark => script.to_string(),
+        Dialect::Dax | Dialect::Spark | Dialect::Kql => script.to_string(),
         _ => {
             let mut out = String::with_capacity(script.len());
             let mut last = 0;

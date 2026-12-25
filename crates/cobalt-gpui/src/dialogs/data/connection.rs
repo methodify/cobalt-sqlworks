@@ -11,9 +11,12 @@ use crate::kit::{self, ph};
 use cobalt_core::{ApplicationIntent, AuthMethod, Color, Encrypt, SshAuth};
 use cobalt_workbench::state::{ConnState, ConnectPurpose, ConnectionDialog};
 
-const ENGINE_LABELS: [&str; 5] = ["SQL Server, Azure SQL, Fabric", "SQLite database file", "DuckDB database file", "PostgreSQL", "Bacpac file (read-only)"];
+const ENGINE_LABELS: [&str; 6] = ["SQL Server, Azure SQL, Fabric", "SQLite database file", "DuckDB database file", "PostgreSQL", "Bacpac file (read-only)", "Kusto (Azure Data Explorer, Eventhouse)"];
 const ENCRYPT: [(Encrypt, &str); 3] = [(Encrypt::Strict, "Strict (TDS 8)"), (Encrypt::Mandatory, "Mandatory"), (Encrypt::Optional, "Optional")];
 const INTENT: [(ApplicationIntent, &str); 2] = [(ApplicationIntent::ReadWrite, "ReadWrite"), (ApplicationIntent::ReadOnly, "ReadOnly")];
+
+/// The ways to sign in to Kusto, by their place in `ops::AUTH_LABELS`: all of Entra's.
+const KUSTO_AUTH: [usize; 5] = [1, 2, 3, 5, 6];
 
 fn edit(v: &mut CobaltView, f: impl FnOnce(&mut ConnectionDialog)) {
     if let Dialog::Connection(d) = &mut v.wb.state.dialog {
@@ -30,6 +33,10 @@ fn set_engine(d: &mut ConnectionDialog, i: usize) {
         d.auth_index = 0;
         if d.profile.options.encrypt == Encrypt::Mandatory {
             d.profile.options.encrypt = Encrypt::Optional;
+        }
+    } else if i == ops::KUSTO_INDEX {
+        if !KUSTO_AUTH.contains(&d.auth_index) {
+            d.auth_index = 1;
         }
     } else if d.auth_index == 7 {
         d.auth_index = 0;
@@ -72,6 +79,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let ssh_on = v.wb.settings.features.ssh_tunnels;
     let agents_on = v.wb.settings.agents.enabled;
     let azure_on = v.wb.settings.features.azure_discovery;
+    let kusto_on = v.wb.settings.features.kusto;
     let ui = &mut v.dialogs_ui.data;
     let Dialog::Connection(d) = &mut v.wb.state.dialog else { return div().into_any_element() };
     ui.open(format!("conn:{:?}", d.profile.id));
@@ -79,9 +87,12 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     // ---- the text boxes (only the visible ones), synced with the dialog ----
     let file_db = matches!(d.engine_index, 1 | 2 | 4);
     let postgres = d.engine_index == 3;
-    let networked = d.engine_index == 0 || postgres;
+    let kusto = d.engine_index == ops::KUSTO_INDEX;
+    let networked = d.engine_index == 0 || postgres || kusto;
     if postgres {
         d.auth_index = 0;
+    } else if kusto && !KUSTO_AUTH.contains(&d.auth_index) {
+        d.auth_index = 1;
     }
     let server_ph = if file_db {
         match d.engine_index {
@@ -89,6 +100,8 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
             4 => "C:\\path\\to\\file.bacpac",
             _ => "C:\\path\\to\\file.sqlite",
         }
+    } else if kusto {
+        "https://mycluster.westeurope.kusto.windows.net"
     } else if postgres {
         "host or host:port"
     } else {
@@ -100,7 +113,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         server.update(cx, |s, cx| s.focus(window, cx));
         d.focus_done = true;
     }
-    let port = networked.then(|| ui.text("port", &mut d.port_text, if postgres { "5432" } else { "1433" }, false, window, cx));
+    let port = (networked && !kusto).then(|| ui.text("port", &mut d.port_text, if postgres { "5432" } else { "1433" }, false, window, cx));
     let conn_string = (d.engine_index == 0).then(|| ui.text("conn-string", &mut d.conn_string, "Server=…;Database=…;User ID=…;Password=…", false, window, cx));
     let auth = if networked { d.auth_index } else { usize::MAX };
     let (mut user_in, mut password_in, mut tenant_in, mut hint_in, mut client_in, mut secret_in, mut cert_in) = (None, None, None, None, None, None, None);
@@ -135,10 +148,10 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         6 => client_in = Some(ui.text("client-id", &mut d.sp_client_id, "optional: a user-assigned identity", false, window, cx)),
         _ => {}
     }
-    let database_in = networked.then(|| ui.opt_text("database", &mut d.profile.database, if postgres { "postgres" } else { "<default>" }, window, cx));
+    let database_in = networked.then(|| ui.opt_text("database", &mut d.profile.database, if postgres { "postgres" } else if kusto { "optional: the first one you can see" } else { "<default>" }, window, cx));
     let name_in = ui.opt_text("name", &mut d.profile.name, "optional friendly name", window, cx);
     // a connection that has a tunnel shows it whatever the setting says
-    let ssh_section = networked && (ssh_on || d.use_ssh);
+    let ssh_section = networked && !kusto && (ssh_on || d.use_ssh);
     let ssh_auth = ops::ssh_auth_index(&d.ssh.auth);
     let ssh_in = (ssh_section && d.use_ssh).then(|| {
         let saved = d.ssh.secret.is_some() && d.profile.options.ssh.as_ref().is_some_and(|s| ops::ssh_auth_index(&s.auth) == ssh_auth);
@@ -162,9 +175,11 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
 
     // ---- the form ----
     let mut form = v_flex().w(px(450.)).gap_1();
+    // Kusto is the last one; a connection that has it shows it whatever the setting says
+    let engines = &ENGINE_LABELS[..if kusto_on || kusto { ENGINE_LABELS.len() } else { ops::KUSTO_INDEX }];
     form = form.child(row(
         "Engine",
-        combo("conn-engine", "Engine", ENGINE_LABELS[d.engine_index.min(4)], ENGINE_LABELS.iter().enumerate().map(|(i, l)| (l.to_string(), i == d.engine_index)).collect(), 300., |v, i, _, _| edit(v, |d| set_engine(d, i)), cx),
+        combo("conn-engine", "Engine", engines[d.engine_index.min(engines.len() - 1)], engines.iter().enumerate().map(|(i, l)| (l.to_string(), i == d.engine_index)).collect(), 300., |v, i, _, _| edit(v, |d| set_engine(d, i)), cx),
     ));
     if file_db {
         form = form.child(row(
@@ -193,14 +208,14 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         form = form.child(note(text, cx));
     }
     if networked {
-        form = form.child(row("Server", input(&server, "Server", 300.)));
+        form = form.child(row(if kusto { "Cluster" } else { "Server" }, input(&server, if kusto { "Cluster" } else { "Server" }, 300.)));
         if let Some(p) = &port {
             form = form.child(row("Port", input(p, "Port", 80.)));
         }
         if postgres {
             form = form.child(row("Authentication", div().text_sm().child("User name and password")));
         } else {
-            if azure_on {
+            if azure_on && !kusto {
                 form = form.child(row("", button("conn-azure", "Browse Azure…", true, |v, _, cx| v.op(cobalt_workbench::azure::browse, cx), cx).tooltip("Find an Azure SQL database in your subscriptions")));
             }
             if let Some(cs) = &conn_string {
@@ -226,9 +241,11 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                     form = form.child(note(n.clone(), cx));
                 }
             }
+            let ways: Vec<usize> = if kusto { KUSTO_AUTH.to_vec() } else { (0..ops::AUTH_LABELS.len()).collect() };
+            let labels = ways.iter().map(|i| (ops::AUTH_LABELS[*i].to_string(), *i == d.auth_index)).collect();
             form = form.child(row(
                 "Authentication",
-                combo("conn-auth", "Authentication", ops::AUTH_LABELS[d.auth_index.min(ops::AUTH_LABELS.len() - 1)], ops::AUTH_LABELS.iter().enumerate().map(|(i, l)| (l.to_string(), i == d.auth_index)).collect(), 300., |v, i, _, _| edit(v, |d| d.auth_index = i), cx),
+                combo("conn-auth", "Authentication", ops::AUTH_LABELS[d.auth_index.min(ops::AUTH_LABELS.len() - 1)], labels, 300., move |v, i, _, _| edit(v, |d| d.auth_index = ways[i]), cx),
             ));
         }
         if let Some(u) = &user_in {
@@ -421,7 +438,18 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         let o = &d.profile.options;
         let enc_label = ENCRYPT.iter().find(|(e, _)| *e == o.encrypt).map(|(_, l)| *l).unwrap_or("Mandatory");
         let int_label = INTENT.iter().find(|(e, _)| *e == o.application_intent).map(|(_, l)| *l).unwrap_or("ReadWrite");
-        let adv = v_flex()
+        let timeouts = [("Application name", input(app_in, "Application name", 250.)), ("Connect timeout (s)", input(ct_in, "Connect timeout (s)", 80.)), ("Command timeout (s, 0 = none)", input(cmd_in, "Command timeout (s, 0 = none)", 80.))];
+        let adv = if kusto {
+            v_flex().pl_4().gap_1().child(row(
+                "",
+                check("conn-kusto-ro", "Read-only (the cluster refuses what would change something)", o.read_only, true, |dl, c| {
+                    if let Dialog::Connection(d) = dl {
+                        d.profile.options.read_only = c;
+                    }
+                }, cx),
+            )).children(timeouts.into_iter().map(|(label, el)| row(label, el))).child(row("", muted("The service stops every query after an hour.", cx)))
+        } else {
+            v_flex()
             .pl_4()
             .gap_1()
             .child(row(
@@ -437,9 +465,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                 }, cx),
             ))
             .child(row("Host name in certificate", input(host_in, "Host name in certificate", 250.)))
-            .child(row("Application name", input(app_in, "Application name", 250.)))
-            .child(row("Connect timeout (s)", input(ct_in, "Connect timeout (s)", 80.)))
-            .child(row("Command timeout (s, 0 = none)", input(cmd_in, "Command timeout (s, 0 = none)", 80.)))
+            .children(timeouts.into_iter().map(|(label, el)| row(label, el)))
             .child(row(
                 "Application intent",
                 combo("conn-intent", "Application intent", int_label, INTENT.iter().map(|(e, l)| (l.to_string(), *e == o.application_intent)).collect(), 180., |v, i, _, _| edit(v, |d| d.profile.options.application_intent = INTENT[i].0), cx),
@@ -451,7 +477,8 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                         d.profile.options.multi_subnet_failover = c;
                     }
                 }, cx),
-            ));
+            ))
+        };
         form = form.child(adv);
     }
 

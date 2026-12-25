@@ -23,3 +23,4 @@ than re-litigating.
 | [D015](D015_roadmap_triage.md) | Roadmap triage: Slates 7 and 8, the leftovers and part of the gap table stay; the backlog is declined (amends D014); rejected scope kept in `docs/rejected_scope.md` | 2026-12-22 |
 | [D016](D016_ssh_tunnels.md) | SSH tunnels: in-process with russh and no local port, a session per connection, the host key pinned to the connection | 2026-12-23 |
 | [D017](D017_azure_resource_manager.md) | Azure Resource Manager: browse subscriptions to add a connection; the one write is a firewall rule for one address, after a click | 2026-12-23 |
+| [D018](D018_kusto_rest_native_kql.md) | Kusto over its REST API with our own KQL lexer and completer; tokens go only to Kusto hosts | 2026-12-25 |

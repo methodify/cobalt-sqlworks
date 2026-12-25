@@ -10,6 +10,7 @@ pub mod sqlite;
 pub mod ssh;
 pub mod duckdb;
 pub mod postgres;
+pub mod kusto;
 
 pub use error::DriverError;
 
@@ -128,6 +129,12 @@ pub trait Connection: Send {
     /// would fail with `Disconnected`), or after `close()`.
     fn is_usable(&self) -> bool {
         true
+    }
+
+    /// The sign-in has run out, or is about to: replace the connection before the next request. It
+    /// holds nothing that would be lost (an engine that keeps no session).
+    fn needs_reconnect(&self) -> bool {
+        false
     }
 
     // ----- catalog -----
@@ -279,6 +286,7 @@ pub struct MultiDriver {
     pub sqlite: std::sync::Arc<dyn Driver>,
     pub duckdb: std::sync::Arc<dyn Driver>,
     pub postgres: std::sync::Arc<dyn Driver>,
+    pub kusto: std::sync::Arc<dyn Driver>,
     /// `cobalt_local::bacpac`: it needs the local engine.
     pub bacpac: std::sync::Arc<dyn Driver>,
     /// Reads the keychain, for the SSH password or passphrase a profile refers to.
@@ -308,6 +316,7 @@ impl Driver for MultiDriver {
             cobalt_core::EngineFamily::Sqlite => self.sqlite.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::DuckDb => self.duckdb.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::Postgres => self.postgres.connect(profile, creds, role).await,
+            cobalt_core::EngineFamily::Kusto => self.kusto.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::Bacpac => self.bacpac.connect(profile, creds, role).await,
         }
     }

@@ -159,6 +159,9 @@ pub fn refresh(v: &mut CobaltView, cx: &mut Context<CobaltView>) {
             };
             if sig != d.sig {
                 d.sig = sig;
+                if let Some(ed) = st.editors.get(&key).and_then(|w| w.upgrade()) {
+                    crate::highlight::follow(&ed, d.syntax, syntax, cx);
+                }
                 d.syntax = syntax;
                 d.catalog = t.catalog.clone();
                 d.databases = t.databases.get().map(|d| d.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
@@ -282,7 +285,7 @@ impl CompletionProvider for Provider {
         let mut sh = self.shared.borrow_mut();
         let Some(d) = sh.editors.get_mut(&self.key) else { return empty() };
         // a Python or Markdown cell has nothing to offer, not even on Ctrl+Space
-        if !d.syntax.is_sql() && d.syntax != Syntax::Dax {
+        if !d.syntax.is_sql() && !matches!(d.syntax, Syntax::Dax | Syntax::Kql) {
             return empty();
         }
         let text = rope.to_string();
@@ -298,6 +301,10 @@ impl CompletionProvider for Provider {
             (true, false)
         } else {
             match text[..cursor].chars().next_back() {
+                // the names of KQL's operators have hyphens, and a `|` leads one
+                Some('-') if d.syntax == Syntax::Kql => (false, false),
+                Some(' ') if d.syntax == Syntax::Kql && text[..cursor].trim_end_matches(' ').ends_with('|') => (true, false),
+                Some(' ' | '(' | '\'' | ',') if d.syntax == Syntax::Kql => return empty(),
                 Some(c) if c.is_alphanumeric() || matches!(c, '_' | '.' | '@' | '#') => (c == '.', false),
                 Some(' ' | '(' | '\'' | ',') => (false, true),
                 _ => return empty(),
@@ -311,6 +318,10 @@ impl CompletionProvider for Provider {
             let functions = d.dax_functions.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
             let req = cobalt_sql::dax::DaxCompletionRequest { text: &text, cursor, model: d.model.as_deref(), functions, max_items: MAX_ITEMS };
             cobalt_sql::dax::complete_dax(&req)
+        } else if d.syntax == Syntax::Kql {
+            let user = USER_SNIPPETS.read().map(|v| v.clone()).unwrap_or_default();
+            let req = cobalt_sql::kql::KqlCompletionRequest { text: &text, cursor, catalog: d.catalog.as_deref(), databases: &d.databases, user_snippets: &user, max_items: MAX_ITEMS };
+            cobalt_sql::kql::complete_kql(&req)
         } else {
             let user = USER_SNIPPETS.read().map(|v| v.clone()).unwrap_or_default();
             let options = COMPLETION_OPTIONS.read().map(|o| *o).unwrap_or_default();
@@ -381,7 +392,7 @@ impl CompletionProvider for Provider {
         // typed characters only (not pastes); `completions` decides whether a list opens, and
         // an empty answer closes one that is open
         let sh = self.shared.borrow();
-        sh.on_type && new_text.chars().count() == 1 && sh.editors.get(&self.key).is_some_and(|d| d.syntax.is_sql())
+        sh.on_type && new_text.chars().count() == 1 && sh.editors.get(&self.key).is_some_and(|d| d.syntax.is_sql() || d.syntax == Syntax::Kql)
     }
 }
 

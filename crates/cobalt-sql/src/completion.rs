@@ -1604,6 +1604,7 @@ pub fn quote_for(name: &str, dialect: Dialect) -> String {
         // a column or table named like a keyword (`order`, `user`, `key`) needs its brackets
         Dialect::TSql => if crate::lexer::is_keyword(name) { format!("[{}]", cobalt_core::bracket(name)) } else { quote_ident(name) },
         Dialect::Dax => cobalt_core::tabular::dax_table_ref(name),
+        Dialect::Kql => crate::kql::quote_name(name),
         Dialect::Spark => {
             let simple = !name.is_empty() && name.chars().next().map(|c| c.is_ascii_alphabetic() || c == '_').unwrap_or(false) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
             if simple {

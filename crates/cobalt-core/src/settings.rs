@@ -84,11 +84,14 @@ pub struct FeatureSettings {
     pub bacpac: bool,
     /// Move a plan or the cell viewer to a window of its own.
     pub pop_out_windows: bool,
+    /// Kusto (Azure Data Explorer, Fabric Eventhouse) in the connection dialog. Connections that
+    /// exist keep working.
+    pub kusto: bool,
 }
 
 impl Default for FeatureSettings {
     fn default() -> Self {
-        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true, result_map: true, ssh_tunnels: true, azure_discovery: true, feedback: true, dacpac: true, bacpac: true, pop_out_windows: true }
+        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true, result_map: true, ssh_tunnels: true, azure_discovery: true, feedback: true, dacpac: true, bacpac: true, pop_out_windows: true, kusto: true }
     }
 }
 

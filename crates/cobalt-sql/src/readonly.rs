@@ -17,6 +17,7 @@ use crate::lexer::{tokenize_dialect, Dialect, Token, TokenKind};
 /// The first statement of `script` that writes, shortened to a line for a message.
 pub fn first_write(script: &str, dialect: Dialect) -> Option<String> {
     let at = match dialect {
+        Dialect::Kql => crate::kql::first_write(script),
         Dialect::TSql => split_batches(script).iter().find_map(|b| tsql(&Words::new(&b.sql, dialect)).map(|p| b.start_offset + p)),
         _ => {
             let words = Words::new(script, dialect);
@@ -247,6 +248,9 @@ fn outside(dialect: Dialect) -> &'static [&'static str] {
 pub fn agent_may_run(script: &str, dialect: Dialect) -> Result<(), String> {
     if matches!(dialect, Dialect::Spark | Dialect::Local | Dialect::Dax) {
         return Err("Agents can't query this kind of connection.".into());
+    }
+    if dialect == Dialect::Kql {
+        return crate::kql::agent_may_run(script);
     }
     let w = Words::new(script, dialect);
     let mut len = w.len();

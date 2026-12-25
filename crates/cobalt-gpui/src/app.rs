@@ -910,7 +910,7 @@ impl CobaltView {
                 let marker = match lang {
                     "sql" => "--",
                     "python" | "r" => "#",
-                    "scala" => "//",
+                    "scala" | "kql" => "//",
                     _ => return,
                 };
                 self.edit_active(window, cx, |text, cursors| cobalt_workbench::editor_core::toggle_line_comment(text, cursors, marker));
@@ -2124,6 +2124,8 @@ impl CobaltView {
                 "Spark SQL"
             } else if t.local.is_some() {
                 "Local SQL"
+            } else if t.syntax() == cobalt_workbench::editor_text::Syntax::Kql {
+                "KQL"
             } else if let Some(p) = t.profile.as_ref().filter(|p| p.engine != cobalt_core::EngineFamily::Tds) {
                 p.engine.label()
             } else {
@@ -2132,7 +2134,7 @@ impl CobaltView {
             if let Some(text) = cursor {
                 right = right.child(div().id("status-cursor").role(Role::Status).aria_label(text.clone()).test_support().child(text));
             }
-            right = right.child(div().text_color(theme.muted_foreground).child(lang));
+            right = right.child(div().id("status-language").role(Role::Status).aria_label(format!("language: {lang}")).test_support().text_color(theme.muted_foreground).child(lang));
         }
         if let Some(text) = self.wb.state.active_mut().and_then(cobalt_workbench::results::summary::selection_summary) {
             left = left.child(sep()).child(div().id("status-selection").role(Role::Status).aria_label(text.clone()).test_support().child(text).tooltip(|window, cx| crate::kit::tip("Aggregates over the selected cells (the first 200,000)", window, cx)));

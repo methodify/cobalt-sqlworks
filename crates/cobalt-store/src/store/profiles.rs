@@ -35,6 +35,7 @@ fn row_to_profile(row: &Row<'_>) -> rusqlite::Result<ConnectionProfile> {
             "duckdb" => cobalt_core::EngineFamily::DuckDb,
             "postgres" => cobalt_core::EngineFamily::Postgres,
             "bacpac" => cobalt_core::EngineFamily::Bacpac,
+            "kusto" => cobalt_core::EngineFamily::Kusto,
             _ => cobalt_core::EngineFamily::Tds,
         },
     })
@@ -47,6 +48,7 @@ pub(super) fn engine_name(e: cobalt_core::EngineFamily) -> &'static str {
         cobalt_core::EngineFamily::DuckDb => "duckdb",
         cobalt_core::EngineFamily::Postgres => "postgres",
         cobalt_core::EngineFamily::Bacpac => "bacpac",
+        cobalt_core::EngineFamily::Kusto => "kusto",
         cobalt_core::EngineFamily::Tds => "tds",
     }
 }

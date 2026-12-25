@@ -12,6 +12,12 @@
     runs only if you choose **Run**. The agent learns the rows affected or the error.
   - **See and stop it.** While an agent is connected, the status bar shows **Agent connected**. Click
     it for what the agent did, and for **Stop**. Its queries are in your history, under its name.
+- **Connect to Azure Data Explorer and Fabric Eventhouse, and write KQL.** Choose **Kusto** as the
+  engine of a new connection and enter the cluster's address. For an Eventhouse, that is its **Query
+  URI**. You browse tables, materialized views, external tables, and functions, and the editor colours
+  KQL and offers tables, operators, and columns as you type. **Ctrl+Enter** runs the query at the
+  caret (a blank line ends a query), and rows show as they arrive. You sign in with Microsoft Entra.
+  To hide the engine, turn off **Settings > Advanced > Features > Kusto connections**.
 - **Put a plan or the cell viewer in its own window.** Choose **Pop out** in the plan's toolbar or in
   the cell viewer, and move the window to another monitor while you edit the query. A new run shows
   its plan in the same window, and the cell viewer follows the cell you select. Close the window, and

@@ -112,6 +112,8 @@ pub enum Syntax {
     Sqlite,
     DuckDb,
     Postgres,
+    /// Kusto's query language: `T | where a > 1`, `//` comments, blank lines between queries.
+    Kql,
     Python,
     /// Markdown and anything else: no highlighting.
     Plain,
@@ -130,6 +132,7 @@ impl Syntax {
             Syntax::DuckDb => cobalt_sql::Dialect::DuckDb,
             Syntax::Postgres => cobalt_sql::Dialect::Postgres,
             Syntax::Dax => cobalt_sql::Dialect::Dax,
+            Syntax::Kql => cobalt_sql::Dialect::Kql,
             _ => cobalt_sql::Dialect::TSql,
         }
     }
@@ -176,6 +179,8 @@ impl EditorTab {
             Syntax::Postgres
         } else if self.profile.as_ref().map(|p| p.engine == cobalt_core::EngineFamily::DuckDb).unwrap_or(false) {
             Syntax::DuckDb
+        } else if self.profile.as_ref().is_some_and(|p| p.engine == cobalt_core::EngineFamily::Kusto) {
+            Syntax::Kql
         } else if self.profile.as_ref().is_some_and(|p| p.engine == cobalt_core::EngineFamily::Bacpac) {
             Syntax::Local
         } else if self.profile.as_ref().map(|p| p.is_file()).unwrap_or(false) {

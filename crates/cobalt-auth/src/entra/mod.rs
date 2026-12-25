@@ -20,7 +20,7 @@ pub(crate) mod loopback;
 pub mod pkce;
 mod token;
 
-pub use azure_cli::azure_cli_token;
+pub use azure_cli::{azure_cli_token, azure_cli_token_for_scope};
 pub use client_certificate::{client_assertion, client_certificate_token, parse_pem};
 pub use client_secret::client_secret_token;
 pub use managed_identity::managed_identity_token;
@@ -255,7 +255,13 @@ pub fn http_client() -> &'static reqwest::Client {
 
 /// Open a URL in the system browser without waiting for it. The default `on_url` for the
 /// interactive flow when the UI has nothing fancier.
+///
+/// COBALT_NO_OPEN=1 (the check scripts) opens nothing.
 pub fn open_in_browser(url: &str) {
+    if std::env::var_os("COBALT_NO_OPEN").is_some() {
+        tracing::warn!("a sign-in page would have opened; COBALT_NO_OPEN is set");
+        return;
+    }
     if let Err(e) = open::that_detached(url) {
         tracing::warn!(error = %e, "could not open the system browser; the sign-in URL was {url}");
     }

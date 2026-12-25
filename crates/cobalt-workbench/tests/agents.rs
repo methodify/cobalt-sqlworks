@@ -50,6 +50,7 @@ impl Rig {
             sqlite: Arc::new(cobalt_driver::sqlite::SqliteDriver),
             duckdb: Arc::new(cobalt_driver::duckdb::DuckDbDriver { root: std::env::var_os("COBALT_TEST_DUCKDB").map(PathBuf::from).unwrap_or_default() }),
             postgres: Arc::new(cobalt_driver::postgres::PostgresDriver),
+            kusto: Arc::new(cobalt_driver::kusto::KustoDriver),
             bacpac: Arc::new(NoBacpac),
             secrets: Arc::new(|_| None),
         });

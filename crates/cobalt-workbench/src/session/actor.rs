@@ -81,6 +81,13 @@ async fn ensure_live(
             }
         }
     }
+    if !dead && conn.needs_reconnect() {
+        // nothing is lost with it, so nobody needs to hear of it
+        let database = conn.current_database().to_string();
+        *creds = (shared.refresh)(profile.clone(), creds.clone()).await.map_err(|e| (e, None))?;
+        *conn = open(shared, profile, creds, Some(&database), role).await.map_err(|e| (e.to_string(), e.hint().map(str::to_string)))?;
+        return Ok(Live::Same);
+    }
     if !dead {
         return Ok(Live::Same);
     }
@@ -520,7 +527,7 @@ pub async fn meta_actor(profile: ConnectionProfile, creds: ResolvedCredentials, 
             MetaMsg::Request { req, kind } => {
                 let mut reopened = false;
                 let result: Result<MetadataResponse, String> = loop {
-                    if conn.as_ref().map(|c| !c.is_usable()).unwrap_or(false) {
+                    if conn.as_ref().map(|c| !c.is_usable() || c.needs_reconnect()).unwrap_or(false) {
                         conn = None;
                     }
                     if let Some(c) = conn.as_mut() {

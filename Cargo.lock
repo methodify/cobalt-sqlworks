@@ -1690,6 +1690,7 @@ dependencies = [
  "native-tls",
  "parking_lot",
  "postgres-native-tls",
+ "reqwest 0.12.28",
  "rusqlite",
  "russh",
  "rust_decimal",

@@ -46,7 +46,7 @@ impl EditorKey {
 pub struct Target {
     pub key: EditorKey,
     pub editor: Entity<EditorState>,
-    /// The editor's language: `sql`, `python`, `scala`, `r`, `markdown` or `text`.
+    /// The editor's language: `sql`, `kql`, `python`, `scala`, `r`, `markdown` or `text`.
     pub lang: &'static str,
 }
 
@@ -60,7 +60,11 @@ pub fn target(v: &CobaltView, window: &Window, cx: &App) -> Option<Target> {
     if t.is_explore() || t.is_dashboard() {
         return None;
     }
-    let lang = if t.syntax() == cobalt_workbench::editor_text::Syntax::Python { "python" } else { "sql" };
+    let lang = match t.syntax() {
+        cobalt_workbench::editor_text::Syntax::Python => "python",
+        cobalt_workbench::editor_text::Syntax::Kql => "kql",
+        _ => "sql",
+    };
     Some(Target { key: EditorKey::tab(t.id), editor: v.tabs.get(&t.id)?.editor.clone(), lang })
 }
 

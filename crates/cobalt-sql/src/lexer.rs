@@ -106,7 +106,7 @@ pub struct LineState {
     /// `in_block_comment`; needed because T-SQL block comments nest.
     pub block_comment_depth: u32,
     /// The opening delimiter of an unterminated literal: `'` (string), `"` (quoted
-    /// identifier) or `[` (bracketed identifier).
+    /// identifier) or `[` (bracketed identifier); in KQL, the character of a ```` ``` ```` or `~~~`.
     pub in_string: Option<char>,
     /// Inside an unterminated `$$ … $$` body (PostgreSQL, DuckDB).
     pub in_dollar: bool,
@@ -257,6 +257,9 @@ pub enum Dialect {
     /// as `--` line comments, `INFO.VIEW.TABLES` dotted function names kept as one token, and any
     /// identifier followed by `(` lexed as a [`TokenKind::Function`].
     Dax,
+    /// KQL (Azure Data Explorer, Fabric Eventhouse), lexed in [`crate::kql`]: `//` comments,
+    /// `'` and `"` strings, `['name']` quotes a name, words are case-sensitive.
+    Kql,
 }
 
 impl Dialect {
@@ -437,6 +440,7 @@ pub fn is_keyword(word: &str) -> bool {
 /// True if `word` is a keyword of `dialect` (case-insensitive).
 pub fn is_keyword_in(word: &str, dialect: Dialect) -> bool {
     let set = match dialect {
+        Dialect::Kql => return crate::kql::is_kql_keyword(word),
         Dialect::TSql => &*KEYWORD_SET,
         Dialect::Sqlite => &*SQLITE_KEYWORD_SET,
         Dialect::DuckDb => &*DUCKDB_KEYWORD_SET,
@@ -472,6 +476,9 @@ pub fn tokenize(src: &str) -> Vec<Token> {
 /// Tokenize a complete script in `dialect` (Spark: backtick identifiers, `"` strings, no
 /// bracketed identifiers, Spark keywords and functions).
 pub fn tokenize_dialect(src: &str, dialect: Dialect) -> Vec<Token> {
+    if dialect == Dialect::Kql {
+        return crate::kql::lex(src, LineState::INITIAL).0;
+    }
     let mut lx = Lexer::new(src, LineState::INITIAL);
     lx.dialect = dialect;
     lx.run().0
@@ -488,6 +495,9 @@ pub fn tokenize_line(line: &str, state: LineState) -> (Vec<Token>, LineState) {
 /// [`tokenize_dialect`] plus the final state, which says whether the text ends inside an
 /// unterminated string, quoted name or block comment.
 pub fn tokenize_line_dialect(line: &str, state: LineState, dialect: Dialect) -> (Vec<Token>, LineState) {
+    if dialect == Dialect::Kql {
+        return crate::kql::lex(line, state);
+    }
     let mut lx = Lexer::new(line, state);
     lx.dialect = dialect;
     lx.run()
@@ -765,7 +775,7 @@ impl<'a> Lexer<'a> {
             Dialect::DuckDb => (&*DUCKDB_FUNCTION_SET, &*DUCKDB_KEYWORD_SET),
             Dialect::Postgres => (&*POSTGRES_FUNCTION_SET, &*POSTGRES_KEYWORD_SET),
             Dialect::Spark | Dialect::Local => (&*SPARK_FUNCTION_SET, &*SPARK_KEYWORD_SET),
-            Dialect::Dax => unreachable!(),
+            Dialect::Dax | Dialect::Kql => unreachable!(),
         };
         if functions.contains(upper.as_str()) && self.next_nonspace_is_paren() {
             return TokenKind::Function;

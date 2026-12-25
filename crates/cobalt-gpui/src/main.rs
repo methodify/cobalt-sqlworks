@@ -16,6 +16,7 @@ mod floats;
 mod fonts;
 mod graph;
 mod grid;
+mod highlight;
 mod host;
 mod keymap;
 mod kit;

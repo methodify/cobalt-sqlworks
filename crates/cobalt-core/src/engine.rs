@@ -20,6 +20,8 @@ pub enum EngineKind {
     Postgres,
     /// A bacpac file, read in place by the local engine.
     Bacpac,
+    /// Azure Data Explorer, a Fabric Eventhouse, or the Kusto emulator: KQL over HTTPS.
+    Kusto,
     Unknown,
 }
 
@@ -68,6 +70,7 @@ impl EngineKind {
             EngineKind::DuckDb => "DuckDB",
             EngineKind::Postgres => "PostgreSQL",
             EngineKind::Bacpac => "Bacpac",
+            EngineKind::Kusto => "Kusto",
             EngineKind::Unknown => "SQL Server (unknown edition)",
         }
     }
@@ -108,6 +111,8 @@ impl EngineKind {
             Sqlite => Capabilities { actual_plans: false, estimated_plans: true, procedures: false, functions: false, sequences: false, synonyms: false, table_types: false, triggers: true, schemas: false, transactions: true, read_only: false, multiple_databases: false, sql_login: false, temp_tables: true, system_databases: false, set_xact_abort: false, set_statistics: false },
             DuckDb => Capabilities { actual_plans: true, estimated_plans: true, procedures: false, functions: false, sequences: false, synonyms: false, table_types: false, triggers: false, schemas: true, transactions: true, read_only: false, multiple_databases: true, sql_login: false, temp_tables: true, system_databases: false, set_xact_abort: false, set_statistics: false },
             Bacpac => Capabilities { actual_plans: true, estimated_plans: true, procedures: true, functions: true, sequences: true, synonyms: true, table_types: false, triggers: false, schemas: true, transactions: false, read_only: true, multiple_databases: false, sql_login: false, temp_tables: false, system_databases: false, set_xact_abort: false, set_statistics: false },
+            // every request names its database, so a tab can move between them
+            Kusto => Capabilities { actual_plans: false, estimated_plans: false, procedures: false, functions: true, sequences: false, synonyms: false, table_types: false, triggers: false, schemas: false, transactions: false, read_only: false, multiple_databases: true, sql_login: false, temp_tables: false, system_databases: false, set_xact_abort: false, set_statistics: false },
             // one database per connection (the tree lists the others; a query tab stays on its own)
             Postgres => Capabilities { actual_plans: true, estimated_plans: true, procedures: true, functions: true, sequences: true, synonyms: false, table_types: false, triggers: false, schemas: true, transactions: true, read_only: false, multiple_databases: false, sql_login: true, temp_tables: true, system_databases: false, set_xact_abort: false, set_statistics: false },
         }
@@ -170,6 +175,7 @@ impl EngineInfo {
                 };
                 if yr.is_empty() { format!("SQL Server {}", self.version) } else { format!("SQL Server {yr}") }
             }
+            EngineKind::Kusto if self.edition.contains("Eventhouse") => "Eventhouse".into(),
             k => k.label().to_string(),
         }
     }

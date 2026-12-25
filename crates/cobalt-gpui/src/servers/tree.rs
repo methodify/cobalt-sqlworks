@@ -73,7 +73,7 @@ pub enum RowKind {
     Schema { profile: ProfileId, database: String, folder: Folder, schema: String, group: bool, forced: bool },
     Object { profile: ProfileId, obj: ObjectRef, expandable: bool },
     Sub { profile: ProfileId, obj: ObjectRef, sub: SubFolder },
-    Column { name: String },
+    Column { name: String, kql: bool },
     Key { name: String },
     Index { name: String },
     Parameter,
@@ -357,7 +357,7 @@ fn server(state: &AppState, p: &ConnectionProfile, depth: usize, active: Option<
         ph::FILE_SQL
     } else if p.engine == EngineFamily::Postgres {
         ph::HARD_DRIVES
-    } else if p.looks_like_fabric() || p.looks_like_azure() {
+    } else if p.engine == EngineFamily::Kusto || p.looks_like_fabric() || p.looks_like_azure() {
         ph::CLOUD
     } else {
         ph::HARD_DRIVES
@@ -406,6 +406,7 @@ fn database(state: &AppState, p: &ConnectionProfile, db: &DatabaseInfo, engine: 
         EngineFamily::DuckDb => EngineKind::DuckDb.capabilities(),
         EngineFamily::Postgres => EngineKind::Postgres.capabilities(),
         EngineFamily::Bacpac => EngineKind::Bacpac.capabilities(),
+        EngineFamily::Kusto => EngineKind::Kusto.capabilities(),
         EngineFamily::Tds => EngineKind::SqlServer.capabilities(),
     });
     let gbs = group_by_schema && caps.schemas;
@@ -417,7 +418,10 @@ fn database(state: &AppState, p: &ConnectionProfile, db: &DatabaseInfo, engine: 
         return;
     }
     let mut folders = vec![Folder::Tables, Folder::Views];
-    if caps.procedures || caps.functions {
+    let kusto = p.engine == EngineFamily::Kusto;
+    if kusto {
+        folders.extend([Folder::Synonyms, Folder::TableFunctions]);
+    } else if caps.procedures || caps.functions {
         folders.push(Folder::Programmability);
     }
     if caps.schemas {
@@ -438,7 +442,7 @@ fn database(state: &AppState, p: &ConnectionProfile, db: &DatabaseInfo, engine: 
             out.push(Row::new(RowKind::DbFilter { profile: p.id, database: db.name.clone() }, depth + 1, "", "Filter objects", "", &path));
         }
     }
-    let at = At { profile: p.id, database: &db.name, path: &path, gbs };
+    let at = At { profile: p.id, database: &db.name, path: &path, gbs, kusto };
     for f in folders {
         folder(dbn, &at, f, depth + 1, out);
     }
@@ -450,6 +454,19 @@ struct At<'a> {
     database: &'a str,
     path: &'a str,
     gbs: bool,
+    kusto: bool,
+}
+
+impl At<'_> {
+    /// Kusto has other names for what fills some of the folders.
+    fn label(&self, folder: Folder) -> &'static str {
+        match folder {
+            Folder::Views if self.kusto => "Materialized views",
+            Folder::Synonyms if self.kusto => "External tables",
+            Folder::TableFunctions if self.kusto => "Functions",
+            f => f.label(),
+        }
+    }
 }
 
 fn folder(dbn: &DbNode, at: &At<'_>, folder: Folder, depth: usize, out: &mut Vec<Row>) {
@@ -484,7 +501,7 @@ fn folder(dbn: &DbNode, at: &At<'_>, folder: Folder, depth: usize, out: &mut Vec
         Folder::Schemas => ph::FOLDERS,
         _ => ph::FOLDER_SIMPLE,
     };
-    let row = Row::new(RowKind::Folder { profile: at.profile, database: at.database.to_string(), folder }, depth, icon, folder.label(), "folder", at.path).tint(Tint::Warning).detail_opt(detail).open(expanded).loading(dbn.objects.is_loading());
+    let row = Row::new(RowKind::Folder { profile: at.profile, database: at.database.to_string(), folder }, depth, icon, at.label(folder), "folder", at.path).tint(Tint::Warning).detail_opt(detail).open(expanded).loading(dbn.objects.is_loading());
     let path = row.key.clone();
     out.push(row);
     if !expanded {
@@ -492,9 +509,9 @@ fn folder(dbn: &DbNode, at: &At<'_>, folder: Folder, depth: usize, out: &mut Vec
     }
     let filterable = !matches!(folder, Folder::Programmability | Folder::Schemas);
     if filterable && dbn.filter_open.contains(&folder) {
-        out.push(Row::new(RowKind::FolderFilter { profile: at.profile, database: at.database.to_string(), folder }, depth + 1, "", format!("Filter {}", folder.label().to_lowercase()), "", &path).a11y(format!("filter {}", folder.label().to_lowercase())));
+        out.push(Row::new(RowKind::FolderFilter { profile: at.profile, database: at.database.to_string(), folder }, depth + 1, "", format!("Filter {}", at.label(folder).to_lowercase()), "", &path).a11y(format!("filter {}", folder.label().to_lowercase())));
     }
-    let sub_at = At { profile: at.profile, database: at.database, path: &path, gbs: at.gbs };
+    let sub_at = At { profile: at.profile, database: at.database, path: &path, gbs: at.gbs, kusto: at.kusto };
     match folder {
         Folder::Programmability => {
             for sub in [Folder::Procedures, Folder::Functions] {
@@ -533,16 +550,26 @@ fn folder(dbn: &DbNode, at: &At<'_>, folder: Folder, depth: usize, out: &mut Vec
                     out.push(row);
                     if open {
                         for obj in items.iter().filter(|o| o.schema == schema) {
-                            object(dbn, at.profile, obj, depth + 2, &spath, out);
+                            object(dbn, at, obj, depth + 2, &spath, out);
                         }
                     }
                 }
             } else {
                 for obj in items {
-                    object(dbn, at.profile, obj, depth + 1, &path, out);
+                    object(dbn, at, obj, depth + 1, &path, out);
                 }
             }
         }
+    }
+}
+
+/// What Kusto calls an object.
+pub(super) fn kusto_label(kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::View => "Materialized view",
+        ObjectKind::Synonym => "External table",
+        ObjectKind::TableFunction => "Function",
+        k => k.label(),
     }
 }
 
@@ -578,11 +605,13 @@ pub fn icon_for_object(kind: ObjectKind) -> &'static str {
     }
 }
 
-fn object(dbn: &DbNode, profile: ProfileId, obj: &ObjectRef, depth: usize, parent: &str, out: &mut Vec<Row>) {
+fn object(dbn: &DbNode, at: &At<'_>, obj: &ObjectRef, depth: usize, parent: &str, out: &mut Vec<Row>) {
     let oid = obj.object_id.unwrap_or(0);
-    let can_open = expandable(obj.kind);
+    let profile = at.profile;
+    // an external table has columns; a synonym doesn't
+    let can_open = expandable(obj.kind) || at.kusto && obj.kind == ObjectKind::Synonym;
     let expanded = dbn.expanded_objects.contains(&oid);
-    let mut row = Row::new(RowKind::Object { profile, obj: obj.clone(), expandable: can_open }, depth, icon_for_object(obj.kind), obj.qualified(), obj.kind.label(), parent);
+    let mut row = Row::new(RowKind::Object { profile, obj: obj.clone(), expandable: can_open }, depth, icon_for_object(obj.kind), obj.qualified(), if at.kusto { kusto_label(obj.kind) } else { obj.kind.label() }, parent);
     if can_open {
         row.expanded = Some(expanded);
     }
@@ -592,6 +621,7 @@ fn object(dbn: &DbNode, profile: ProfileId, obj: &ObjectRef, depth: usize, paren
         return;
     }
     let subs: &[SubFolder] = match obj.kind {
+        _ if at.kusto && obj.kind != ObjectKind::TableFunction => &[SubFolder::Columns],
         ObjectKind::Table => &[SubFolder::Columns, SubFolder::Keys, SubFolder::Indexes],
         ObjectKind::View | ObjectKind::TableType => &[SubFolder::Columns],
         ObjectKind::Procedure | ObjectKind::ScalarFunction | ObjectKind::TableFunction => &[SubFolder::Parameters],
@@ -616,9 +646,9 @@ fn object(dbn: &DbNode, profile: ProfileId, obj: &ObjectRef, depth: usize, paren
             SubFolder::Columns => match dbn.columns.get(&oid) {
                 Some(Loadable::Loaded(cols)) => {
                     for c in cols {
-                        let detail = format!("{}{}{}", c.sql_type, if c.nullable { ", null" } else { ", not null" }, if c.is_identity { ", identity" } else if c.is_computed { ", computed" } else { "" });
+                        let detail = if at.kusto { cobalt_sql::kql::type_name(&c.sql_type) } else { format!("{}{}{}", c.sql_type, if c.nullable { ", null" } else { ", not null" }, if c.is_identity { ", identity" } else if c.is_computed { ", computed" } else { "" }) };
                         let (icon, tint) = if c.in_primary_key { (ph::KEY, Tint::Warning) } else { (ph::COLUMNS, Tint::Muted) };
-                        out.push(Row::new(RowKind::Column { name: c.name.clone() }, d, icon, c.name.clone(), "column", &spath).tint(tint).detail(detail));
+                        out.push(Row::new(RowKind::Column { name: c.name.clone(), kql: at.kusto }, d, icon, c.name.clone(), "column", &spath).tint(tint).detail(detail));
                     }
                 }
                 Some(Loadable::Failed(e)) => {
@@ -662,7 +692,7 @@ fn object(dbn: &DbNode, profile: ProfileId, obj: &ObjectRef, depth: usize, paren
             SubFolder::Parameters => {
                 if let Some(Loadable::Loaded(params)) = dbn.parameters.get(&oid) {
                     for prm in params {
-                        let detail = format!("{}{}", prm.sql_type, if prm.is_output { ", output" } else { "" });
+                        let detail = if at.kusto { cobalt_sql::kql::type_name(&prm.sql_type) } else { format!("{}{}", prm.sql_type, if prm.is_output { ", output" } else { "" }) };
                         out.push(Row::new(RowKind::Parameter, d, ph::AT, prm.name.clone(), "parameter", &spath).detail(detail));
                     }
                 }
@@ -780,7 +810,7 @@ pub fn double_click(kind: &RowKind) -> Option<TreeAction> {
             ObjectKind::Procedure => script(*profile, obj.clone(), ScriptKind::Execute),
             _ => script(*profile, obj.clone(), ScriptKind::Create),
         },
-        RowKind::Column { name } => TreeAction::InsertIntoEditor(quote_ident(name)),
+        RowKind::Column { name, kql } => TreeAction::InsertIntoEditor(if *kql { cobalt_sql::kql::quote_name(name) } else { quote_ident(name) }),
         RowKind::Model(m) => return model::double_click(m).map(TreeAction::Model),
         _ => return None,
     })

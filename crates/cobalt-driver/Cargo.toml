@@ -38,6 +38,7 @@ tokio-postgres.workspace = true
 postgres-native-tls.workspace = true
 native-tls.workspace = true
 bytes = "1"
+reqwest.workspace = true
 russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 
 # LocalDB: its API library is found through the registry and loaded at run time

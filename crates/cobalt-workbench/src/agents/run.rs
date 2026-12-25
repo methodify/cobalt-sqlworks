@@ -81,7 +81,7 @@ pub(crate) fn session_profile(p: &ConnectionProfile, database: Option<&str>) -> 
 /// A session for `database`: the one there is, or a new one.
 async fn session(inner: &Inner, a: &Allowed, database: Option<&str>, had: Option<Live>) -> Result<Live, String> {
     if let Some(mut l) = had {
-        if l.database.as_deref() == database && l.conn.is_usable() {
+        if l.database.as_deref() == database && l.conn.is_usable() && !l.conn.needs_reconnect() {
             if l.last_used.elapsed() < PING_AFTER {
                 return Ok(l);
             }
@@ -292,6 +292,8 @@ pub(crate) async fn read(live: &mut Live, sql: &str, plan: PlanMode, limits: &Li
     let engine = live.conn.engine().kind;
     let (before, after) = match engine {
         EngineKind::Sqlite | EngineKind::DuckDb => (None, None),
+        // no transactions; the session's requests are marked read-only, which the cluster enforces
+        EngineKind::Kusto => (None, None),
         EngineKind::Postgres => (Some("BEGIN READ ONLY"), Some("ROLLBACK")),
         // showplan compiles the query and runs nothing
         _ if plan == PlanMode::Estimated => (None, None),
