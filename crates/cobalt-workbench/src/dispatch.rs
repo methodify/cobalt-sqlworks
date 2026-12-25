@@ -391,6 +391,10 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
                     crate::sparkq::parse(state, cx, i);
                     return Dispatched::Done;
                 }
+                if !t.can_parse() {
+                    cx.toast(ToastKind::Info, "Parse works on SQL Server connections.");
+                    return Dispatched::Done;
+                }
                 let script = format!("SET PARSEONLY ON;\n{}\nSET PARSEONLY OFF;", t.text);
                 if t.conn.is_connected() {
                     let opts = t.exec.clone();

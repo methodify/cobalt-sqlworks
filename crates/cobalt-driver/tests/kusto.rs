@@ -23,6 +23,16 @@ struct Got {
     cancelled: bool,
 }
 
+#[tokio::test]
+async fn a_plan_request_runs_nothing() {
+    let (at, seen) = stand_in().await;
+    let mut c = connect(&at, |_| {}).await.unwrap();
+    let n = seen.csl().len();
+    let opts = ExecOptions { plan: PlanMode::Estimated, ..Default::default() };
+    assert!(c.execute(".drop table T", &opts).await.is_err());
+    assert_eq!(seen.csl().len(), n);
+}
+
 async fn run(c: &mut dyn Connection, kql: &str) -> Got {
     run_with(c, kql, &ExecOptions::default()).await
 }

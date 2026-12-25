@@ -48,7 +48,7 @@ inside a string or a bracket don't count.
 | KQL type | In the grid |
 |---|---|
 | `bool`, `int`, `long`, `real`, `guid` | the same type |
-| `datetime` | date and time with seven decimals (UTC) |
+| `datetime` | date and time to the microsecond (UTC); Kusto keeps one more digit |
 | `decimal`, `timespan` | text, with every digit the cluster sent |
 | `dynamic` | JSON |
 | `string` | text |
@@ -75,7 +75,8 @@ operators; where it can't tell, it offers the table's columns. The same lexer co
   queries are SQL. Explore works over a result, as for any connection.
 - **Format and Uppercase keywords** leave KQL alone.
 - **`render`** runs, and the rows show in the grid, but the chart isn't drawn from it.
-- **Plans** aren't shown.
+- **Plans and Parse** are off: the buttons are dimmed, and the driver refuses a plan request. A script
+  sent to be checked must never run.
 
 To hide the engine, turn off **Settings > Advanced > Features > Kusto connections**. A connection you
 already have keeps working.

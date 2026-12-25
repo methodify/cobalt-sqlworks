@@ -77,6 +77,12 @@ check "Rows show before the query ends" "$(st "print(r['state'], [s['rows'] for 
 A cancel >/dev/null; ran
 check "Cancel stops it on the cluster too" "$(st "print(r['state'])") $(asked "len(d['stopped'])")" "cancelled 1"
 
+# Parse and Est. plan promise not to run the script, so they send nothing
+text ".drop table orders"; n=$(asked "len(d['seen'])")
+key '{"key":"L","ctrl":true}'; key '{"key":"P","shift":true,"alt":true}'; sleep 1
+A command --args '{"id":"query.parse"}' >/dev/null; A command --args '{"id":"query.estimated_plan"}' >/dev/null; sleep 1
+check "Est. plan and Parse send nothing" "$(asked "len(d['seen']) - $n")" 0
+
 # ---- write
 text ""
 key '{"key":"Home","ctrl":true}'

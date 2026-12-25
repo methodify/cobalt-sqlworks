@@ -2504,6 +2504,10 @@ pub fn run_sql(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
     if t.is_running() {
         return;
     }
+    if mode == RunMode::EstimatedPlan && !t.has_estimated_plans() {
+        cx.toast(ToastKind::Info, "This connection can't show an estimated plan.");
+        return;
+    }
     t.last_run_mode = Some(mode);
     // Edit Data runs its own text (the save script, then the query again) in place of the editor's
     let overridden = t.script_override.is_some();

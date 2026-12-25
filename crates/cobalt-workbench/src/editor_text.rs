@@ -168,6 +168,17 @@ pub fn selected_script(tab: &EditorTab) -> Option<(String, u32)> {
 
 impl EditorTab {
     /// The language of the tab's text.
+    /// Whether the tab's engine can plan a query without running it.
+    pub fn has_estimated_plans(&self) -> bool {
+        self.syntax() != Syntax::Kql && self.conn.capabilities().map(|c| c.estimated_plans).unwrap_or(true)
+    }
+
+    /// Whether **Parse** can check the tab's script: `SET PARSEONLY` is SQL Server's. Another engine
+    /// would refuse it, or skip it and run the script.
+    pub fn can_parse(&self) -> bool {
+        self.spark.is_some() || self.syntax() == Syntax::Sql
+    }
+
     pub fn syntax(&self) -> Syntax {
         if self.spark.is_some() {
             Syntax::SparkSql

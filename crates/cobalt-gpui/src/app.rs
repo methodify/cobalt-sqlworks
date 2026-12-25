@@ -1678,11 +1678,12 @@ impl CobaltView {
             }
             let actual_supported = t.conn.capabilities().map(|c| c.actual_plans).unwrap_or(true);
             let actual = t.actual_plan && actual_supported;
+            let (estimated, parse) = (t.has_estimated_plans(), t.can_parse());
             bar = bar
                 .child(div().w(px(1.)).h(px(18.)).bg(theme.border))
-                .child(self.tool("est-plan", ph::TREE_STRUCTURE, "Est. plan", "Display estimated execution plan (Ctrl+L)", !running, Command::EstimatedPlan, cx))
+                .child(self.tool("est-plan", ph::TREE_STRUCTURE, "Est. plan", if estimated { "Display estimated execution plan (Ctrl+L)" } else { "This engine does not support estimated execution plans" }, !running && estimated, Command::EstimatedPlan, cx))
                 .child(self.tool("actual-plan", if actual { ph::CHECK_SQUARE } else { ph::SQUARE }, "Actual plan", if actual_supported { "Include actual execution plan (Ctrl+M)" } else { "This engine does not support actual execution plans" }, !running && actual_supported, Command::ToggleActualPlan, cx))
-                .child(self.tool("parse", ph::CHECK, "Parse", "Parse (Shift+Alt+P)", !running && connected, Command::ParseQuery, cx));
+                .child(self.tool("parse", ph::CHECK, "Parse", if parse { "Parse (Shift+Alt+P)" } else { "Parse works on SQL Server connections" }, !running && connected && parse, Command::ParseQuery, cx));
         }
         let t = &self.wb.state.tabs[i];
         if t.tabular.is_none() {

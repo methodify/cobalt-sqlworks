@@ -766,6 +766,10 @@ impl Connection for KustoConnection {
     }
 
     async fn execute<'a>(&'a mut self, sql: &str, opts: &ExecOptions) -> Result<QueryStream<'a>> {
+        // a plan is asked for to not run the script, so running it is no answer
+        if opts.plan == PlanMode::Estimated {
+            return Err(DriverError::Unsupported("estimated plans for Kusto"));
+        }
         let (tx, rx) = mpsc::channel::<StreamItem>(4);
         self.cancel.reset();
         // its own flags for each run: one that is still winding down must not see the next one's
