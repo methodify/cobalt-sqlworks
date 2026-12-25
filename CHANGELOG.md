@@ -28,6 +28,7 @@
 - **Fixed: dacpacs from a database whose default filegroup is not `PRIMARY`.** Cobalt read their
   tables and indexes as being on `PRIMARY`, so a publish could plan moves that weren't needed. A
   package that Cobalt extracts now also says when an index is on `PRIMARY` and its table is not.
+  Publishing to such a database puts on `PRIMARY` what the package has there.
 
 ## 0.19.4 — 2026-12-23
 

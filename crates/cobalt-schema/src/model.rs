@@ -117,6 +117,12 @@ pub enum Length {
     Of(u16),
 }
 
+/// Some of a table's columns have large values, by their own type or by the one it stands for.
+pub(crate) fn has_large(columns: &[Column], aliases: &[AliasType]) -> bool {
+    let base = |t: &DataType| t.schema.as_ref().and_then(|s| aliases.iter().find(|a| a.name.schema == *s && a.name.name == t.name)).map(|a| &a.base);
+    columns.iter().any(|c| c.computed.is_none() && base(&c.data_type).unwrap_or(&c.data_type).is_large())
+}
+
 impl DataType {
     /// Its values can be kept apart from the row, in the table's filegroup for large values.
     pub(crate) fn is_large(&self) -> bool {

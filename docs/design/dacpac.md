@@ -82,7 +82,8 @@ go on by themselves.
 
 A file names no filegroup for a table on the default one, or for an index that is where its table is.
 The model has every place, and `None` is `PRIMARY`: `places` in `dac.rs` fills in the rest, and the
-writer names `PRIMARY` for an index whose table is elsewhere.
+writer names `PRIMARY` for an index whose table is elsewhere. When the target has filegroups of its
+own, one of them can be its default, so the publish script names `PRIMARY` everywhere.
 
 Not checked yet:
 

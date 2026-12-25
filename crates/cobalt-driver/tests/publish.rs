@@ -228,6 +228,47 @@ async fn sqlpackage_another_default_filegroup() {
     drop_database(name).await;
 }
 
+/// The server puts what names no filegroup on the default one, so the script names `PRIMARY` too.
+#[tokio::test(flavor = "multi_thread")]
+async fn primary_when_the_default_is_another() {
+    if !on("COBALT_TEST_MSSQL") {
+        return;
+    }
+    let (from, to) = ("cobalt_publish_primary_from", "cobalt_publish_primary_to");
+    let source = "
+        create type dbo.long_text from varchar(max);
+        go
+        create table dbo.small_heap (a int);
+        create table dbo.large_heap (a int, t nvarchar(max));
+        create table dbo.alias_heap (a int, t dbo.long_text);
+        create table dbo.keyed (a int not null constraint pk primary key, b int constraint u unique, x xml);
+        create table dbo.nonclustered_key (a int not null constraint pk_n primary key nonclustered, b int);
+        create table dbo.columnstore (a int, index c clustered columnstore);
+        create table dbo.there (a int not null, b int);
+        create clustered index i_there on dbo.there (a);
+        create index i_new on dbo.there (b);
+        create index i_b on dbo.keyed (b);
+        go
+        create view dbo.v with schemabinding as select a, b from dbo.keyed;
+        go
+        create unique clustered index iv on dbo.v (a);
+        create index iv2 on dbo.v (b);";
+    new_database(from, source).await;
+    // only the filegroup, and one table that is there already
+    let (filegroup, _) = include_str!("../../cobalt-schema/tests/fixtures/filegroups.sql").split_once("create type").unwrap();
+    new_database(to, &format!("{filegroup}\ncreate table dbo.there (a int not null, b int) on [PRIMARY];\ncreate clustered index i_there on dbo.there (a) on [PRIMARY];")).await;
+    let wanted = through_a_package(&read(from).await.schema);
+    publish(&wanted, to, ALL).await;
+    let made = read(to).await.schema;
+    let mut differences = wanted.differences(&made);
+    differences.retain(|d| !d.starts_with("filegroups[DATA]"));
+    assert!(differences.is_empty(), "{differences:#?}");
+    let again = plan(&wanted, &made, Platform::SqlServer(16), ALL);
+    assert!(again.is_empty() && again.notes.is_empty(), "{:#?} {:#?}", again.all().collect::<Vec<_>>(), again.notes);
+    drop_database(from).await;
+    drop_database(to).await;
+}
+
 const OLD: &str = include_str!("publish/old.sql");
 const NEW: &str = include_str!("publish/new.sql");
 

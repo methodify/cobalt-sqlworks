@@ -201,8 +201,33 @@ pub fn plan(source: &Schema, target: &Schema, platform: Platform, choices: Choic
         out.blocked = Some(why);
         return out;
     }
-    let desired = desired(source, target, platform, choices, &mut out);
+    let mut desired = desired(source, target, platform, choices, &mut out);
+    if target.filegroups.iter().any(|g| !g.memory_optimized) {
+        let mut target = target.clone();
+        name_primary(&mut desired);
+        name_primary(&mut target);
+        return Planner::new(&desired, &target, out).run();
+    }
     Planner::new(&desired, target, out).run()
+}
+
+/// Say `PRIMARY` where the model leaves it out. In a database with other filegroups, one of those can
+/// be the default, and that is where the server puts what names none.
+fn name_primary(s: &mut Schema) {
+    let primary = |p: &mut Option<Place>| {
+        p.get_or_insert_with(|| Place::Filegroup(sql::PRIMARY.into()));
+    };
+    for t in s.tables.iter_mut().filter(|t| t.memory.is_none()) {
+        if has_large(&t.columns, &s.alias_types) {
+            t.text_filegroup.get_or_insert_with(|| sql::PRIMARY.into());
+        }
+        let mut indexes: Vec<&mut Index> = t.primary_key.iter_mut().chain(&mut t.uniques).chain(&mut t.indexes).collect();
+        if !indexes.iter().any(|i| i.is_clustered()) {
+            primary(&mut t.place);
+        }
+        indexes.iter_mut().for_each(|i| primary(&mut i.place));
+    }
+    s.view_indexes.iter_mut().for_each(|i| primary(&mut i.index.place));
 }
 
 /// Names that differ only in case are one name to most databases, and two here.

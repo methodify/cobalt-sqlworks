@@ -776,18 +776,13 @@ impl Builder {
 /// database's default one, and an index is where its table is. In the model, `None` is `PRIMARY`.
 fn places(schema: &mut Schema, default: Option<String>) {
     let default = default.unwrap_or_else(|| PRIMARY.into());
-    let aliases: HashMap<Name, DataType> = schema.alias_types.iter().map(|a| (a.name.clone(), a.base.clone())).collect();
-    let large = |c: &Column| {
-        let own = c.data_type.schema.as_ref().and_then(|s| aliases.get(&Name::new(s.clone(), c.data_type.name.clone())));
-        c.computed.is_none() && own.unwrap_or(&c.data_type).is_large()
-    };
     for t in schema.tables.iter_mut().filter(|t| t.memory.is_none()) {
         // the clustered index takes the table's place before anything is filled in
         t.settle();
         let mut indexes: Vec<&mut Index> = t.primary_key.iter_mut().chain(&mut t.uniques).chain(&mut t.indexes).collect();
         let home = if indexes.iter().any(|i| i.is_clustered()) { None } else { Some(t.place.get_or_insert_with(|| Place::Filegroup(default.clone())).clone()) };
         fill(&mut indexes, home, &default);
-        if t.text_filegroup.is_none() && t.columns.iter().any(large) {
+        if t.text_filegroup.is_none() && has_large(&t.columns, &schema.alias_types) {
             t.text_filegroup = Some(default.clone());
         }
     }
