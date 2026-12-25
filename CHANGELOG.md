@@ -23,6 +23,8 @@
 - **Fixed: LocalDB connects.** In 0.19.4, connecting to LocalDB failed with "No process is on the
   other end of the pipe". LocalDB doesn't support encryption, and Cobalt now connects without it.
   The connection stays on your computer.
+- **Fixed: assigning a variable no longer counts as a row affected.** On SQL Server, `SET @i += 1` and
+  `SELECT @i = 5` added "(1 row affected)" to **Messages** and to the total in the status bar.
 
 ## 0.19.4 — 2026-12-23
 

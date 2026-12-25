@@ -754,3 +754,41 @@ async fn t16_named_values() {
     assert!(conn.sample_named_values(&orders, "customer_id", &gone, 3, 10_000).await.is_err());
     assert_eq!(conn.sample_values(&orders, "customer_id", 100, 10_000).await.unwrap().len(), 5);
 }
+
+/// `sqlcmd` prints a count for the statements that change rows, and nothing for `SET`, `SELECT @x = …`, or
+/// `FETCH … INTO`, though the server sends a count for them as well.
+#[tokio::test]
+async fn assignments_report_no_rows_affected() {
+    require_server!();
+    let mut conn = connect().await;
+    let sql = "
+        declare @i int = 0, @n int;
+        print 'set'; set @i += 1;
+        print 'select assign'; select @i = 5;
+        print 'select assign from a table'; select @n = object_id from sys.objects;
+        print 'loop'; while @i < 8 set @i += 1;
+        print 'insert'; create table #t (a int); insert #t values (1), (2);
+        print 'insert select'; insert #t select 5;
+        print 'update'; update #t set a = 3;
+        print 'update assign'; update #t set @i = a = 3;
+        print 'update none'; update #t set a = 3 where 1 = 0;
+        print 'merge'; merge #t as t using (select 3 a) s on t.a = s.a when matched then update set a = 4;
+        print 'delete'; delete #t;
+        print 'select'; select 1 as x;
+        print 'select into'; select 1 as x into #u;
+        print 'exec'; exec ('declare @q int; set @q = 1; select @q = 2; insert #t values (9)');
+        print 'if exists'; if exists (select 1 from #t) set @i = 0;
+        print 'cursor'; declare c cursor local for select a from #t; open c; fetch next from c into @i; close c;
+        print 'output'; insert #t output inserted.a values (7), (8);
+        print 'end';";
+    let items = run(&mut *conn, sql, &ExecOptions::default()).await;
+    #[rustfmt::skip]
+    let expected = [
+        "M:set", "M:select assign", "M:select assign from a table", "M:loop",
+        "M:insert", "RA:2", "M:insert select", "RA:1", "M:update", "RA:3", "M:update assign", "RA:3",
+        "M:update none", "RA:0", "M:merge", "RA:3", "M:delete", "RA:3",
+        "M:select", "RS:1", "M:select into", "RA:1", "M:exec", "RA:1", "M:if exists", "M:cursor",
+        "M:output", "RS:2", "M:end", "DONE",
+    ];
+    assert_eq!(shape(&items), expected);
+}

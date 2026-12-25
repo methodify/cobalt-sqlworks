@@ -49,6 +49,9 @@ pub struct CancelSignal {
     notify: Notify,
 }
 
+/// The command in a DONE token for a SELECT, and for assigning a variable.
+const CMD_SELECT: u16 = 0xC1;
+
 impl CancelSignal {
     pub fn trigger(&self) {
         self.requested.store(true, Ordering::SeqCst);
@@ -341,7 +344,9 @@ impl<'a> Run<'a> {
         }
         // DONEPROC only summarises the procedure call; the statements inside reported their
         // own DONEINPROC counts (unless NOCOUNT). Report counts only when DONE_COUNT is set.
-        if !is_proc && done.has_count() {
+        // A SELECT without a result set is an assignment (`SET @i += 1`, `SELECT @i = …`): the server
+        // counts it, and sqlcmd shows nothing for it. SELECT INTO has a command of its own (0xC2).
+        if !is_proc && done.has_count() && done.cur_cmd() != CMD_SELECT {
             self.pending.push_back(StreamItem::RowsAffected(done.rows()));
         }
     }
