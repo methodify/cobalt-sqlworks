@@ -210,7 +210,8 @@ mod imp {
         pub async fn accept(&mut self) -> io::Result<ServerStream> {
             loop {
                 let (s, _) = self.inner.accept().await?;
-                if s.peer_cred()?.uid() == me() {
+                // no answer when the other end has gone already
+                if s.peer_cred().is_ok_and(|c| c.uid() == me()) {
                     return Ok(s);
                 }
             }
@@ -247,9 +248,12 @@ mod tests {
         let mut l = Listener::bind(&address).unwrap();
         assert!(Listener::bind(&address).is_err(), "the name is taken");
         let server = tokio::spawn(async move {
-            for _ in 0..3 {
+            let mut answered = 0;
+            while answered < 3 {
                 let mut s = BufReader::new(l.accept().await.unwrap());
-                let h: Hello = wire::read(&mut s).await.unwrap().unwrap();
+                // on Unix, the second `bind` above looked whether anyone listens, and said nothing
+                let Some(h) = wire::read::<Hello, _>(&mut s).await.unwrap() else { continue };
+                answered += 1;
                 wire::write(s.get_mut(), &Reply { ok: true, text: h.agent }).await.unwrap();
                 // the client reads before the pipe goes away
                 assert_eq!(wire::read::<Hello, _>(&mut s).await.ok().flatten(), None);
