@@ -37,15 +37,26 @@ fn platform() -> Platform {
     if azure().is_some() { Platform::AzureSql } else { Platform::SqlServer(16) }
 }
 
+/// The server's address, with a user and password.
+fn server() -> (String, String, String) {
+    azure().unwrap_or_else(|| ("localhost,1433".into(), "sa".into(), std::env::var("COBALT_TEST_MSSQL_PASSWORD").unwrap_or_else(|_| "Cobalt!Dev2026pw".into())))
+}
+
 async fn connect(database: &str) -> Box<dyn Connection> {
     let local = azure().is_none();
-    let (server, user, password) =
-        azure().unwrap_or_else(|| ("localhost,1433".into(), "sa".into(), std::env::var("COBALT_TEST_MSSQL_PASSWORD").unwrap_or_else(|_| "Cobalt!Dev2026pw".into())));
+    let (server, user, password) = server();
     let mut p = ConnectionProfile::new(server, AuthMethod::SqlLogin { user: user.clone(), password: None });
     p.database = Some(database.into());
     p.options.trust_server_certificate = local;
     let creds = ResolvedCredentials::SqlLogin { user, password: Secret::new(password) };
-    MssqlDriver::new().connect(&p, &creds, ConnectionRole::Query).await.expect("connect")
+    for _ in 0..12 {
+        match MssqlDriver::new().connect(&p, &creds, ConnectionRole::Query).await {
+            // Azure SQL can take a while to open a database it has just made
+            Err(e) if !local && e.to_string().contains("Cannot open database") => tokio::time::sleep(std::time::Duration::from_secs(5)).await,
+            r => return r.expect("connect"),
+        }
+    }
+    panic!("{database} doesn't open");
 }
 
 /// Every batch of a script, one after the other, as a query tab runs them. The errors, with the
@@ -179,16 +190,16 @@ async fn agrees(database: &str, expected: &[&str]) {
         eprintln!("skipped (set COBALT_SQLPACKAGE)");
         return;
     }
-    let password = std::env::var("COBALT_TEST_MSSQL_PASSWORD").unwrap_or_else(|_| "Cobalt!Dev2026pw".into());
+    let (address, user, password) = server();
     let folder = tempfile::tempdir().unwrap();
     let path = |n: &str| folder.path().join(n).display().to_string();
     let server = |side: &str| {
         vec![
-            format!("/{side}ServerName:localhost,1433"),
+            format!("/{side}ServerName:{address}"),
             format!("/{side}DatabaseName:{database}"),
-            format!("/{side}User:sa"),
+            format!("/{side}User:{user}"),
             format!("/{side}Password:{password}"),
-            format!("/{side}TrustServerCertificate:True"),
+            format!("/{side}TrustServerCertificate:{}", azure().is_none()),
         ]
     };
     let live = read(database).await.schema;
@@ -198,7 +209,16 @@ async fn agrees(database: &str, expected: &[&str]) {
     report.extend(server("Target"));
     let mut extract = vec!["/Action:Extract".into(), format!("/TargetFile:{}", path("theirs.dacpac")), "/p:VerifyExtraction=False".into(), "/p:IgnorePermissions=False".into()];
     extract.extend(server("Source"));
-    tokio::join!(sqlpackage(report), sqlpackage(extract));
+    if azure().is_some() {
+        // a small database there is too slow for both at once
+        for a in [&mut report, &mut extract] {
+            a.push("/p:CommandTimeout=300".into());
+        }
+        sqlpackage(report).await;
+        sqlpackage(extract).await;
+    } else {
+        tokio::join!(sqlpackage(report), sqlpackage(extract));
+    }
     let report = std::fs::read_to_string(path("report.xml")).unwrap();
     let found: Vec<&str> = report.split("<Item Value=\"").skip(1).filter_map(|s| s.split('"').next()).collect();
     let theirs = dac::read_package(std::fs::File::open(path("theirs.dacpac")).unwrap()).unwrap();
@@ -229,14 +249,15 @@ async fn sqlpackage_the_warehouse() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sqlpackage_adventure_works() {
-    agrees("cobalt_awlt", &["[PRIMARY].[MS_Description]"]).await;
+    // Azure's own copy of the sample has no description on the filegroup
+    agrees("cobalt_awlt", if azure().is_some() { &[] } else { &["[PRIMARY].[MS_Description]"] }).await;
 }
 
 /// The default filegroup is not `PRIMARY`: what each tool leaves out of its file, the other reads as
 /// it was meant.
 #[tokio::test(flavor = "multi_thread")]
 async fn sqlpackage_another_default_filegroup() {
-    if !on("COBALT_TEST_MSSQL") {
+    if !on("COBALT_TEST_MSSQL") || azure().is_some() {
         return;
     }
     let name = "cobalt_publish_filegroups";
@@ -249,7 +270,7 @@ async fn sqlpackage_another_default_filegroup() {
 /// The server puts what names no filegroup on the default one, so the script names `PRIMARY` too.
 #[tokio::test(flavor = "multi_thread")]
 async fn primary_when_the_default_is_another() {
-    if !on("COBALT_TEST_MSSQL") {
+    if !on("COBALT_TEST_MSSQL") || azure().is_some() {
         return;
     }
     let (from, to) = ("cobalt_publish_primary_from", "cobalt_publish_primary_to");

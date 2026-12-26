@@ -572,6 +572,8 @@ async fn run_script(
 pub async fn meta_actor(profile: ConnectionProfile, creds: ResolvedCredentials, mut rx: mpsc::UnboundedReceiver<MetaMsg>, shared: Shared) {
     let mut creds = creds;
     let mut conn: Option<Box<dyn Connection>> = None;
+    // where a session reaches one database only, a session on the last other one that was asked about
+    let mut other: Option<Box<dyn Connection>> = None;
     let mut last_used = Instant::now();
     while let Some(msg) = rx.recv().await {
         match msg {
@@ -607,7 +609,19 @@ pub async fn meta_actor(profile: ConnectionProfile, creds: ResolvedCredentials, 
                             }
                         }
                     }
-                    let c = conn.as_mut().unwrap();
+                    let mut c = conn.as_mut().unwrap();
+                    let elsewhere = kind.database().filter(|db| !db.is_empty() && c.engine().kind.one_database_per_session() && !db.eq_ignore_ascii_case(c.current_database()));
+                    if let Some(db) = elsewhere {
+                        let ready = other.as_ref().is_some_and(|o| o.is_usable() && !o.needs_reconnect() && o.current_database().eq_ignore_ascii_case(db) && last_used.elapsed() < idle_ping_after());
+                        if !ready {
+                            other = None;
+                            match open(&shared, &profile, &creds, Some(db), ConnectionRole::Metadata).await {
+                                Ok(o) => other = Some(o),
+                                Err(e) => break Err(e.to_string()),
+                            }
+                        }
+                        c = other.as_mut().unwrap();
+                    }
                     let step = diag::step("browse");
                     step.word("what", kind.what()).word("engine", c.engine().kind.label());
                     let served = serve(c.as_mut(), kind.clone()).await;
@@ -628,6 +642,7 @@ pub async fn meta_actor(profile: ConnectionProfile, creds: ResolvedCredentials, 
                             tracing::info!(profile = %profile.id, "metadata connection lost ({why}); reopening once");
                             reopened = true;
                             conn = None;
+                            other = None;
                         }
                         r => break r.map_err(|e| e.to_string()),
                     }
@@ -641,7 +656,7 @@ pub async fn meta_actor(profile: ConnectionProfile, creds: ResolvedCredentials, 
             }
         }
     }
-    if let Some(mut c) = conn {
+    for mut c in conn.into_iter().chain(other) {
         let _ = c.close().await;
     }
 }

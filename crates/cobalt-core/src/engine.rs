@@ -26,6 +26,11 @@ pub enum EngineKind {
 }
 
 impl EngineKind {
+    /// A session reaches one database only: neither `USE` nor a three-part name leads to another.
+    pub fn one_database_per_session(self) -> bool {
+        matches!(self, EngineKind::AzureSqlDb | EngineKind::FabricSqlDb | EngineKind::SynapseDedicated)
+    }
+
     /// Map `SERVERPROPERTY('EngineEdition')` + host heuristics.
     /// 1 Personal, 2 Standard, 3 Enterprise, 4 Express, 5 Azure SQL DB, 6 Synapse dedicated,
     /// 8 Azure SQL MI, 9 SQL Edge, 11 Synapse serverless (also Fabric SQL endpoint / Warehouse report 11 or 5).

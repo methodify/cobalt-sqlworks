@@ -103,6 +103,23 @@ pub enum MetadataRequest {
 }
 
 impl MetadataRequest {
+    /// The database it asks about.
+    pub fn database(&self) -> Option<&str> {
+        match self {
+            Self::Probe | Self::ListDatabases => None,
+            Self::ListObjects { database } | Self::LoadCatalog { database, .. } | Self::ReadSchema { database } | Self::StoredPlans { database, .. } => Some(database),
+            Self::ListColumns { obj }
+            | Self::ListParameters { obj }
+            | Self::ListIndexes { obj }
+            | Self::ListKeys { obj }
+            | Self::Script { obj, .. }
+            | Self::TableStats { obj }
+            | Self::DistinctValues { obj, .. }
+            | Self::SampleValues { obj, .. }
+            | Self::TableLinks { obj } => Some(&obj.database),
+        }
+    }
+
     /// For the diagnostics.
     pub fn what(&self) -> &'static str {
         match self {

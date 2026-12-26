@@ -3,12 +3,16 @@
 # their rows, a database with Query Store off, and the switch.
 # It uses the database cobalt_querystore (tests/seed_query_store.sql) and makes it when it isn't
 # there or is older than 20 hours. That takes up to a minute, for a second interval.
+# On Azure SQL: set COBALT_TEST_AZURE_SQL, _USER, and _PASSWORD, and make cobalt_querystore there
+# first with the seed's script (without its CREATE DATABASE and USE).
 # Start a test copy first: bash scripts/uia/fresh.sh
 # Usage: COBALT_PASSWORD=… bash scripts/gpui-querystore.sh
 set -u
 cd "$(dirname "$0")/.."
 pipe="${COBALT_PIPE:-cobalt.test}"
-pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
+azure="${COBALT_TEST_AZURE_SQL:-}"
+pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"; profile=local
+[ -n "$azure" ] && { pw="$COBALT_TEST_AZURE_PASSWORD"; profile=azure-check; }
 pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 fails=0
 
@@ -27,7 +31,7 @@ click() { # selector, action
 }
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi; }
 connect() { # database
-  A connect --args "{\"profile\":\"local\",\"database\":\"$1\"}" >/dev/null
+  A connect --args "{\"profile\":\"$profile\",\"database\":\"$1\"}" >/dev/null
   for _ in $(seq 40); do
     sleep 0.3
     [ "$(tab 'd["dialog"]')" = password ] && A password --args "$(python -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))' "$pw")" >/dev/null
@@ -44,13 +48,17 @@ menu() { click "name=database: $1" rclick; uia wait "name=Copy name" 5000 >/dev/
 escape() { A press --args '{"key":"Escape"}' >/dev/null; sleep 0.3; }
 shown() { for _ in $(seq 40); do [ "$(tab '"plan" in t["title"]')" = True ] && break; sleep 0.25; done; sleep 0.5; }
 
+[ -n "$azure" ] && A add_profile --args "{\"name\":\"$profile\",\"server\":\"$azure\",\"user\":\"$COBALT_TEST_AZURE_USER\"}" >/dev/null
+if [ -z "$azure" ]; then
 connect master
 run "SELECT CASE WHEN create_date > DATEADD(hour, -20, SYSDATETIME()) THEN 1 ELSE 0 END FROM sys.databases WHERE name = 'cobalt_querystore'"
 [ "$(value)" = 1 ] || run "$(cat tests/seed_query_store.sql)"
-run "SELECT CONVERT(varchar(40), MAX(i.start_time), 127) FROM cobalt_querystore.sys.query_store_runtime_stats_interval i JOIN cobalt_querystore.sys.query_store_runtime_stats s ON s.runtime_stats_interval_id = i.runtime_stats_interval_id JOIN cobalt_querystore.sys.query_store_plan p ON p.plan_id = s.plan_id JOIN cobalt_querystore.sys.query_store_query q ON q.query_id = p.query_id WHERE q.object_id > 0"
+fi
+connect cobalt_querystore
+run "SELECT CONVERT(varchar(40), MAX(i.start_time), 127) FROM sys.query_store_runtime_stats_interval i JOIN sys.query_store_runtime_stats s ON s.runtime_stats_interval_id = i.runtime_stats_interval_id JOIN sys.query_store_plan p ON p.plan_id = s.plan_id JOIN sys.query_store_query q ON q.query_id = p.query_id WHERE q.object_id > 0"
 slow=$(value)
 
-click "name=server: local"; for _ in $(seq 40); do [ "$(count 'name=database: cobalt_querystore')" = 1 ] && break; sleep 0.25; done
+click "name=server: $profile"; for _ in $(seq 40); do [ "$(count 'name=database: cobalt_querystore')" = 1 ] && break; sleep 0.25; done
 A settings --args '{"set":{"features.query_store":false}}' >/dev/null; sleep 0.4
 menu cobalt_querystore
 check "Turned off, the menu doesn't have it" "$(count 'role=menuitem;name=Query Store')" "0"
@@ -77,8 +85,15 @@ check "The procedure got slower, with another plan" "$(rows '[(x["module"], x["p
 click "name=dbo.site_time" rclick; click "role=menuitem;name=Compare plans"; shown
 check "Compare shows the plan from before beside it" "$(plan '(d["compare"]["label"].endswith(", before"), any(o["status"] != "same" for o in d["compare"]["operators"]))')" "(True, True)"
 
+if [ -z "$azure" ]; then # Azure SQL doesn't let you turn it off
 connect cobalt_awlt
 A command --args '{"id":"query.query_store_top"}' >/dev/null; sleep 0.5; finish
 check "Off in the database, it says how to turn it on" "$(tab 't["run"]["state"]') $(A messages | grep -c 'SET QUERY_STORE = ON')" "failed 1"
+fi
+if [ -n "$azure" ]; then
+  # the server's own session is on master, and Azure SQL doesn't reach from there to another database
+  connect cobalt_querystore
+  check "Completion has the names of another database" "$(for _ in $(seq 40); do n=$(tab 't["catalog_objects"]'); [ "$n" = None ] || [ "$n" = 0 ] || break; sleep 0.25; done; [ "${n:-0}" -ge 2 ] 2>/dev/null && echo yes || echo "$n")" yes
+fi
 echo "$fails failed"
 exit $((fails > 0))

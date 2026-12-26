@@ -67,6 +67,10 @@
   the wait for any connection.
 - **Fixed: F5 on a dashboard refreshes its tiles.** It asked for a connection instead. The shortcuts also
   work on a dashboard or Explore tab before you click in it.
+- **Fixed: on Azure SQL, databases other than the one you connected to.** If a connection opened on one
+  database, such as `master`, then completion, the lists in the tree, and Query Store's **Open plan**
+  failed for the others, because Azure SQL doesn't reach from one database to another. Cobalt now
+  opens a session on the database that you use. The same goes for SQL database in Fabric.
 - **Fixed: LocalDB connects.** In 0.19.4, connecting to LocalDB failed with "No process is on the
   other end of the pipe". LocalDB doesn't support encryption, and Cobalt now connects without it.
   The connection stays on your computer.

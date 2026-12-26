@@ -87,7 +87,11 @@ own, one of them can be its default, so the publish script names `PRIMARY` every
 
 Not checked yet:
 
-- Azure SQL and SQL database in Fabric. The code for them has run only in unit tests.
+- SQL database in Fabric. The code for it has run only in unit tests.
+
+On Azure SQL, the publish tests passed on 2026-12-26 (S0 databases, w-4d69). AdventureWorksLT came back
+equal after a round trip, and SqlPackage found no difference between Cobalt's package of it and the
+database.
 
 To run the checks on the Docker server:
 
