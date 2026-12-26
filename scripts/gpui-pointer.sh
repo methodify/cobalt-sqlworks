@@ -20,6 +20,8 @@ count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin)
 centre() { uia find "$1" | python -c 'import json,sys
 e = json.load(sys.stdin).get("elements") or []
 print("" if not e else "%d %d" % (e[0]["rect"][0] + e[0]["rect"][2] // 2, e[0]["rect"][1] + e[0]["rect"][3] // 2))'; }
+# how many match, once some do: on a busy computer a view can take a moment to show
+seen() { for _ in $(seq 25); do [ "$(count "$1")" != 0 ] && break; sleep 0.2; done; count "$1"; }
 ptr() { # action selector [selector2 for a drag]
   local a b
   a=$(centre "$2"); [ -z "$a" ] && { echo "  (nothing matches $2)"; return 1; }
@@ -43,9 +45,10 @@ check() { # name, got, want
 key '{"key":"N","ctrl":true}'
 new=$(st "print(d['tabs'][d['active_tab']]['title'])")
 ptr rclick "name^=tab $new"
-check "Right-click a tab opens its menu" "$(count 'role=menuitem;name=Split right')" "1"
-ptr move "role=menuitem;name=Split right"; sleep 0.8
-check "A menu entry says what it does" "$(count 'role=tooltip')" "1"
+check "Right-click a tab opens its menu" "$(seen 'role=menuitem;name=Split right')" "1"
+# a mouse sends many moves; one alone can arrive before the menu is drawn
+for _ in 1 2 3; do ptr move "role=menuitem;name=Close"; ptr move "role=menuitem;name=Split right"; sleep 0.8; [ "$(count 'role=tooltip')" = 1 ] && break; done
+check "A menu entry says what it does" "$(seen 'role=tooltip')" "1"
 ptr click "role=menuitem;name=Split right"
 check "Clicking Split right splits the group" "$(st 'print(len(d["layout"]["groups"]))')" "2"
 ptr rclick "name^=tab $new"

@@ -15,6 +15,8 @@ A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 names() { uia find "$1" | python -c 'import json,sys; [print(e["name"]) for e in json.load(sys.stdin).get("elements", [])]' | tr -d '\r'; }
 count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
+# how many match, once some do: on a busy computer a view can take a moment to show
+seen() { for _ in $(seq 25); do [ "$(count "$1")" != 0 ] && break; sleep 0.2; done; count "$1"; }
 # a value of the active tab (an expression over `t`)
 tab() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; t=d["tabs"][d["active_tab"]]; print(eval(sys.argv[1]))' "$1"; }
 # the middle of an element, in screen pixels
@@ -25,7 +27,7 @@ pointer() { A pointer --args "$1" >/dev/null; sleep 0.4; }
 # through the agent channel, not the desktop's mouse, so a locked screen does not matter
 click() {
   local cx cy
-  read -r cx cy < <(centre "$1" 2>/dev/null)
+  for _ in $(seq 20); do read -r cx cy < <(centre "$1" 2>/dev/null); [ -n "${cy:-}" ] && break; sleep 0.2; done
   if [ -n "${cy:-}" ]; then pointer "{\"action\":\"click\",\"x\":$cx,\"y\":$cy,\"screen\":true}"; else echo "  (nothing matches $1)"; fi
 }
 check() { # name, got, want
@@ -79,12 +81,12 @@ check "The drag did not move the caret" "$(tab 't["text"][:t["cursor"]].count(ch
 # ---- statistics
 start $'set statistics io, time on;\nselect count(*) from dbo.big;\nselect max(name) from sys.objects;\nset statistics io, time off;'
 finish; messages
-check "The statistics table" "$(count 'name=statistics;role=table')" "1"
+check "The statistics table" "$(seen 'name=statistics;role=table')" "1"
 check "It has a row for the table read" "$(names 'name^=statistics big: ' | head -1 | grep -cE '[1-9][0-9]* logical reads')" "1"
 click "name=messages as text"
 check "The messages as text" "$(count 'name=statistics;role=table') $([ "$(count 'name^=message, line;name~=logical reads')" -ge 2 ] && echo yes)" "0 yes"
 click "name=statistics table"
-check "And back" "$(count 'name=statistics;role=table')" "1"
+check "And back" "$(seen 'name=statistics;role=table')" "1"
 
 # ---- a live run's messages stay in view
 start $'declare @i int = 0;\nwhile @i < 60 begin\n  set @i += 1;\n  raiserror(\'step %d of 60\', 0, 1, @i) with nowait;\n  waitfor delay \'00:00:00.05\';\nend'
@@ -108,7 +110,7 @@ start 'select top 20 name from sys.objects'; finish
 A run_to_export --args "{\"path\":\"$out\",\"format\":\"csv\"}" >/dev/null
 for _ in $(seq 20); do sleep 0.3; [ -s "$out" ] && break; done
 sleep 0.5; messages
-check "An export's message opens its folder" "$(count 'name=open export folder')" "1"
+check "An export's message opens its folder" "$(seen 'name=open export folder')" "1"
 
 echo "$fails failed"
 exit $((fails > 0))
