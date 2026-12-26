@@ -104,56 +104,57 @@ undone when every quote in the text is paired. The new tab isn't run.
 ## 5. Capacity
 
 A workspace row already shows its capacity's SKU when `Capacity.Read.All` is granted. Studio adds
-the capacity's state (Active, Paused) to the inventory's header text when it is known. Capacity
-usage in CU (the Capacity Metrics app's model) is left for later.
+the capacity's state (Active, Paused) to the inventory's header text when it is known.
 
-### Capacity usage in CU (proposed 2026-12-23, w-4a40; not built)
+### Capacity usage in CU (built 2026-12-25, w-4a40)
+
+**Where:** a workspace's menu, **Capacity usage**. The code is `cobalt_workbench::capacity`; the tests
+are `crates/cobalt-workbench/tests/capacity.rs`, against a stand-in.
 
 **The problem with the source.** Fabric has no REST API that I found for past CU use. The figures are
 in the semantic model of the Fabric Capacity Metrics app, and Microsoft's page on the app says that
 "any consumption from, usage of, or modification of the semantic model isn't supported"
 ([What is the Microsoft Fabric Capacity Metrics app?](https://learn.microsoft.com/en-us/fabric/enterprise/metrics-app),
-read 2026-12-23). A query can work today and stop at the next app update.
-
-The other source is the capacity events in Real-Time hub, a summary every 30 seconds. Reading them
-needs the capacity admin role and an eventstream or alert in a workspace. Cobalt would have to create
-an item, so this is out.
-
-**Where:** a workspace's menu, **Capacity usage**.
+read 2026-12-23). A query can work today and stop at the next app update. The capacity events in
+Real-Time hub are the other source, but reading them means creating an item, so they are out.
 
 **How:**
 
-1. Find the app's model among the semantic models in the user's workspaces (`Fabric Capacity Metrics`).
-2. Read the model's tables and columns first, and compare them with the ones the query needs. A changed
-   model then gives a clear message instead of a DAX error.
-3. Query CU seconds for the workspace's capacity: per day for the last 14 days, and per item for the
-   top 50 items. Two result sets in a tab, so charts and exports work.
+1. Find the app's model: semantic models whose name contains `Capacity Metrics`, first in workspaces
+   with that in their name, then in the others, eight at a time.
+2. Read the model's columns (`INFO.VIEW.COLUMNS()`) and compare them with the ones the queries need.
+3. Look for the workspace's capacity in the model's `Capacities` table. If a copy of the app covers
+   another capacity, go on to the next copy.
+4. Query, and show two result sets:
+   - Each day of the last 14: CU seconds of the capacity, of this workspace, and the average and peak
+     percentage of the capacity.
+   - The 50 items that used the most, from every workspace on the capacity.
 
-**Read-only.** The model takes the capacity as a parameter. Published scripts set it by updating the
-model, which changes content, so Cobalt won't do that. A query can carry its own value
-(`DEFINE MPARAMETER`), which changes nothing. Whether the current app version honours it needs a
-live check.
+**Read-only.** The capacity goes in with the query (`DEFINE MPARAMETER CapacitiesList = {"…"}`).
+Published scripts update the model's parameter instead, which changes content.
 
-**A second query path.** The Arrow query API and XMLA need the model on a Fabric or Premium capacity.
-If the app's workspace isn't on one, Cobalt needs Power BI's older JSON `executeQueries` call, which it
-doesn't have yet.
+**What a live check showed** (2026-12-25, two installs of the app):
+
+- `MPARAMETER` works, and is needed: one install had no rows without it.
+- Neither app workspace was on a capacity. So the queries go through Power BI's older JSON call,
+  `executeQueries` (`PowerBiClient::execute_json`), which works with or without one. It takes one
+  `EVALUATE` per call.
+- `Usage Summary (Last 14 days)[CU (s)]` adds up to about ten times the use, so Cobalt doesn't show it.
+  That table's percentages agree with the CU seconds in `Metrics By Item And Day`.
+- Joined through the model's `Items` table, some CU went missing in one install: items the
+  app hasn't listed yet disappear. Cobalt groups by id and matches the names itself, and such an item
+  shows as "(not in the app's list yet)" with its id.
+- The report took 17 seconds.
 
 **When it can't answer**, the tab says which of these it is:
 
 | Case | Message |
 |---|---|
-| The workspace isn't on a capacity | It has no CU to show |
-| The model isn't in any workspace the user can open | Install the Capacity Metrics app, or ask a capacity admin for access to its workspace |
-| No permission to query the model | Names the permission |
-| The model has no rows for this capacity | The app covers other capacities; the installer chooses them in its settings |
-| The tables or columns differ | The app changed; names what is missing |
-
-A line above the results says that the source is unsupported by Microsoft and that the figures run
-10 to 15 minutes behind, as the app's page says.
-
-**Not known yet.** The table and column names. A third-party page queries `Metrics By Item and Day`,
-`CU Detail`, `Items`, `Workspaces`, and `Capacities` in a 2025 version. The names need checking against
-an installed app before the query is written.
+| The workspace isn't on a capacity | It has no CU use to show |
+| No copy of the app in any workspace the user can open | Ask a capacity administrator for access, or to install it |
+| The model refuses the query | Names Build permission and the tenant setting |
+| No copy has figures for this capacity | The app shows the capacities its owner administers |
+| Columns are missing | The app changed; names what is missing |
 
 ## 6. Switch
 
@@ -162,7 +163,7 @@ menus. Each report is on demand, so the switch is for when a Fabric API change b
 
 ## 7. Agent
 
-`fabric_studio {action: inventory|lineage|drift|insights, workspace?, item?, kind?}` starts a report;
+`fabric {action: inventory|lineage|capacity_usage|drift|insights, workspace?, item?, kind?}` starts a report;
 the tab's result sets come back through `state` and `views`.
 
 ## 8. Slices

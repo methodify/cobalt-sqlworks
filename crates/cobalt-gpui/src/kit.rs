@@ -154,6 +154,7 @@ pub fn menu_glyph(label: &str) -> Option<&'static str> {
         "Inventory" => ph::LIST_BULLETS,
         "Lakehouse pane" => ph::SIDEBAR_SIMPLE,
         "Lineage" => ph::FLOW_ARROW,
+        "Capacity usage" => ph::GAUGE,
         "New DAX query" => ph::CUBE,
         "New DAX query{}" => ph::CUBE,
         "New Query" => ph::FILE_PLUS,

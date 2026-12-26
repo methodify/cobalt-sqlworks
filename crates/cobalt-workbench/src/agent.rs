@@ -2067,6 +2067,7 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                     FA::Insights { item_id: id, kind }
                 }
                 "drift" => match arg_str(args, "item").and_then(|n| find_item(&n)) { Some(id) => FA::Drift { item_id: id }, None => return ActionResult::BadArgs("no such item (expand its workspace first)".into()) },
+                "capacity_usage" => match arg_str(args, "workspace").and_then(|n| find_ws(&n)) { Some(id) => FA::CapacityUsage { workspace: id }, None => return ActionResult::BadArgs("no such workspace".into()) },
                 "lineage" => match arg_str(args, "workspace").and_then(|n| find_ws(&n)) { Some(id) => FA::Lineage { workspace: id }, None => return ActionResult::BadArgs("no such workspace".into()) },
                 _ => return ActionResult::BadArgs("unknown fabric action".into()),
             };

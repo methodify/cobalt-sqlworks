@@ -31,6 +31,11 @@
   Right-click a row for **Open plan**, or **Compare plans** to see the plan from before beside the one
   in use now. This works on SQL Server 2016 and later, Azure SQL, and SQL databases in Fabric. It only
   reads. To hide it, turn off **Settings > Advanced > Features > Query Store insights**.
+- **See what a Fabric capacity used.** Right-click a workspace in the Fabric panel and choose
+  **Capacity usage**. You get the CU seconds of each of the last 14 days, how much of that was this
+  workspace, how full the capacity was, and the 50 items that used the most. The figures come from
+  the Fabric Capacity Metrics app, so you need access to it. If there is nothing to show, the tab
+  says why. Microsoft doesn't support reading the app's data, so an update to the app can break this.
 - **Collect diagnostics that you can share.** When something is slow or fails, choose **Help >
   Collect Diagnostics**, then **Start**, and do the slow thing. The report says which step took the
   time. It has counts, sizes, times, and error numbers, and no names, paths, queries, values, or

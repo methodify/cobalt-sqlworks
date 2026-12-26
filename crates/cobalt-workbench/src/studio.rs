@@ -29,13 +29,41 @@ pub fn table(columns: &[&str], rows: Vec<Vec<String>>) -> Arc<ResultSet> {
     rs
 }
 
-/// A tab holding finished result sets (no query behind them), with `note` as its text.
+/// A result set of typed columns, so that charts and number formats work on it. A value that
+/// doesn't read as its column's type is null.
+pub fn typed_table(columns: &[(&str, SqlType)], rows: Vec<Vec<Option<String>>>) -> Arc<ResultSet> {
+    let cols: Vec<ColumnInfo> = columns.iter().enumerate().map(|(i, (n, t))| ColumnInfo::new(*n, t.clone(), true, i)).collect();
+    let rs = ResultSet::from_batches(0, cols.clone(), Vec::new());
+    if rows.is_empty() {
+        return rs;
+    }
+    let arrays: Result<Vec<ArrayRef>, _> = (0..columns.len())
+        .map(|c| {
+            let a = StringArray::from(rows.iter().map(|r| r.get(c).cloned().flatten()).collect::<Vec<Option<String>>>());
+            arrow::compute::cast(&a, rs.schema.field(c).data_type())
+        })
+        .collect();
+    match arrays.and_then(|a| RecordBatch::try_new(rs.schema.clone(), a)) {
+        Ok(b) => ResultSet::from_batches(0, cols, vec![b]),
+        Err(e) => {
+            tracing::warn!(error = %e, "studio table");
+            rs
+        }
+    }
+}
+
+/// A tab holding finished result sets (no query behind them), with `note` as its text. Without
+/// result sets, the note has the whole tab.
 pub fn report_tab(state: &mut AppState, title: &str, note: &str, sets: Vec<Arc<ResultSet>>) -> usize {
     let idx = state.new_tab();
     let t = &mut state.tabs[idx];
     t.title = title.to_string();
     t.custom_title = true;
     t.text = note.to_string();
+    if sets.is_empty() {
+        t.mark_saved();
+        return idx;
+    }
     let mut run = RunView::new(RunId(0));
     run.state = RunViewState::Done;
     for rs in sets {

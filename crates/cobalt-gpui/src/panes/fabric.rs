@@ -222,6 +222,7 @@ fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Lin
                 if studio {
                     menu.push(Menu::named("Inventory", "fabric studio inventory", true, act(FabricAction::Inventory { workspace: Some(w.id.clone()) })).tip("Every item in this workspace, with its type, folder, and what Cobalt can do with it, as a result set"));
                     menu.push(Menu::named("Lineage", "fabric studio lineage", true, act(FabricAction::Lineage { workspace: w.id.clone() })).tip("What each notebook, pipeline, report, and semantic model uses, read from the item definitions, as a graph"));
+                    menu.push(Menu::named("Capacity usage", "fabric studio capacity usage", true, act(FabricAction::CapacityUsage { workspace: w.id.clone() })).tip("What this workspace's capacity used in the last 14 days, in CU seconds: each day, and the items that used the most. Needs access to the Fabric Capacity Metrics app"));
                 }
                 lines.push(Line::Row(Row {
                     chevron: Some(expanded),

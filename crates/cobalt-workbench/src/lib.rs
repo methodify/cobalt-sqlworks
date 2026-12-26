@@ -10,6 +10,7 @@
 
 pub mod actions;
 pub mod azure;
+pub mod capacity;
 #[cfg(feature = "agent")]
 pub mod agent;
 pub mod agents;

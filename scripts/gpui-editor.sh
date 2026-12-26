@@ -199,14 +199,24 @@ for i in $(seq 40); do
   [ "$(tab 't["catalog_objects"] or 0')" != 0 ] && break; sleep 0.5
 done
 typ "select * from shop.orders where customer_id ="; key '{"key":"Escape"}'; typ " "; sleep 1.5
-check "customer_id = offers ids with names" "$(list)" "1 Ann, 2 Bob, 3 Cy, 4 Dee, 5 Eve"
+# on a busy computer the foreign keys load after the tables, and a new list can take a moment:
+# ask again until the list starts as it should
+offers() {
+  for _ in $(seq 10); do
+    offered=$(list); case "$offered" in "$1"*) break ;; esac
+    key '{"key":"Escape"}'; key '{"key":"Backspace"}'; typ " "; sleep 1.5
+  done
+}
+offers "1 Ann"
+check "customer_id = offers ids with names" "$offered" "1 Ann, 2 Bob, 3 Cy, 4 Dee, 5 Eve"
 key '{"key":"ArrowDown"}'; key '{"key":"Tab"}'
 check "A pick inserts the id" "$(text)" "select * from shop.orders where customer_id = 2"
 key '{"key":"Backspace"}'; typ "dee"; sleep 0.8; key '{"key":"Tab"}'
 check "Typing a name finds its id" "$(text)" "select * from shop.orders where customer_id = 4"
 A settings --args '{"set":{"editor.completion_fk_names":false}}' >/dev/null; sleep 0.6
 key '{"key":"Backspace"}'; key '{"key":"Backspace"}'; typ " "; sleep 1.5
-check "The switch leaves the ids alone" "$(list | cut -d, -f1)" "1 customer_id value"
+offers "1 customer_id value"
+check "The switch leaves the ids alone" "$(echo "$offered" | cut -d, -f1)" "1 customer_id value"
 A settings --args '{"set":{"editor.completion_fk_names":true}}' >/dev/null; sleep 0.4
 key '{"key":"Escape"}'
 

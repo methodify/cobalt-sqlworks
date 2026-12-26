@@ -229,6 +229,8 @@ pub enum FabricAction {
     Lineage { workspace: String },
     /// Fabric Studio: a lakehouse's Delta tables against its SQL analytics endpoint.
     Drift { item_id: String },
+    /// Fabric Studio: the CU use of the workspace's capacity.
+    CapacityUsage { workspace: String },
     /// Fabric Studio: a query tab over the item's Query Insights views, run at once.
     Insights { item_id: String, kind: crate::studio::Insights },
 }
@@ -318,6 +320,7 @@ pub fn action(state: &mut AppState, cx: &Ctx, a: FabricAction) {
         FabricAction::SignOut => sign_out(state, cx),
         FabricAction::Inventory { workspace } => inventory(state, cx, workspace),
         FabricAction::Lineage { workspace } => lineage(state, cx, workspace),
+        FabricAction::CapacityUsage { workspace } => capacity_usage(state, cx, workspace),
         FabricAction::Insights { item_id, kind } => {
             let name = state.fabric.item(&item_id).map(|i| i.display_name.clone()).unwrap_or_default();
             state.fabric.open_content.insert(item_id.clone(), (format!("{} · {name}", kind.title()), kind.sql().to_string()));
@@ -841,6 +844,34 @@ pub fn lineage(state: &mut AppState, cx: &Ctx, workspace: String) {
             Err(e) => (Err(e), String::new()),
         };
         let _ = tx.send(FabricEvent::Report { title, note, result });
+        host.request_repaint();
+    });
+}
+
+/// Fabric Studio: CU use of the workspace's capacity, from the Capacity Metrics app.
+fn capacity_usage(state: &mut AppState, cx: &Ctx, workspace: String) {
+    let Some(slot) = state.fabric.slot else { return cx.toast(ToastKind::Warning, "Sign in to Fabric first.") };
+    let Some(ws) = state.fabric.workspace(&workspace).cloned() else { return };
+    let all: Vec<Workspace> = state.fabric.workspaces.get().cloned().unwrap_or_default();
+    let title = format!("Capacity usage · {}", ws.display_name);
+    state.fabric.studio = Some((title.clone(), 0, 0));
+    cx.toast(ToastKind::Info, format!("{title}: asking the Capacity Metrics app…"));
+    let auth = crate::session::TabularAuth { resolver: cx.resolver.clone(), slot: Some(slot), tenant: tenant_hint(cx), basic: None, anonymous: false, force_xmla: false };
+    let tx = cx.fabric_tx.clone();
+    let host = cx.host.clone();
+    cx.session.spawn(async move {
+        let result = async {
+            let tok = token(&auth.resolver, slot, auth.tenant.as_deref()).await.map_err(|e| e.unwrap_or_else(|| "sign in again".into()))?.0;
+            let power_bi = crate::session::tabular::powerbi_token(&auth).await?;
+            crate::capacity::usage(&FabricClient::new(tok), &cobalt_tabular::PowerBiClient::new(power_bi), &ws, &all).await
+        }
+        .await;
+        // a reason is a report too: it stays on screen, where a toast would go away
+        let (sets, note) = match result {
+            Ok(u) => (u.sets, format!("{}\n{}", crate::capacity::comment(&format!("{}, the last 14 days: each day, then the 50 items that used the most, from every workspace on it.", u.capacity)), crate::capacity::comment(&format!("From the Capacity Metrics app in {}. Figures run 10 to 15 minutes behind. Microsoft doesn't support reading them this way.", u.source)))),
+            Err(e) => (Vec::new(), crate::capacity::comment(&e)),
+        };
+        let _ = tx.send(FabricEvent::Report { title, note, result: Ok(sets) });
         host.request_repaint();
     });
 }

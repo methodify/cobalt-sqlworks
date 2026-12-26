@@ -141,7 +141,9 @@ run "$sql option (maxdop 1)" '{"mode":"all","actual_plan":true}'
 click "name=compare plans"
 click "name^=Earlier run"
 check "Compare shows both graphs" "$(count 'name=plan graph') $(count 'name=compared plan graph')" "1 1"
-check "Compare lists figures and matched operators" "$([ "$(count 'name^=figure Estimated cost')" = 1 ] && [ "$(count 'name^=compared operation')" -gt 4 ] && echo yes)" "yes"
+compared() { [ "$(count 'name^=figure Estimated cost')" = 1 ] && [ "$(count 'name^=compared operation')" -gt 4 ] && echo yes; }
+for _ in $(seq 20); do [ "$(compared)" = yes ] && break; sleep 0.25; done
+check "Compare lists figures and matched operators" "$(compared)" "yes"
 click "name=compare plans"
 click "name=Stop comparing"
 check "Stop comparing" "$(count 'name=compared plan graph')" "0"

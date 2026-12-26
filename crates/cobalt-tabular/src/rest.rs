@@ -108,6 +108,25 @@ impl PowerBiClient {
         }
     }
 
+    /// Run one `EVALUATE` through the older JSON API (`executeQueries`), which also reaches models
+    /// that aren't on a capacity. For small answers: the service stops at 100,000 rows or 15 MB.
+    /// Column names come as `Table[Column]`, and names given in the query as `[name]`.
+    pub async fn execute_json(&self, workspace_id: &str, dataset_id: &str, dax: &str) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, TabularError> {
+        let url = format!("{}/groups/{workspace_id}/datasets/{dataset_id}/executeQueries", self.base);
+        let body = serde_json::json!({"queries": [{"query": dax}], "serializerSettings": {"includeNulls": true}});
+        let resp = self.http.post(&url).bearer_auth(&self.token).json(&body).timeout(Duration::from_secs(180)).send().await?;
+        let status = resp.status().as_u16();
+        if status == 429 {
+            return Err(TabularError::Throttled { retry_after: retry_after(&resp) });
+        }
+        let ok = resp.status().is_success();
+        let text = resp.text().await?;
+        if !ok {
+            return Err(parse_http_error(status, &text));
+        }
+        parse_json_rows(&text)
+    }
+
     /// Run one DAX query text (any number of `EVALUATE`s) and stream its result sets.
     pub async fn execute(&self, target: &TabularTarget, dax: &str, opts: &DaxOptions) -> Result<DaxStream, TabularError> {
         let url = self.query_url(target)?;
@@ -139,6 +158,21 @@ impl PowerBiClient {
 
 fn retry_after(resp: &reqwest::Response) -> u64 {
     resp.headers().get("Retry-After").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(10)
+}
+
+/// The rows of an `executeQueries` answer. An error can come with status 200, beside rows that
+/// were cut short, so any error in the answer fails it.
+pub fn parse_json_rows(text: &str) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, TabularError> {
+    let mut v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| TabularError::Decode(e.to_string()))?;
+    for at in ["", "/results/0", "/results/0/tables/0"] {
+        if let Some((code, message)) = v.pointer(at).filter(|p| p.get("error").is_some_and(|e| !e.is_null())).and_then(error_parts) {
+            return Err(TabularError::Query { code: Some(code), message });
+        }
+    }
+    match v.pointer_mut("/results/0/tables/0/rows").map(serde_json::Value::take) {
+        Some(serde_json::Value::Array(rows)) => Ok(rows.into_iter().filter_map(|r| if let serde_json::Value::Object(m) = r { Some(m) } else { None }).collect()),
+        _ => Err(TabularError::Decode("no rows in the answer".into())),
+    }
 }
 
 /// A non-2xx answer to `TabularError`. Understands `{"error":{"code","message"}}`, the
@@ -319,6 +353,17 @@ mod tests {
 
         let e = parse_http_error(502, "<html>Bad gateway</html>\nmore");
         assert!(matches!(&e, TabularError::Api { status: 502, code, message } if code.is_empty() && message == "<html>Bad gateway</html>"));
+    }
+
+    #[test]
+    fn json_rows() {
+        let r = parse_json_rows("\u{feff}{\"results\":[{\"tables\":[{\"rows\":[{\"T[a]\":1,\"[b]\":null}]}]}]}").unwrap();
+        assert_eq!((r.len(), r[0]["T[a]"].as_i64(), r[0]["[b]"].is_null()), (1, Some(1), true));
+        assert!(parse_json_rows(r#"{"results":[{"tables":[{"rows":[]}]}]}"#).unwrap().is_empty());
+        // rows that were cut short come with an error beside them
+        let e = parse_json_rows(r#"{"results":[{"tables":[{"rows":[{"[a]":1}],"error":{"code":"TooMany","message":"More than 100000 rows"}}]}]}"#).unwrap_err();
+        assert!(matches!(&e, TabularError::Query { message, .. } if message == "More than 100000 rows"), "{e:?}");
+        assert!(matches!(parse_json_rows("{}"), Err(TabularError::Decode(_))));
     }
 
     #[tokio::test]
