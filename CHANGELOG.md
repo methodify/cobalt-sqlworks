@@ -26,6 +26,11 @@
 - **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and
   opens a new issue in your browser with your note filled in. Paste the picture, then submit. Nothing
   is public until you do. You need a GitHub account.
+- **Find the queries that cost the most, and the ones that got slower.** In a database's menu, choose
+  **Query Store**, then **Top queries** or **Regressed queries**. Each opens as a query you can edit.
+  Right-click a row for **Open plan**, or **Compare plans** to see the plan from before beside the one
+  in use now. This works on SQL Server 2016 and later, Azure SQL, and SQL databases in Fabric. It only
+  reads. To hide it, turn off **Settings > Advanced > Features > Query Store insights**.
 - **Collect diagnostics that you can share.** When something is slow or fails, choose **Help >
   Collect Diagnostics**, then **Start**, and do the slow thing. The report says which step took the
   time. It has counts, sizes, times, and error numbers, and no names, paths, queries, values, or

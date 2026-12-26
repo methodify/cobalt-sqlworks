@@ -1,6 +1,6 @@
 # Query Store insights
 
-*Status: proposed 2026-12-23 (w-f0b9). Nothing is built. Section 7 lists what needs a decision.*
+*Built 2026-12-25 (w-f0b9), as proposed on 2026-12-23. The code is `crates/cobalt-workbench/src/querystore.rs` and the SQL beside it.*
 
 Query Store is SQL Server's own record of which queries ran, how long they took, and which plans
 they used. Two questions matter most in everyday work: what costs the most, and what got slower.
@@ -11,7 +11,7 @@ It reads only. Cobalt doesn't turn Query Store on, force a plan, or clear anythi
 ## 1. Where it opens
 
 A database's menu in the Servers tree gets a **Query Store** submenu, and the command palette gets
-the same two entries for the active connection:
+the same two entries for the active tab's database:
 
 - **Top queries**
 - **Regressed queries**
@@ -41,46 +41,49 @@ that view, so Cobalt picks the SQL by server version.
 
 A row's context menu gets:
 
-- **Open plan**: the plan with the most total time in the window.
+- **Open plan**: the plan with the most total time in the window (`plan_id`).
 - **Compare plans**, when the query has more than one: for a regressed query, the plan it used most
-  before beside the one it uses most now. The viewer's compare exists already.
+  before (`plan_id_before`) beside the one it uses most now. In **Top queries** the second one is the
+  plan with the second most time (`other_plan_id`).
+
+The menu looks for these columns and `query_id`, so it also works after you edit the SQL.
 
 The plan opens in a new tab. Query Store keeps **estimated** plans, so the viewer has no actual row
-counts, and findings carry the *estimated* label they already have. The tab's note gives the
-averages that Query Store measured.
+counts, and findings carry the *estimated* label they already have. The tab's text gives the
+averages that Query Store measured over all the history it keeps, and the query.
 
 ## 4. What it costs the server
 
 - Nothing runs until you choose a view. There is no polling.
 - Each view is one read of the runtime statistics for the window. Plan XML can be large, so the
   views never fetch it; **Open plan** reads one plan by its id.
-- On the Docker test server, a draft of each query took 4 ms elapsed. That Query Store held about ten
-  queries, so the figure says little about a busy one. Before release, the views need a run against
-  a large Query Store. **Cancel** stops a view like any other query.
+- On the Docker test server, with 20,000 plans and 30,000 rows of statistics, **Top queries** took
+  145 ms and **Regressed queries** 114 ms. All of that history was from a few minutes, so a store
+  with a week of hourly statistics for as many plans will take longer. **Cancel** stops a view like
+  any other query.
 
 ## 5. When it can't answer
 
 | Case | What Cobalt does |
 |---|---|
-| Query Store is off | Says so, and shows the `ALTER DATABASE` statement to turn it on. Cobalt doesn't run it. |
+| Query Store is off | The script stops with an error that has the `ALTER DATABASE` statement to turn it on. Cobalt doesn't run it. |
 | Query Store is read-only (often because it is full) | Shows the views, with a message that recent queries may be missing |
-| No permission (`VIEW DATABASE STATE`, or `VIEW DATABASE PERFORMANCE STATE` on SQL Server 2022) | Shows the server's error and names the permission |
+| No permission (`VIEW DATABASE STATE`, or `VIEW DATABASE PERFORMANCE STATE` on SQL Server 2022) | Shows the server's error, which names the permission |
 | Before SQL Server 2016, Fabric Warehouse, SQL analytics endpoints, and other engines | No menu entry. Warehouses and endpoints have Query Insights. |
 
 ## 6. Switch and checks
 
 *Settings › Advanced › Features › Query Store insights* (default on) hides the entries.
 
-A seed script creates a database with a query that regresses: a procedure over a skewed table, run
+`tests/seed_query_store.sql` creates a database with a query that regresses: a procedure over a skewed table, run
 for a rare value, recompiled for the common one, then run for the rare value again. In a trial on
 2026-12-23, its average went from 0.03 ms to 12.9 ms and its plan changed. The trial needed
 `PARAMETER_SENSITIVE_PLAN_OPTIMIZATION = OFF`; with it on, SQL Server 2022 avoided the regression.
-A check script opens both views and both plans, and tests the switch and the Query Store off case.
+`scripts/gpui-querystore.sh` opens both views and both plans, and tests the switch and the Query
+Store off case.
 
-## 7. To decide
+## 7. Decided by the founder on 2026-12-25
 
-1. **Query tabs, or a page of its own?** Recommended: query tabs, as above. A page could have
-   window and metric pickers, but it is a new screen to build and maintain.
-2. **Are 24 hours against the previous 7 days, and a 25% rise, the right defaults?** Recommended: yes.
-   They are two lines at the top of the SQL.
-3. **Force and unforce a plan?** Recommended: leave it out. It changes how a server runs a query.
+1. **Query tabs**, not a page of its own.
+2. **24 hours against the previous 7 days, and a 25% rise.** They are lines at the top of the SQL.
+3. **No forcing of plans.** It changes how a server runs a query.

@@ -676,6 +676,7 @@ async fn serve(conn: &mut dyn Connection, kind: MetadataRequest) -> Result<Metad
             let incoming = conn.list_referencing(&obj).await.unwrap_or_default();
             MetadataResponse::Links { outgoing, incoming }
         }
+        MetadataRequest::StoredPlans { database, ids } => MetadataResponse::StoredPlans(conn.stored_plans(&database, &ids).await?),
         MetadataRequest::ReadSchema { database } => {
             let reading = conn.read_schema(&database).await?;
             MetadataResponse::Schema { engine: conn.engine().clone(), reading: Box::new(reading) }

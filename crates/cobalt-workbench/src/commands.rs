@@ -160,6 +160,8 @@ pub enum Command {
     CheckForUpdates,
     KeyboardShortcuts,
     /// Help → Send feedback: a picture of the window to mark up, and a note.
+    QueryStoreTop,
+    QueryStoreRegressed,
     SendFeedback,
     Diagnostics,
 }
@@ -338,6 +340,8 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::ToggleTheme, id: "view.toggle_theme", label: "Toggle Light / Dark Theme", category: Category::View, default_key: None },
     CommandInfo { cmd: Command::ZoomIn, id: "view.zoom_in", label: "Zoom In", category: Category::View, default_key: Some("Ctrl+Equals") },
     CommandInfo { cmd: Command::ZoomOut, id: "view.zoom_out", label: "Zoom Out", category: Category::View, default_key: Some("Ctrl+Minus") },
+    CommandInfo { cmd: Command::QueryStoreTop, id: "query.query_store_top", label: "Query Store: Top Queries", category: Category::Query, default_key: None },
+    CommandInfo { cmd: Command::QueryStoreRegressed, id: "query.query_store_regressed", label: "Query Store: Regressed Queries", category: Category::Query, default_key: None },
     CommandInfo { cmd: Command::ZoomReset, id: "view.zoom_reset", label: "Reset Zoom", category: Category::View, default_key: Some("Ctrl+0") },
     CommandInfo { cmd: Command::CheckForUpdates, id: "help.check_updates", label: "Check for Updates…", category: Category::Help, default_key: None },
     CommandInfo { cmd: Command::About, id: "help.about", label: "About Cobalt SQL Works", category: Category::Help, default_key: None },

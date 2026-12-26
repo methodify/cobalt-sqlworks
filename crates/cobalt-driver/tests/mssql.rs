@@ -792,3 +792,22 @@ async fn assignments_report_no_rows_affected() {
     ];
     assert_eq!(shape(&items), expected);
 }
+
+/// The tree's connection is on another database than the one whose plans are asked for.
+#[tokio::test]
+async fn plans_from_query_store() {
+    require_server!();
+    let mut p = profile();
+    let database = p.database.replace("master".into()).unwrap();
+    let mut conn = MssqlDriver::new().connect(&p, &creds(), ConnectionRole::Metadata).await.expect("connect");
+    let sql = format!("SELECT TOP (1) plan_id, query_id FROM [{database}].sys.query_store_plan WHERE query_plan IS NOT NULL ORDER BY plan_id");
+    let items = run(conn.as_mut(), &sql, &ExecOptions::default()).await;
+    let sets = result_sets(&items);
+    let Some(row) = sets.first().and_then(|s| s.1.first()).filter(|b| b.num_rows() == 1) else { panic!("{database} has no plan in Query Store") };
+    let id = |c: usize| row.column(c).as_primitive::<Int64Type>().value(0);
+    let got = conn.stored_plans(&database, &[-1, id(0)]).await.unwrap();
+    assert_eq!(got.iter().map(|p| (p.plan_id, p.query_id)).collect::<Vec<_>>(), [(id(0), id(1))]);
+    let xml = got[0].xml.as_deref().unwrap();
+    assert!(xml.starts_with("<ShowPlanXML") && xml.trim_end().ends_with("</ShowPlanXML>") && !got[0].query.is_empty() && got[0].runs > 0, "{:?}", got[0]);
+    assert!(conn.stored_plans(&database, &[]).await.unwrap().is_empty());
+}

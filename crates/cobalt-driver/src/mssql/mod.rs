@@ -327,6 +327,10 @@ impl Connection for MssqlConnection {
         self.settle().await?;
         catalog::list_referencing(self, obj).await
     }
+    async fn stored_plans(&mut self, database: &str, ids: &[i64]) -> Result<Vec<StoredPlan>> {
+        self.settle().await?;
+        catalog::stored_plans(self, database, ids).await
+    }
     async fn table_stats(&mut self, obj: &ObjectRef) -> Result<TableStats> {
         self.settle().await?;
         catalog::table_stats(self, obj).await

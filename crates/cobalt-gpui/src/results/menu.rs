@@ -94,6 +94,7 @@ pub(crate) fn build(mut menu: PopupMenu, host: WeakEntity<CobaltView>, table: We
         current_format: Option<cobalt_core::NumberFormat>,
         anchor_col_name: Option<(usize, String)>,
         link: Option<(usize, String)>,
+        stored: Option<(i64, Option<i64>)>,
         links_missing: bool,
         editing: bool,
         totals: Option<TotalKind>,
@@ -141,6 +142,7 @@ pub(crate) fn build(mut menu: PopupMenu, host: WeakEntity<CobaltView>, table: We
             current_format,
             anchor_col_name,
             link,
+            stored: anchor.filter(|(r, _)| *r < rows).filter(|_| v.wb.settings.features.query_store).and_then(|(r, _)| cobalt_workbench::querystore::plans_of(&v.wb.state, idx, set, r)).map(|p| (p.id, p.other)),
             links_missing,
             editing: vw.edits.is_some(),
             totals: g.totals.as_ref().map(|t| t.kind),
@@ -191,6 +193,13 @@ pub(crate) fn build(mut menu: PopupMenu, host: WeakEntity<CobaltView>, table: We
     }));
     if let (true, Some((r, c))) = (info.text_cell, anchor) {
         menu = menu.item(action("Open cell as query", h, tab, ResultsAction::OpenCellAsQuery { set, row: r, col: c }));
+    }
+    if let (Some((_, other)), Some((r, _))) = (info.stored, anchor) {
+        menu = menu.separator();
+        menu = menu.item(action("Open plan", h, tab, ResultsAction::OpenStoredPlan { set, row: r, compare: false }));
+        if other.is_some() {
+            menu = menu.item(action("Compare plans", h, tab, ResultsAction::OpenStoredPlan { set, row: r, compare: true }));
+        }
     }
     menu = menu.separator();
     menu = menu.item(action("Save results as…", h, tab, ResultsAction::Export { set, selection_only: false }));

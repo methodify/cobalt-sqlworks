@@ -1667,6 +1667,7 @@ pub fn tree_action(state: &mut AppState, cx: &Ctx, action: TreeAction) {
         }
         TreeAction::ExtractDacpac { profile, database } => crate::dacpac::extract(state, cx, profile, &database, None),
         TreeAction::PublishDacpac { profile, database } => crate::dacpac::publish(state, cx, profile, &database, None),
+        TreeAction::QueryStore { profile, database, view } => crate::querystore::view_tab(state, cx, profile, &database, view),
         TreeAction::MoveProfile { profile, group } => move_profile(state, cx, profile, group),
         TreeAction::PlaceProfile { profile, before } => place_profile(state, cx, profile, before),
         TreeAction::PlaceGroup { group, before } => place_group(state, cx, group, before),
@@ -3204,6 +3205,7 @@ pub fn results_action(state: &mut AppState, cx: &Ctx, idx: usize, action: Result
         }
         ResultsAction::LoadLinks { set } => load_links(state, cx, idx, set),
         ResultsAction::OpenLink { set, row, link } => open_link(state, cx, idx, set, row, link),
+        ResultsAction::OpenStoredPlan { set, row, compare } => crate::querystore::ask(state, cx, idx, set, row, compare),
         ResultsAction::TopValueFilter { set, column, value, exclude } => top_value_filter(state, cx, idx, set, column, value, exclude),
         ResultsAction::ApplyBuilder { set, to_query } => apply_builder(state, cx, idx, set, to_query),
         ResultsAction::StarRun(i) => {

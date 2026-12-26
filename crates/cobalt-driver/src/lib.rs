@@ -183,6 +183,11 @@ pub trait Connection: Send {
         let _ = (obj, column, names, limit, scan);
         Err(DriverError::Unsupported("sample_named_values"))
     }
+    /// Plans in a database's Query Store, by id. May be unsupported on an engine.
+    async fn stored_plans(&mut self, database: &str, ids: &[i64]) -> Result<Vec<StoredPlan>> {
+        let _ = (database, ids);
+        Err(DriverError::Unsupported("Query Store"))
+    }
     /// Row count and reserved size of a table. May be unsupported on an engine.
     async fn table_stats(&mut self, obj: &ObjectRef) -> Result<TableStats> {
         let _ = obj;

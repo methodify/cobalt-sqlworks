@@ -188,6 +188,37 @@ pub(crate) async fn table_stats(conn: &mut MssqlConnection, obj: &ObjectRef) -> 
     Ok(TableStats { rows: cell_i64(r, 0).unwrap_or(0).max(0) as u64, reserved_bytes: cell_i64(r, 1).unwrap_or(0).max(0) as u64 })
 }
 
+/// Query Store's plans, in the order of `ids`. The averages are over all the history it keeps.
+pub(crate) async fn stored_plans(conn: &mut MssqlConnection, database: &str, ids: &[i64]) -> Result<Vec<StoredPlan>> {
+    let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+    if list.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = query_in_db(conn, database, |p| {
+        format!(
+            "SELECT p.plan_id, p.query_id, t.query_sql_text, p.query_plan, s.runs, CAST(s.duration AS bigint), CAST(s.cpu AS bigint), CAST(s.reads AS bigint) \
+             FROM {p}sys.query_store_plan p \
+             JOIN {p}sys.query_store_query q ON q.query_id = p.query_id \
+             JOIN {p}sys.query_store_query_text t ON t.query_text_id = q.query_text_id \
+             LEFT JOIN (SELECT plan_id, SUM(count_executions) runs, SUM(avg_duration * count_executions) duration, SUM(avg_cpu_time * count_executions) cpu, SUM(avg_logical_io_reads * count_executions) reads \
+                 FROM {p}sys.query_store_runtime_stats WHERE plan_id IN ({list}) GROUP BY plan_id) s ON s.plan_id = p.plan_id \
+             WHERE p.plan_id IN ({list})"
+        )
+    })
+    .await?;
+    let mut out: Vec<StoredPlan> = rows
+        .iter()
+        .map(|r| {
+            let n = |i| cell_i64(r, i).unwrap_or(0);
+            let runs = n(4);
+            let avg = |i| n(i) as f64 / runs.max(1) as f64;
+            StoredPlan { plan_id: n(0), query_id: n(1), query: cell_string(r, 2).unwrap_or_default(), xml: cell_string(r, 3).filter(|x| !x.is_empty()), runs, avg_ms: avg(5) / 1000.0, avg_cpu_ms: avg(6) / 1000.0, avg_reads: avg(7) }
+        })
+        .collect();
+    out.sort_by_key(|p| ids.iter().position(|i| *i == p.plan_id));
+    Ok(out)
+}
+
 pub(crate) async fn distinct_values(conn: &mut MssqlConnection, obj: &ObjectRef, column: &str, limit: usize, scan: Option<usize>) -> Result<Vec<String>> {
     let col = br(column);
     let build = |table: String| {

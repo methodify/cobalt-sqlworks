@@ -8,6 +8,7 @@ use cobalt_core::{EngineFamily, ObjectKind};
 use cobalt_driver::ScriptKind;
 use cobalt_workbench::actions::TreeAction;
 use cobalt_workbench::ops;
+use cobalt_workbench::querystore::View;
 use cobalt_workbench::state::{AppState, Folder};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
@@ -50,7 +51,7 @@ pub fn it(label: impl Into<String>, a: TreeAction) -> Item {
 }
 
 /// The row's context menu (empty: the row has none).
-pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: bool, dacpacs: bool) -> Vec<Item> {
+pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: bool, features: &cobalt_core::FeatureSettings) -> Vec<Item> {
     match &row.kind {
         RowKind::SparkRoot => {
             let session = if !spark_ready && !spark_starting { it("Start session", TreeAction::SparkSession(true)) } else { it("Stop session", TreeAction::SparkSession(false)) };
@@ -100,9 +101,12 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
             if !is_bacpac(state, *profile) && !is_kusto(state, *profile) {
                 v.push(it("Import data from file…", TreeAction::ImportFile { profile: *profile, database: database.clone() }));
             }
-            if dacpacs && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::dacpac::supports) {
+            if features.dacpac && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::dacpac::supports) {
                 v.push(it("Extract dacpac…", TreeAction::ExtractDacpac { profile: *profile, database: database.clone() }));
                 v.push(it("Publish dacpac…", TreeAction::PublishDacpac { profile: *profile, database: database.clone() }));
+            }
+            if features.query_store && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::querystore::supports) {
+                v.push(Item::Sub("Query Store".into(), View::ALL.iter().map(|view| it(view.label(), TreeAction::QueryStore { profile: *profile, database: database.clone(), view: *view })).collect()));
             }
             v.push(it("Copy name", TreeAction::CopyText(database.clone())));
             v

@@ -98,6 +98,8 @@ pub enum MetadataRequest {
     TableLinks { obj: ObjectRef },
     /// The whole schema (a dacpac).
     ReadSchema { database: String },
+    /// Plans in the database's Query Store.
+    StoredPlans { database: String, ids: Vec<i64> },
 }
 
 impl MetadataRequest {
@@ -117,6 +119,7 @@ impl MetadataRequest {
             Self::DistinctValues { .. } | Self::SampleValues { .. } => "values of a column",
             Self::TableLinks { .. } => "foreign keys",
             Self::ReadSchema { .. } => "whole schema",
+            Self::StoredPlans { .. } => "plans in Query Store",
         }
     }
 }
@@ -174,6 +177,7 @@ pub enum MetadataResponse {
     /// `outgoing`: the table's foreign keys; `incoming`: other tables' keys pointing at it.
     Links { outgoing: Vec<KeyInfo>, incoming: Vec<KeyInfo> },
     Schema { engine: EngineInfo, reading: Box<cobalt_schema::Reading> },
+    StoredPlans(Vec<StoredPlan>),
 }
 
 impl MetadataResponse {
@@ -190,6 +194,7 @@ impl MetadataResponse {
             Self::NamedValues(v) => ("values", v.len()),
             Self::Links { outgoing, incoming } => ("foreign keys", outgoing.len() + incoming.len()),
             Self::Schema { reading, .. } => ("tables", reading.schema.tables.len()),
+            Self::StoredPlans(v) => ("plans", v.len()),
             Self::Probe(_) | Self::Catalog(_) | Self::Script(_) | Self::TableStats(_) => return None,
         })
     }

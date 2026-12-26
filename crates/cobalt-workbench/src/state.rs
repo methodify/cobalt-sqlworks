@@ -196,6 +196,8 @@ pub enum MetaPurpose {
     CompletionValues { tab: TabId, key: String },
     /// Fabric Studio: a lakehouse SQL endpoint's catalog for a drift check.
     FabricDrift { item_id: String },
+    /// Open Query Store's plans in a new tab (`querystore::open`).
+    StoredPlans { ids: Vec<i64>, before: bool },
     /// A dacpac dialog's database (`dacpac::on_read`).
     Dacpac { id: u64 },
 }
@@ -2739,6 +2741,16 @@ impl AppState {
                 Err(e) => tracing::warn!(error = %e, "catalog load failed"),
                 _ => {}
             },
+            MetaPurpose::StoredPlans { ids, before } => {
+                let opened = match result {
+                    Ok(R::StoredPlans(plans)) => crate::querystore::open(self, &ids, plans, before),
+                    Ok(_) => Err("unexpected answer".into()),
+                    Err(e) => Err(format!("Could not read the plan from Query Store: {e}")),
+                };
+                if let Err(e) = opened {
+                    out.push(Followup::Toast(ToastKind::Error, e));
+                }
+            }
             MetaPurpose::Dacpac { id } => out.push(Followup::DacpacRead {
                 id,
                 result: match result {

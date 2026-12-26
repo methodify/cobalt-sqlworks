@@ -64,6 +64,20 @@ impl ObjectKind {
     }
 }
 
+/// A plan that a database's Query Store has, with what it measured while it has kept it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredPlan {
+    pub plan_id: i64,
+    pub query_id: i64,
+    pub query: String,
+    /// The showplan. Query Store can have none for a plan it doesn't keep any more.
+    pub xml: Option<String>,
+    pub runs: i64,
+    pub avg_ms: f64,
+    pub avg_cpu_ms: f64,
+    pub avg_reads: f64,
+}
+
 /// A fully qualified schema object.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ObjectRef {

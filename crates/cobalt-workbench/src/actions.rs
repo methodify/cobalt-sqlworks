@@ -22,6 +22,8 @@ pub enum ResultsAction {
     LoadLinks { set: usize },
     /// Open a referenced or related row in a new tab.
     OpenLink { set: usize, row: usize, link: rowform::LinkKind },
+    /// A Query Store row's plan in a new tab, beside its other one or alone.
+    OpenStoredPlan { set: usize, row: usize, compare: bool },
     /// Top values: keep only (or hide) rows with this display value in `column`.
     TopValueFilter { set: usize, column: usize, value: String, exclude: bool },
     /// The filter builder: filter the grid, or write the conditions into the query and run it.
@@ -146,6 +148,8 @@ pub enum TreeAction {
     ImportFile { profile: ProfileId, database: String },
     ExtractDacpac { profile: ProfileId, database: String },
     PublishDacpac { profile: ProfileId, database: String },
+    /// A query tab over the database's Query Store, run at once.
+    QueryStore { profile: ProfileId, database: String, view: crate::querystore::View },
     /// A Spark SQL query tab on this lakehouse (None = plain local Spark, no lakehouse).
     SparkQuery(Option<crate::sparkq::SparkEntry>),
     /// A Spark SQL tab whose lakehouse is picked from its toolbar.

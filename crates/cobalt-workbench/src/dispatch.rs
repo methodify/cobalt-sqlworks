@@ -618,6 +618,8 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         Command::CheckForUpdates => state.update_check_requested = true,
         Command::KeyboardShortcuts => state.shortcuts_open = true,
         Command::Diagnostics => state.dialog = Dialog::Diagnostics,
+        Command::QueryStoreTop => crate::querystore::from_tab(state, cx, idx, crate::querystore::View::Top),
+        Command::QueryStoreRegressed => crate::querystore::from_tab(state, cx, idx, crate::querystore::View::Regressed),
         Command::Quit
         | Command::Find
         | Command::Replace
