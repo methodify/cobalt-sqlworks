@@ -112,3 +112,52 @@ where
         Ok(())
     }
 }
+
+/// Cobalt patch: a bulk load whose tokens the caller encodes (see COBALT-PATCH.md).
+#[derive(Debug)]
+pub struct RawBulkLoad<'a, S>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    connection: &'a mut Connection<S>,
+    packet_id: u8,
+    buf: BytesMut,
+}
+
+impl<'a, S> RawBulkLoad<'a, S>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    pub(crate) fn new(connection: &'a mut Connection<S>) -> Self {
+        let packet_id = connection.context_mut().next_packet_id();
+        Self {
+            connection,
+            packet_id,
+            buf: BytesMut::new(),
+        }
+    }
+
+    /// Adds bytes to the stream. Full packets go to the server.
+    pub async fn send(&mut self, bytes: &[u8]) -> crate::Result<()> {
+        self.buf.extend_from_slice(bytes);
+        let size = (self.connection.context().packet_size() as usize) - HEADER_BYTES;
+        while self.buf.len() > size {
+            let data = self.buf.split_to(size);
+            self.connection
+                .write_to_wire(PacketHeader::bulk_load(self.packet_id), data)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Ends the stream. The caller reads the answer with `Client::next_token`.
+    pub async fn finish(mut self) -> crate::Result<()> {
+        TokenDone::default().encode(&mut self.buf)?;
+        self.send(&[]).await?;
+        let mut header = PacketHeader::bulk_load(self.packet_id);
+        header.set_status(PacketStatus::EndOfMessage);
+        let data = self.buf.split();
+        self.connection.write_to_wire(header, data).await?;
+        self.connection.flush_sink().await
+    }
+}

@@ -148,7 +148,7 @@ mod tests {
             z.start_file(format!("Data/dbo.T{i}/é.BCP"), SimpleFileOptions::default().compression_method(if i % 2 == 0 { Deflated } else { Stored }).large_file(large)).unwrap();
             z.write_all(&vec![b'x'; i % 50]).unwrap();
         }
-        z.set_comment(comment);
+        let _ = z.set_comment(comment);
         z.finish().unwrap().into_inner()
     }
 

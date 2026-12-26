@@ -51,7 +51,7 @@ brief plus four parallel research passes (web + source-code reading), ~25k words
 - `design/schema_model.md` — one model of a SQL Server schema, read from a dacpac or the catalog (Slate 8).
 - `research/bacpac_spike.md` — a bacpac can be queried in place: its encoding, measurements, and what a mounted one needs (Slate 8).
 - `design/mcp_server.md` — coding agents that query through Cobalt: who can connect, what they can run, proposals (Slate 8).
-- `design/bacpac.md` — a bacpac as a read-only connection: how queries read it, memory, and **Check file** (Slate 8).
+- `design/bacpac.md` — a bacpac as a read-only connection: how queries read it, memory, and **Check file**; export and import, both ways with SqlPackage (Slate 8).
 - `design/query_store.md` — Query Store insights: top and regressed queries as query tabs, and their plans in the viewer.
 - `design/diagnostics.md` — **Collect Diagnostics**: what the report records, why it can't hold a name, and what it found about opening a bacpac.
 - `design/dacpac.md` — extract a dacpac and publish one: the plan, its risk labels, and how the script undoes itself.

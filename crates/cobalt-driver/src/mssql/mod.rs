@@ -12,12 +12,14 @@
 //! * [`convert`] — `COLMETADATA`/rows → `ColumnInfo` / Arrow `RecordBatch`
 //! * [`catalog`] — `sys.*` reads, [`script`] — "Script as …"
 
+mod bacpac;
 mod bulk;
 mod catalog;
 mod config;
 mod connect;
 mod convert;
 mod exec;
+mod native;
 mod schema;
 mod script;
 mod transport;
@@ -322,6 +324,12 @@ impl Connection for MssqlConnection {
     async fn read_schema(&mut self, database: &str) -> Result<cobalt_schema::Reading> {
         self.settle().await?;
         schema::read(self, database).await
+    }
+    async fn export_bacpac(&mut self, to: &std::path::Path, version: &str, tell: crate::bacpac::Tell<'_>) -> Result<crate::bacpac::Exported> {
+        bacpac::export(self, to, version, tell).await
+    }
+    async fn import_bacpac(&mut self, from: Arc<cobalt_bacpac::Bacpac>, tell: crate::bacpac::Tell<'_>) -> Result<crate::bacpac::Imported> {
+        bacpac::import(self, from, tell).await
     }
     async fn list_referencing(&mut self, obj: &ObjectRef) -> Result<Vec<KeyInfo>> {
         self.settle().await?;

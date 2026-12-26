@@ -182,8 +182,8 @@ impl<R: Read> PartReader<R> {
                     n += 1;
                 }
                 Err(Stop::More) if !self.done => self.fill()?,
-                Err(Stop::More) => return Err(Error::Row { column: self.columns[0].name.clone(), of: self.columns[0].sql_type.clone(), what: "the last row is cut off", at: self.before + self.start as u64 }),
-                Err(Stop::Bad(c, what)) => return Err(Error::Row { column: self.columns[c].name.clone(), of: self.columns[c].sql_type.clone(), what, at: self.before + self.start as u64 }),
+                Err(Stop::More) => return Err(self.bad(0, "the last row is cut off")),
+                Err(Stop::Bad(c, what)) => return Err(self.bad(c, what)),
             }
         }
         if n == 0 {
@@ -191,6 +191,38 @@ impl<R: Read> PartReader<R> {
         }
         let arrays = out.into_iter().map(Builder::finish).collect();
         Ok(Some(RecordBatch::try_new_with_options(self.schema.clone(), arrays, &RecordBatchOptions::new().with_row_count(Some(n)))?))
+    }
+
+    /// The next row as it is in the file: where each value is, with the bytes they are in. `None`
+    /// after the last row.
+    pub fn next_row(&mut self, at: &mut Vec<Option<(usize, usize)>>) -> Result<Option<&[u8]>> {
+        at.resize(self.columns.len(), None);
+        loop {
+            if self.start == self.end {
+                if self.done {
+                    return Ok(None);
+                }
+                self.fill()?;
+                if !self.probed {
+                    self.probe();
+                }
+                continue;
+            }
+            match row(&self.columns, &self.buf[..self.end], self.start, at) {
+                Ok(next) => {
+                    self.start = next;
+                    return Ok(Some(&self.buf[..self.end]));
+                }
+                Err(Stop::More) if !self.done => self.fill()?,
+                Err(Stop::More) => return Err(self.bad(0, "the last row is cut off")),
+                Err(Stop::Bad(c, what)) => return Err(self.bad(c, what)),
+            }
+        }
+    }
+
+    fn bad(&self, column: usize, what: &'static str) -> Error {
+        let c = &self.columns[column];
+        Error::Row { column: c.name.clone(), of: c.sql_type.clone(), what, at: self.before + self.start as u64 }
     }
 
     fn projected(&self) -> Vec<SqlType> {
@@ -362,7 +394,7 @@ impl Builder {
             S::DateTime2 { .. } => Builder::DateTime2(TimestampMicrosecondBuilder::with_capacity(rows)),
             S::DateTimeOffset { .. } => Builder::Offset(TimestampMicrosecondBuilder::with_capacity(rows).with_data_type(t.arrow_type())),
             S::Char { .. } | S::VarChar { len: Some(_) } | S::NChar { .. } | S::NVarChar { len: Some(_) } => Builder::Wide(StringBuilder::new(), String::new()),
-            S::VarChar { len: None } | S::Text | S::NVarChar { len: None } | S::NText | S::Xml => Builder::WideLarge(LargeStringBuilder::new(), String::new()),
+            S::VarChar { len: None } | S::Text | S::NVarChar { len: None } | S::NText | S::Xml | S::Json | S::Vector { .. } => Builder::WideLarge(LargeStringBuilder::new(), String::new()),
             S::UniqueIdentifier => Builder::Guid(StringBuilder::new()),
             S::SqlVariant => Builder::Variant(StringBuilder::new()),
             S::Binary { .. } | S::VarBinary { len: Some(_) } | S::Timestamp => Builder::Bytes(BinaryBuilder::new()),

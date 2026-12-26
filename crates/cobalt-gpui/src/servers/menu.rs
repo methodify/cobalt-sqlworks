@@ -92,7 +92,7 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
             it("Edit group…", TreeAction::EditGroup(*id)),
             it("Delete group", TreeAction::DeleteGroup(*id)),
         ],
-        RowKind::Server(id) => server(state, *id),
+        RowKind::Server(id) => server(state, *id, features.bacpac_transfer),
         RowKind::Database { profile, database } => {
             let mut v = vec![
                 it("New Query", TreeAction::NewQuery { profile: *profile, database: Some(database.clone()) }),
@@ -104,6 +104,9 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
             if features.dacpac && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::dacpac::supports) {
                 v.push(it("Extract dacpac…", TreeAction::ExtractDacpac { profile: *profile, database: database.clone() }));
                 v.push(it("Publish dacpac…", TreeAction::PublishDacpac { profile: *profile, database: database.clone() }));
+            }
+            if features.bacpac_transfer && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::dacpac::supports) {
+                v.push(it("Export bacpac…", TreeAction::ExportBacpac { profile: *profile, database: database.clone() }));
             }
             if features.query_store && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::querystore::supports) {
                 v.push(Item::Sub("Query Store".into(), View::ALL.iter().map(|view| it(view.label(), TreeAction::QueryStore { profile: *profile, database: database.clone(), view: *view })).collect()));
@@ -126,7 +129,7 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
     }
 }
 
-fn server(state: &AppState, id: cobalt_core::ProfileId) -> Vec<Item> {
+fn server(state: &AppState, id: cobalt_core::ProfileId, transfer: bool) -> Vec<Item> {
     let lib = &state.library;
     let Some(p) = lib.profile(id) else { return vec![] };
     let node = lib.servers.get(&id);
@@ -146,6 +149,9 @@ fn server(state: &AppState, id: cobalt_core::ProfileId) -> Vec<Item> {
         }
     } else {
         v.push(it("Connect", TreeAction::ConnectServer(id)));
+    }
+    if connected && transfer && node.and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::dacpac::supports) {
+        v.push(it("Import bacpac…", TreeAction::ImportBacpac { profile: id, database: None }));
     }
     if bacpac {
         v.push(it("Check file", TreeAction::CheckBacpac(id)));

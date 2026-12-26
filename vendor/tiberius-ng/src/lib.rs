@@ -241,7 +241,7 @@ pub use sql_browser::SqlBrowser;
 pub use tds::codec::ActivityId;
 pub use tds::{
     codec::{
-        AltMetaDataColumn, BaseMetaDataColumn, BulkLoadRequest, ColumnData, ColumnFlag,
+        AltMetaDataColumn, BaseMetaDataColumn, BulkLoadRequest, ColumnData, ColumnFlag, RawBulkLoad,
         FixedLenType, IntoRow, IsolationLevel, MetaDataColumn, TokenAltMetaData, TokenAltRow,
         TokenRow, TypeInfo, TypeLength, VarLenContext, VarLenType,
     },

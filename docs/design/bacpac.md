@@ -54,6 +54,54 @@ Measured on this computer with a made-up file of 1.08 GB (40 million orders, 3.1
 
 A bacpac doesn't say how its rows are laid out. The reader knows each type's layout, and checks lengths as it goes, so a wrong guess almost always gives an error rather than wrong values. Where two layouts are known to exist, it tries them on the first 1,000 rows and keeps the one that fits.
 
+## Export and import
+
+*Built 2026-12-26 (w-496c), for SQL Server, Azure SQL, and SQL database in Fabric.*
+
+**Export bacpac…** is in a database's menu, and **Import bacpac…** in a server's. Either runs on a connection of its own. Hide its dialog and go on working: the status bar shows how far it is, and brings the result back. There is one at a time, and Cobalt doesn't quit while it runs.
+
+| Part | Place |
+|---|---|
+| Reads and loads the rows | `crates/cobalt-driver/src/mssql/bacpac.rs` |
+| A value from TDS to the file's format, and back | `crates/cobalt-driver/src/mssql/native.rs` |
+| Writes the file | `crates/cobalt-bacpac/src/write.rs`, `crates/cobalt-schema/src/pack.rs` |
+| What to make before the rows and after them | `crates/cobalt-schema/src/import.rs` |
+| The job and its dialog | `crates/cobalt-workbench/src/bacpac.rs`, `crates/cobalt-gpui/src/dialogs/forms/bacpac.rs` |
+
+### Export
+
+- **It never leaves out a table.** If one has a type that Cobalt can't write, nothing is exported.
+- **The rows are of one moment where the database allows snapshots.** Azure SQL does. SQL Server does after `ALTER DATABASE … SET ALLOW_SNAPSHOT_ISOLATION ON`. Otherwise the tables are read one after the other, and the result says so. Memory-optimized tables are always read after the others.
+- **It refuses masked values.** Without the `UNMASK` permission, the file would hold the masks as if they were the data. Where a security policy filters a table, the result names the table.
+- **The file appears when it is whole.** Until then it is `….bacpac.part`, and a cancel removes it.
+
+### Import
+
+- **It makes the database**, with the collation of the file. On Azure SQL, you choose the service objective. Fabric makes its databases itself, so there you name an empty one.
+- **It refuses a database that isn't empty.** If it made the database, it removes it again after an error or a cancel.
+- **Tables come first, then rows, then everything else**: indexes, foreign keys, checks, code, and permissions. Clustered indexes and columnstores are part of the first step. If the server refuses something after the rows, the import goes on, and the result lists it. **Open their SQL** puts it in a query tab.
+- **Numbers go on where they were**, for identity columns and for sequences.
+- **`rowversion` values are new**, as with SqlPackage.
+
+### Is it correct?
+
+`crates/cobalt-driver/tests/transfer.rs` compares the rows as the bytes that the file has for them:
+
+| Check | Databases |
+|---|---|
+| Cobalt's export, imported by Cobalt, gives an equal schema, equal rows, and the same next numbers. | Every type (`tests/bacpac/types.sql`), WideWorldImporters, WideWorldImportersDW, AdventureWorksLT |
+| SqlPackage's export has the same rows as Cobalt's. | The same four |
+| SqlPackage imports Cobalt's file, and the rows are equal. In a `sql_variant`, only the number of rows is compared, because SqlPackage changes the types. | The same four |
+| Cobalt imports SqlPackage's file, and the rows are equal. | The same four |
+
+WideWorldImporters has 4.7 million rows (427 MB). On this computer, Cobalt exported it in about 20 s and imported it in about 45 s, with other tests running.
+
+The same checks passed on Azure SQL on 2026-12-26 (S0 databases) for every type, with `json` and `vector` too, and for AdventureWorksLT.
+
+SQL database in Fabric has not been tried against a real server.
+
+To run the checks, set `COBALT_TEST_MSSQL=1`, `COBALT_TEST_SCHEMA=1` for the samples, and `COBALT_SQLPACKAGE` to the path of `sqlpackage.exe`, then run `cargo test -p cobalt-driver --test transfer`. To check the dialogs, run `COBALT_PASSWORD=… bash scripts/gpui-transfer.sh` on a fresh test copy.
+
 ## Not done
 
 - **A Parquet cache.** The file is fast enough without one (see the spike). It could come later as an action on one table.

@@ -14,6 +14,8 @@ pub(crate) struct Context {
     /// COMPUTE clause id that the matching `ALTROW` rows refer back to.
     alt_metas: HashMap<u16, Arc<TokenAltMetaData<'static>>>,
     spn: Option<String>,
+    /// Cobalt patch: a `sql_variant` comes back as its bytes.
+    raw_variants: bool,
 }
 
 impl Context {
@@ -26,7 +28,18 @@ impl Context {
             last_meta: None,
             alt_metas: HashMap::new(),
             spn: None,
+            raw_variants: false,
         }
+    }
+
+    /// Cobalt patch (see COBALT-PATCH.md).
+    pub fn raw_variants(&self) -> bool {
+        self.raw_variants
+    }
+
+    /// Cobalt patch (see COBALT-PATCH.md).
+    pub fn set_raw_variants(&mut self, on: bool) {
+        self.raw_variants = on;
     }
 
     pub fn next_packet_id(&mut self) -> u8 {

@@ -51,7 +51,7 @@ pub fn schema() -> Schema {
         ..Default::default()
     };
     let empty = Table { name: Name::new("dbo", "Nothing here"), ansi_nulls: true, columns: vec![column("Id", of("int"), false)], ..Default::default() };
-    let odd = Table { name: Name::new("dbo", "Odd"), ansi_nulls: true, columns: vec![column("Secret", of("json"), true)], ..Default::default() };
+    let odd = Table { name: Name::new("dbo", "Odd"), ansi_nulls: true, columns: vec![column("Secret", of("quaternion"), true)], ..Default::default() };
     let module = |kind, schema: &str, name: &str, definition: &str| Module { kind, name: Name::new(schema, name), definition: definition.into(), ansi_nulls: true, quoted_identifier: true, ..Default::default() };
     Schema {
         options: Options { collation: "SQL_Latin1_General_CP1_CI_AS".into(), compatibility: 160, ..Default::default() },

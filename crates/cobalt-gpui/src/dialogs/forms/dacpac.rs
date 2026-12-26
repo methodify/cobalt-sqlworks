@@ -21,12 +21,12 @@ fn file(path: &std::path::Path) -> String {
     path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn count(n: usize, one: &str) -> String {
+pub(super) fn count(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
 
 /// A heading and its lines, in a box that scrolls when there are many.
-fn list(id: &'static str, heading: String, lines: &[String]) -> AnyElement {
+pub(super) fn list(id: &'static str, heading: String, lines: &[String]) -> AnyElement {
     v_flex()
         .gap_1()
         .child(status(id, heading))

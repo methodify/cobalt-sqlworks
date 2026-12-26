@@ -34,6 +34,7 @@ cobalt-sqlite.workspace = true
 cobalt-duckdb.workspace = true
 cobalt-sql.workspace = true
 cobalt-schema.workspace = true
+cobalt-bacpac.workspace = true
 tokio-postgres.workspace = true
 postgres-native-tls.workspace = true
 native-tls.workspace = true
@@ -48,7 +49,6 @@ winreg = "0.56"
 
 [dev-dependencies]
 tempfile.workspace = true
-cobalt-bacpac.workspace = true
 native-tls = "0.2"
 tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

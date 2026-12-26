@@ -26,7 +26,7 @@ crates/cobalt-results   Arrow chunk store: spill, display cache, sort/filter vie
 crates/cobalt-sql       T-SQL lexer, batches/statements, completion, format, snippets; kql.rs does KQL
 crates/cobalt-plan      showplan XML -> model, layout, icons (fixtures from real SQL Server)
 crates/cobalt-schema    one model of a SQL Server schema, read from a dacpac's model.xml or from the catalog; writes dacpacs and plans a publish (docs/design/dacpac.md)
-crates/cobalt-bacpac    reads the rows of a bacpac into Arrow (docs/research/bacpac_spike.md); the connection over it is in cobalt-local (docs/design/bacpac.md)
+crates/cobalt-bacpac    reads the rows of a bacpac into Arrow, and writes bacpacs (docs/research/bacpac_spike.md); the connection over it is in cobalt-local (docs/design/bacpac.md)
 crates/cobalt-store     SQLite: connection library, history (FTS5), tab snapshots, settings TOML, ADS import
 crates/cobalt-auth      Entra PKCE loopback / device code / az CLI / service principal, keyring
 crates/cobalt-export    CSV/TSV/JSON/JSONL/XML/Markdown/Excel/Parquet/Arrow; cobalt-export-delta = delta-rs
@@ -41,7 +41,7 @@ assets/world.bin        outlines under the map view (scripts/make-world.py, from
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)
 site/                   GitHub Pages homepage (static; lists the latest release via the GitHub API)
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)
-scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/dacpac/bacpac/agents/kusto/quack/querystore/popout/popresults/popdash.sh (checks on a test copy)
+scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/dacpac/bacpac/transfer/agents/kusto/quack/querystore/popout/popresults/popdash.sh (checks on a test copy)
 tests/seed.sql          test database for the Docker SQL Server
 tests/seed_postgres.sql test database for the Docker PostgreSQL
 ```
@@ -77,6 +77,8 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
   start servers on localhost (docs/design/duckdb_server.md).
 - Dacpac publish: `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver --test publish`; add `COBALT_TEST_SCHEMA=1` for the four
   sample databases (docs/design/schema_model.md). `scripts/gpui-dacpac.sh` checks the dialogs.
+- Bacpac export and import: `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver --test transfer`; `COBALT_TEST_SCHEMA=1` adds the
+  samples and `COBALT_SQLPACKAGE` Microsoft's tool (docs/design/bacpac.md). `scripts/gpui-transfer.sh` checks the dialogs.
 - Coding agents: `cargo test -p cobalt-workbench --test agents` (with the same variables for SQL Server, PostgreSQL, and
   DuckDB); `scripts/gpui-agents.sh` drives `cobalt mcp` as an agent would.
 - File databases: `cargo test -p cobalt-driver --test files`; set `COBALT_TEST_DUCKDB` to the app's data folder

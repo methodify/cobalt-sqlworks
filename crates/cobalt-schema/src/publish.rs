@@ -620,12 +620,12 @@ fn schema_bound(m: &Module) -> bool {
 }
 
 /// Every expression of a table that can call a function: of its columns, its defaults, its checks.
-fn expressions(t: &Table) -> impl Iterator<Item = &str> {
+pub(crate) fn expressions(t: &Table) -> impl Iterator<Item = &str> {
     let columns = t.columns.iter().flat_map(|c| c.computed.iter().map(|k| k.expression.as_str()).chain(c.default.iter().map(|d| d.expression.as_str())));
     columns.chain(t.checks.iter().map(|c| c.expression.as_str()))
 }
 
-fn step(action: Action, kind: &'static str, object: impl Into<String>, risk: Risk, why: impl Into<String>, sql: impl Into<String>) -> Step {
+pub(crate) fn step(action: Action, kind: &'static str, object: impl Into<String>, risk: Risk, why: impl Into<String>, sql: impl Into<String>) -> Step {
     Step { action, kind, object: object.into(), risk, why: why.into(), batches: vec![sql.into()], settings: (true, true) }
 }
 

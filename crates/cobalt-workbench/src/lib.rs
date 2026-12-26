@@ -16,6 +16,7 @@ pub mod agent;
 pub mod agents;
 pub mod commands;
 pub mod copy;
+pub mod bacpac;
 pub mod dacpac;
 pub mod dashboard;
 pub mod delta_schema;

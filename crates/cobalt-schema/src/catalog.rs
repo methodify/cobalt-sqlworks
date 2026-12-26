@@ -178,7 +178,7 @@ pub fn queries() -> Vec<(&'static str, String)> {
         q(
             "permissions",
             // the server grants the owner CONNECT by itself
-            "SELECT p.state, p.permission_name AS permission, p.class_desc AS class, COALESCE(os.name, sc.name, ts.name, rp.name, xs.name) AS a, COALESCE(o.name, t.name, x.name) AS b, c.name AS c, g.name AS [to] \
+            "SELECT p.state, p.permission_name AS permission, p.class_desc AS class, COALESCE(os.name COLLATE DATABASE_DEFAULT, sc.name COLLATE DATABASE_DEFAULT, ts.name COLLATE DATABASE_DEFAULT, rp.name COLLATE DATABASE_DEFAULT, xs.name COLLATE DATABASE_DEFAULT) AS a, COALESCE(o.name COLLATE DATABASE_DEFAULT, t.name COLLATE DATABASE_DEFAULT, x.name COLLATE DATABASE_DEFAULT) AS b, c.name AS c, g.name AS [to] \
              FROM sys.database_permissions p JOIN sys.database_principals g ON g.principal_id = p.grantee_principal_id \
              LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id LEFT JOIN sys.columns c ON p.class = 1 AND p.minor_id > 0 AND c.object_id = p.major_id AND c.column_id = p.minor_id \
              LEFT JOIN sys.schemas sc ON p.class = 3 AND sc.schema_id = p.major_id LEFT JOIN sys.types t ON p.class = 6 AND t.user_type_id = p.major_id LEFT JOIN sys.schemas ts ON ts.schema_id = t.schema_id \
@@ -189,7 +189,7 @@ pub fn queries() -> Vec<(&'static str, String)> {
         q(
             "properties",
             "SELECT p.class, RTRIM(COALESCE(o.type, fg.type)) AS type, p.name, CAST(p.value AS nvarchar(max)) AS value, \
-             COALESCE(os.name, sc.name, ts.name, xs.name, tts.name, pr.name, fg.name, pf.name, df.name) AS a, COALESCE(o.name, t.name, x.name, tt.name) AS b, COALESCE(c.name, i.name, a.name, tc.name) AS c \
+             COALESCE(os.name COLLATE DATABASE_DEFAULT, sc.name COLLATE DATABASE_DEFAULT, ts.name COLLATE DATABASE_DEFAULT, xs.name COLLATE DATABASE_DEFAULT, tts.name COLLATE DATABASE_DEFAULT, pr.name COLLATE DATABASE_DEFAULT, fg.name COLLATE DATABASE_DEFAULT, pf.name COLLATE DATABASE_DEFAULT, df.name COLLATE DATABASE_DEFAULT) AS a, COALESCE(o.name COLLATE DATABASE_DEFAULT, t.name COLLATE DATABASE_DEFAULT, x.name COLLATE DATABASE_DEFAULT, tt.name COLLATE DATABASE_DEFAULT) AS b, COALESCE(c.name COLLATE DATABASE_DEFAULT, i.name COLLATE DATABASE_DEFAULT, a.name COLLATE DATABASE_DEFAULT, tc.name COLLATE DATABASE_DEFAULT) AS c \
              FROM sys.extended_properties p LEFT JOIN sys.objects o ON p.class IN (1, 2, 7) AND o.object_id = p.major_id LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id \
              LEFT JOIN sys.columns c ON p.class = 1 AND p.minor_id > 0 AND c.object_id = p.major_id AND c.column_id = p.minor_id LEFT JOIN sys.parameters a ON p.class = 2 AND a.object_id = p.major_id AND a.parameter_id = p.minor_id \
              LEFT JOIN sys.indexes i ON p.class = 7 AND i.object_id = p.major_id AND i.index_id = p.minor_id LEFT JOIN sys.schemas sc ON p.class = 3 AND sc.schema_id = p.major_id \
@@ -302,6 +302,8 @@ impl TypeColumns {
     fn read(&self) -> DataType {
         let wide = matches!(self.r#type.as_str(), "nchar" | "nvarchar");
         let length = if self.length < 0 { Length::Max } else { Length::Of((self.length / if wide { 2 } else { 1 }) as u16) };
+        // eight bytes, then four for each number
+        let length = if self.r#type == "vector" { Length::Of((self.length - 8).max(0) as u16 / 4) } else { length };
         DataType::built_in(&self.r#type, Some(length), Some(self.precision), Some(self.scale))
     }
 }

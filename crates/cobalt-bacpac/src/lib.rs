@@ -1,4 +1,4 @@
-//! Reads the rows of a bacpac where they are, table by table, without a server.
+//! Reads the rows of a bacpac where they are, table by table, without a server; and writes bacpacs.
 //!
 //! A bacpac is a zip: `model.xml` has the schema, and `Data/<schema>.<table>/TableData-NNN-NNNNN.BCP`
 //! the rows, in SQL Server's native bulk-copy format. Every part starts at a row, so parts can be
@@ -8,13 +8,15 @@
 mod decode;
 mod directory;
 mod layout;
+mod write;
 
 pub use decode::PartReader;
 pub use layout::{column_type, DataColumn, Layout};
+pub use write::{put, Writer, PART};
 
 use arrow::datatypes::{Field, Schema as ArrowSchema, SchemaRef};
 use cobalt_core::{diag, SqlType};
-use cobalt_schema::{dac, Name, Reading};
+use cobalt_schema::{dac, Name, Reading, Schema};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -154,6 +156,17 @@ pub struct Table {
 }
 
 impl Table {
+    /// Without any rows.
+    pub fn new(t: &cobalt_schema::Table, of: &Schema) -> Table {
+        let columns = t.columns.iter().filter(|c| c.computed.is_none()).map(|c| DataColumn::new(c, of)).collect::<Result<Vec<_>>>();
+        let (columns, problem) = match columns {
+            Ok(c) => (c, None),
+            Err(e) => (Vec::new(), Some(Arc::new(e))),
+        };
+        let schema = Arc::new(ArrowSchema::new(columns.iter().map(field).collect::<Vec<_>>()));
+        Table { name: t.name.clone(), columns, schema, parts: Vec::new(), problem }
+    }
+
     pub fn size(&self) -> u64 {
         self.parts.iter().map(|p| p.size).sum()
     }
@@ -227,13 +240,7 @@ impl Bacpac {
         for t in &reading.schema.tables {
             let mut own = parts.remove(&format!("{}.{}", t.name.schema, t.name.name)).unwrap_or_default();
             own.sort_by(|a, b| a.name.cmp(&b.name));
-            let columns = t.columns.iter().filter(|c| c.computed.is_none()).map(|c| DataColumn::new(c, &reading.schema)).collect::<Result<Vec<_>>>();
-            let (columns, problem) = match columns {
-                Ok(c) => (c, None),
-                Err(e) => (Vec::new(), Some(Arc::new(e))),
-            };
-            let schema = Arc::new(ArrowSchema::new(columns.iter().map(|c| field(c)).collect::<Vec<_>>()));
-            tables.push(Table { name: t.name.clone(), columns, schema, parts: own, problem });
+            tables.push(Table { parts: own, ..Table::new(t, &reading.schema) });
         }
         step.n("columns", tables.iter().map(|t| t.columns.len()).sum::<usize>()).n("tables with rows", tables.iter().filter(|t| !t.parts.is_empty()).count());
         step.n("tables that can't be read", tables.iter().filter(|t| t.problem.is_some()).count());

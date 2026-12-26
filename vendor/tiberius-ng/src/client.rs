@@ -22,7 +22,7 @@ use crate::{
         codec::{self, IteratorJoin},
         stream::{QueryStream, TokenStream},
     },
-    BulkLoadRequest, ColumnFlag, MetaDataColumn, SqlReadBytes, ToSql,
+    BulkLoadRequest, ColumnFlag, MetaDataColumn, RawBulkLoad, SqlReadBytes, ToSql,
 };
 use codec::{
     BatchRequest, ColumnData, IsolationLevel, PacketHeader, RpcParam, RpcProcId, TokenRpcRequest,
@@ -509,6 +509,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             .try_unfold()
             .try_next()
             .await
+    }
+
+    /// Whether a `sql_variant` comes back as [`ColumnData::Binary`] with all its bytes (its type,
+    /// its properties, and its value) instead of as the value alone.
+    ///
+    /// [`ColumnData::Binary`]: enum.ColumnData.html
+    pub fn set_raw_variants(&mut self, on: bool) {
+        self.connection.context_mut().set_raw_variants(on);
+    }
+
+    /// Runs `statement`, an `INSERT BULK`, and returns what takes the data stream: a COLMETADATA
+    /// token and ROW tokens that the caller encodes.
+    pub async fn bulk_load_raw(&mut self, statement: &str) -> crate::Result<RawBulkLoad<'_, S>> {
+        self.connection.flush_stream().await?;
+        let req = BatchRequest::new(
+            statement.to_string(),
+            self.connection.context().transaction_descriptor(),
+        );
+        let id = self.connection.context_mut().next_packet_id();
+        self.connection.send(PacketHeader::batch(id), req).await?;
+        TokenStream::new(&mut self.connection).flush_done().await?;
+        Ok(RawBulkLoad::new(&mut self.connection))
     }
 
     /// `true` when no response bytes are pending on the connection.

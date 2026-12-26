@@ -5,7 +5,7 @@
 
 use crate::dac::XML_USAGES;
 use crate::refs::{self, Known, Parts};
-use crate::{model::*, Error, Result};
+use crate::{model::*, Error, Result, State};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Seek, Write};
@@ -52,11 +52,28 @@ pub struct About {
     pub product_version: String,
 }
 
+/// What a bacpac's files say about the rows in it.
+#[derive(Debug, Clone, Default)]
+pub struct Exported {
+    pub state: State,
+    pub rows: u64,
+    /// The files with rows, by their paths in the package, and the table each is of.
+    pub parts: Vec<(String, Name)>,
+}
+
 /// Write `schema` as a dacpac. Gives what was left out, with how many of each.
 pub fn write_package(schema: &Schema, about: &About, to: impl Write + Seek) -> Result<BTreeMap<String, usize>> {
-    let (model, left_out) = model_xml(schema, about.platform);
-    let sum: String = Sha256::digest(model.as_bytes()).iter().map(|b| format!("{b:02X}")).collect();
     let mut zip = zip::ZipWriter::new(to);
+    let left_out = write_files(&mut zip, schema, about, None)?;
+    zip.finish().map_err(|e| Error::Package(e.to_string()))?;
+    Ok(left_out)
+}
+
+/// The files of a dacpac, or with `exported` those that a bacpac has beside its rows.
+pub fn write_files<W: Write + Seek>(zip: &mut zip::ZipWriter<W>, schema: &Schema, about: &About, exported: Option<&Exported>) -> Result<BTreeMap<String, usize>> {
+    let none = State::default();
+    let (model, left_out) = model_of(schema, exported.map_or(&none, |e| &e.state), about.platform);
+    let sum: String = Sha256::digest(model.as_bytes()).iter().map(|b| format!("{b:02X}")).collect();
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut file = |name: &str, text: &str| -> Result<()> {
         zip.start_file(name, options).map_err(|e| Error::Package(e.to_string()))?;
@@ -70,23 +87,52 @@ pub fn write_package(schema: &Schema, about: &About, to: impl Write + Seek) -> R
     file(
         "Origin.xml",
         &format!(
-            "{head}<DacOrigin xmlns=\"{NAMESPACE}\">\r\n  <PackageProperties>\r\n    <Version>3.1.0.0</Version>\r\n    <ContainsExportedData>false</ContainsExportedData>\r\n    <StreamVersions>\r\n      \
+            "{head}<DacOrigin xmlns=\"{NAMESPACE}\">\r\n  <PackageProperties>\r\n    <Version>3.1.0.0</Version>\r\n    <ContainsExportedData>{}</ContainsExportedData>\r\n    <StreamVersions>\r\n      \
              <Version StreamName=\"Data\">2.0.0.0</Version>\r\n      <Version StreamName=\"DeploymentContributors\">1.0.0.0</Version>\r\n    </StreamVersions>\r\n  </PackageProperties>\r\n  \
              <Operation>\r\n    <Identity>{}</Identity>\r\n    <Start>{at}</Start>\r\n    <End>{at}</End>\r\n    <ProductName>Cobalt SQL Works</ProductName>\r\n    <ProductVersion>{version}</ProductVersion>\r\n    \
-             <ProductSchema>{NAMESPACE}</ProductSchema>\r\n  </Operation>\r\n  <Checksums>\r\n    <Checksum Uri=\"/model.xml\">{sum}</Checksum>\r\n  </Checksums>\r\n  \
+             <ProductSchema>{NAMESPACE}</ProductSchema>\r\n  </Operation>\r\n{}  <Checksums>\r\n    <Checksum Uri=\"/model.xml\">{sum}</Checksum>\r\n  </Checksums>\r\n  \
              <ModelSchemaVersion>{}</ModelSchemaVersion>\r\n</DacOrigin>",
+            exported.is_some(),
             uuid::Uuid::new_v4(),
+            exported.map_or(String::new(), |e| format!("  <ExportStatistics>\r\n    <TableRowCountTotalTag>{}</TableRowCountTotalTag>\r\n  </ExportStatistics>\r\n", e.rows)),
             about.platform.format(),
         ),
     )?;
-    file("[Content_Types].xml", &format!("{head}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"text/xml\" /></Types>"))?;
-    zip.finish().map_err(|e| Error::Package(e.to_string()))?;
+    let mut more = "";
+    if let Some(e) = exported {
+        more = "<Default Extension=\"BCP\" ContentType=\"application/octet-stream\" /><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\" />";
+        let mut rels = format!("{head}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+        for (n, (path, table)) in e.parts.iter().enumerate() {
+            for (key, name) in [("table", &table.name), ("schema", &table.schema)] {
+                rels += &format!("<Relationship Type=\"{key}={}\" Target=\"/{}\" Id=\"{}{n}\" />", escape(name), escape(path), &key[..1]);
+            }
+        }
+        file("_rels/.rels", &(rels + "</Relationships>"))?;
+    }
+    file("[Content_Types].xml", &format!("{head}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"text/xml\" />{more}</Types>"))?;
     Ok(left_out)
+}
+
+/// A name as part of a URI: `ETL%20Cutoff`.
+pub fn uri(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out += &format!("%{b:02X}");
+        }
+    }
+    out
 }
 
 /// The `model.xml` of `schema`, and what is not in it.
 pub fn model_xml(schema: &Schema, platform: Platform) -> (String, BTreeMap<String, usize>) {
-    let mut w = Writer { schema, known: Known::of(schema), next: 2, out: Vec::new(), left_out: BTreeMap::new() };
+    model_of(schema, &State::default(), platform)
+}
+
+fn model_of(schema: &Schema, state: &State, platform: Platform) -> (String, BTreeMap<String, usize>) {
+    let mut w = Writer { schema, state, known: Known::of(schema), next: 2, out: Vec::new(), left_out: BTreeMap::new() };
     w.everything();
     let Writer { mut out, left_out, .. } = w;
     out.sort_by(|a, b| a.kind.cmp(b.kind));
@@ -255,6 +301,13 @@ impl Element {
     }
 }
 
+/// What the server said while the file was made.
+fn online(name: &str, value: &str) -> Element {
+    let mut a = new("OnlinePropertyAnnotation", Some(name.into()));
+    a.value("Value", value);
+    a
+}
+
 fn truth(b: bool) -> &'static str {
     if b {
         "True"
@@ -303,6 +356,7 @@ fn quoted(s: &str) -> String {
 
 struct Writer<'a> {
     schema: &'a Schema,
+    state: &'a State,
     known: Known<'a>,
     /// The last number given to an annotation; the database's options have 1.
     next: u32,
@@ -423,7 +477,12 @@ impl<'a> Writer<'a> {
     }
 
     fn type_specifier(&self, t: &DataType) -> Element {
-        let mut e = new(if t.name == "xml" && t.schema.is_none() { "SqlXmlTypeSpecifier" } else { "SqlTypeSpecifier" }, None);
+        let kind = match (&t.schema, t.name.as_str()) {
+            (None, "xml") => "SqlXmlTypeSpecifier",
+            (None, "vector") => "SqlVectorTypeSpecifier",
+            _ => "SqlTypeSpecifier",
+        };
+        let mut e = new(kind, None);
         facets(&mut e, t);
         match self.own_type(t) {
             Some(n) => e.to("Type", n.to_string()),
@@ -464,6 +523,10 @@ impl<'a> Writer<'a> {
         }
         e.in_schema(&q.name.schema);
         e.child("TypeSpecifier", self.type_specifier(&q.data_type));
+        if let Some(s) = self.state.sequences.get(&q.name) {
+            e.annotations.push(online("[CurrentValue]", &s.current));
+            e.annotations.extend(s.last_used.as_ref().map(|v| online("[LastUsedValue]", v)));
+        }
         self.out.push(e);
     }
 
@@ -508,6 +571,9 @@ impl<'a> Writer<'a> {
                 e.value("IdentityIncrement", &i.increment);
             }
             e.flag("IdentityIsNotForReplication", i.not_for_replication);
+            if let Some(v) = self.state.identities.get(of).filter(|_| !table_type) {
+                e.annotations.push(online("[LastValue]", v));
+            }
         }
         e.some("Collation", c.collation.as_ref());
         e.flag("IsRowGuidColumn", c.row_guid);
@@ -751,6 +817,12 @@ impl<'a> Writer<'a> {
             k.flag("IsClustered", i.kind == IndexKind::Clustered);
             k.flag("IsUnique", i.unique);
             self.index_parts(&mut k, &t.name, i, "SqlTableTypeIndexedColumnSpecification");
+            // without this, SqlPackage makes the type without the index
+            self.next += 1;
+            let mut a = new("SqlInlineIndexAnnotation", k.name.clone());
+            a.disambiguator = Some(self.next);
+            k.annotations.push(a);
+            e.attached.push(self.next);
             e.child("Indexes", k);
         }
         e.in_schema(&t.name.schema);
@@ -1026,7 +1098,7 @@ fn number(t: &DataType) -> bool {
 fn facets(e: &mut Element, t: &DataType) {
     match t.length {
         Some(Length::Max) => e.value("IsMax", "True"),
-        Some(Length::Of(n)) => e.value("Length", n),
+        Some(Length::Of(n)) => e.value(if t.name == "vector" && t.schema.is_none() { "Dimension" } else { "Length" }, n),
         None => {}
     }
     e.some("Precision", t.precision);

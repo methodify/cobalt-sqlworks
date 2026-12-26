@@ -153,6 +153,8 @@ impl DataType {
         let mut t = DataType { ..Default::default() };
         match name.as_str() {
             "char" | "varchar" | "nchar" | "nvarchar" | "binary" | "varbinary" => t.length = Some(length.unwrap_or(Length::Of(1))),
+            // how many numbers it has
+            "vector" => t.length = length,
             "decimal" | "numeric" => (t.precision, t.scale) = (Some(precision.unwrap_or(18)), Some(scale.unwrap_or(0))),
             "time" | "datetime2" | "datetimeoffset" => t.scale = Some(scale.unwrap_or(7)),
             "float" => t.precision = Some(precision.unwrap_or(53)),

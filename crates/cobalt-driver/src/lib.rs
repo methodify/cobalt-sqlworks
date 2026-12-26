@@ -3,6 +3,7 @@
 //! The UI never sees driver-specific types. A `Connection` yields Arrow `RecordBatch`es and
 //! `ServerMessage`s through a `QueryStream`; catalog reads return `cobalt_core` types.
 
+pub mod bacpac;
 pub mod error;
 #[cfg(feature = "mssql")]
 pub mod mssql;
@@ -162,6 +163,16 @@ pub trait Connection: Send {
     /// The whole schema of `database`, as a dacpac would hold it.
     async fn read_schema(&mut self, _database: &str) -> Result<cobalt_schema::Reading> {
         Err(DriverError::Unsupported("reading a whole schema needs SQL Server"))
+    }
+    /// Writes the session's database to a bacpac at `to`: its schema and every row. `version` is
+    /// Cobalt's. The [`CancelHandle`] stops it, and then there is no file.
+    async fn export_bacpac(&mut self, _to: &std::path::Path, _version: &str, _tell: bacpac::Tell<'_>) -> Result<bacpac::Exported> {
+        Err(DriverError::Unsupported("exporting a bacpac needs SQL Server"))
+    }
+    /// Makes the session's database, which has to be empty, what the bacpac has. If it fails or is
+    /// cancelled, what it made so far stays.
+    async fn import_bacpac(&mut self, _from: std::sync::Arc<cobalt_bacpac::Bacpac>, _tell: bacpac::Tell<'_>) -> Result<bacpac::Imported> {
+        Err(DriverError::Unsupported("importing a bacpac needs SQL Server"))
     }
     /// Up to `limit` distinct non-null values of a column, as text, sorted (the Explore filter
     /// picker). May be unsupported on an engine.

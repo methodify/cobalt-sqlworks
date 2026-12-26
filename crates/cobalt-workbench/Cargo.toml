@@ -28,6 +28,7 @@ cobalt-export-delta.workspace = true
 cobalt-import.workspace = true
 cobalt-sqlite.workspace = true
 cobalt-schema.workspace = true
+cobalt-bacpac.workspace = true
 cobalt-duckdb.workspace = true
 cobalt-plan.workspace = true
 cobalt-fabric.workspace = true

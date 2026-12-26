@@ -90,9 +90,9 @@ pub(crate) fn layout(t: &SqlType, nullable: bool) -> Option<Layout> {
         S::Char { len: Some(n) } if !nullable => Some(Layout::Fixed(*n as usize * 2)),
         S::Char { .. } | S::VarChar { len: Some(_) } | S::NChar { .. } | S::NVarChar { len: Some(_) } | S::Binary { .. } | S::VarBinary { len: Some(_) } | S::Timestamp => Some(Layout::Prefixed(2)),
         S::Text | S::NText | S::Image => Some(Layout::Prefixed(4)),
-        S::VarChar { len: None } | S::NVarChar { len: None } | S::VarBinary { len: None } | S::Xml | S::Geography | S::Geometry | S::HierarchyId => Some(Layout::Prefixed(8)),
+        S::VarChar { len: None } | S::NVarChar { len: None } | S::VarBinary { len: None } | S::Xml | S::Json | S::Vector { .. } | S::Geography | S::Geometry | S::HierarchyId => Some(Layout::Prefixed(8)),
         S::SqlVariant => Some(Layout::Variant),
-        S::Json | S::Vector { .. } | S::Other { .. } => None,
+        S::Other { .. } => None,
     }
 }
 
@@ -110,7 +110,7 @@ fn lengths(t: &SqlType) -> Lengths {
         S::Decimal { .. } | S::Numeric { .. } => (19, 19, false),
         S::Char { len: Some(n) } | S::VarChar { len: Some(n) } | S::NChar { len: Some(n) } | S::NVarChar { len: Some(n) } => (0, *n as usize * 2, true),
         S::Binary { len: Some(n) } | S::VarBinary { len: Some(n) } => (0, *n as usize, false),
-        S::Char { .. } | S::VarChar { .. } | S::NChar { .. } | S::NVarChar { .. } | S::Text | S::NText | S::Xml => (0, i32::MAX as usize, true),
+        S::Char { .. } | S::VarChar { .. } | S::NChar { .. } | S::NVarChar { .. } | S::Text | S::NText | S::Xml | S::Json | S::Vector { .. } => (0, i32::MAX as usize, true),
         _ => (0, i32::MAX as usize, false),
     };
     Lengths { min, max, even }

@@ -65,6 +65,7 @@ pub struct SessionManager {
     next_req: Arc<AtomicU64>,
     next_run: Arc<AtomicU64>,
     driver: Arc<dyn Driver>,
+    refresh: CredRefresher,
     events_tx: crossbeam_channel::Sender<Event>,
     repaint: Arc<dyn Fn() + Send + Sync>,
 }
@@ -97,18 +98,23 @@ impl SessionManager {
         let handle = runtime.handle().clone();
         let events_tx = etx.clone();
         let repaint_app = Arc::clone(&repaint);
-        let shared = Shared { events: etx, repaint, driver: driver.clone(), budget, spill_dir, refresh };
+        let shared = Shared { events: etx, repaint, driver: driver.clone(), budget, spill_dir, refresh: refresh.clone() };
         std::thread::Builder::new()
             .name("cobalt-session-main".into())
             .spawn(move || {
                 runtime.block_on(dispatcher(rx, shared));
             })
             .expect("session thread");
-        Self { tx, events: erx, handle, next_req: Arc::new(AtomicU64::new(1)), next_run: Arc::new(AtomicU64::new(1)), driver, events_tx, repaint: repaint_app }
+        Self { tx, events: erx, handle, next_req: Arc::new(AtomicU64::new(1)), next_run: Arc::new(AtomicU64::new(1)), driver, refresh, events_tx, repaint: repaint_app }
     }
 
     pub fn driver(&self) -> Arc<dyn Driver> {
         self.driver.clone()
+    }
+
+    /// Credentials for a connection made outside the actors, refreshed as theirs are.
+    pub fn refresher(&self) -> CredRefresher {
+        self.refresh.clone()
     }
 
     pub fn send(&self, cmd: Command) {

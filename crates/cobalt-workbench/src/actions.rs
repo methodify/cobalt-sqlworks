@@ -148,6 +148,9 @@ pub enum TreeAction {
     ImportFile { profile: ProfileId, database: String },
     ExtractDacpac { profile: ProfileId, database: String },
     PublishDacpac { profile: ProfileId, database: String },
+    ExportBacpac { profile: ProfileId, database: String },
+    /// `database`: the name to begin with.
+    ImportBacpac { profile: ProfileId, database: Option<String> },
     /// A query tab over the database's Query Store, run at once.
     QueryStore { profile: ProfileId, database: String, view: crate::querystore::View },
     /// A Spark SQL query tab on this lakehouse (None = plain local Spark, no lakehouse).

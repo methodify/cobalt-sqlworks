@@ -129,12 +129,36 @@ This is an extrapolation, not a measurement. At the 200-column table's rates and
 - The first read is limited by the disk. At 2 GB/s, 25 GB takes about 13 s; a slower disk would set the pace instead of the processor.
 - One very large part would read on one thread, at 0.3 to 1 GB of row data a second. Whether a real file of this size has such parts isn't known.
 
+## Found out since
+
+SqlPackage 170.6 exported a database of every type, and the bytes were compared with what the server
+holds (2026-12-26, w-496c, `crates/cobalt-driver/tests/transfer.rs`):
+
+- `char NOT NULL` has no length. It is n UTF-16 units, padded with spaces where a character takes two
+  or more bytes in the column's code page. Nullable `char` has the 2-byte length.
+- `json` and `vector` are text with an 8-byte length, like `nvarchar(max)`. SqlPackage writes a vector
+  as `[0.5,-1,4]`. The server's own text for it has 8 digits (`5.0000000e-001`), one too few to give
+  every number back exactly. Cobalt writes that text, and its export says so.
+- `rowversion` columns are in the data, with a 2-byte length. An import can't load them: the server
+  gives each row a new value.
+- An alias type is written as the type it stands for.
+- In a `sql_variant`, a `decimal` always has 17 bytes, and a time always has 5 bytes in units of
+  100 ns. Its properties hold the original scale. A length there is that of the value, not the
+  declared one.
+- A part of a table has at most about 4.19 MB, before compression.
+- `Origin.xml` says that there is data (`ContainsExportedData`) and how many rows.
+  `_rels/.rels` has two relationships for each part, one names the table and one the schema.
+- `model.xml` holds how far the numbers have come, in `OnlinePropertyAnnotation`: `LastValue` on an
+  identity column (`0` where the table never had a row, and left out when it is 1), and
+  `CurrentValue` and `LastUsedValue` on a sequence.
+- SqlPackage itself changes types inside a `sql_variant` when it imports: `date` becomes `datetime`,
+  `varchar` becomes `nvarchar`, and `decimal` becomes `numeric`. It does so with its own files too.
+- SqlPackage doesn't export a database that has encrypted code, or synonyms for objects on another
+  server.
+
 ## Not known
 
-- How a real bacpac holds `char` and `varchar`. No Microsoft sample has any. That they are UTF-16 comes from an open source reader ([bac-tract](https://github.com/gsiems/bac-tract)) and from what `bcp -N` writes. The same reader has seen `char NOT NULL` with a length before it, so Cobalt tries both.
-- Whether `rowversion` columns are in the data. Cobalt tries both here too.
-- How DacFx writes `sql_variant`. The tests cover only what `bcp` writes.
-- `json`, `vector`, sparse columns, column sets, and other CLR types.
+- Sparse columns, column sets, and other CLR types.
 - A real D365 file: its parts, its model, and its total size.
 
 If a column's type isn't known, the reader can't find the next row. It must refuse that table with a clear message and still open the others.

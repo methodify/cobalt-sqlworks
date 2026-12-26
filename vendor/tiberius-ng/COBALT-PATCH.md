@@ -40,6 +40,17 @@ operation due to a system update", so Cobalt sends one on every connection.
 `ActivityId::with_connection_id` and `Config::activity_id` are additive; decoding accepts
 both the 36-byte and legacy 20-byte forms. Candidate for an upstream PR.
 
+## Raw bulk load and raw `sql_variant` (bacpac export and import)
+
+- `Client::bulk_load_raw(statement)` sends an `INSERT BULK` statement that the caller wrote and
+  returns a `RawBulkLoad`: `send(&[u8])` takes the bytes of COLMETADATA and ROW tokens, and
+  `finish()` ends the message. Upstream's `bulk_insert` describes the columns itself, from a query,
+  and encodes each value on its own.
+- `Client::set_raw_variants(true)` gives a `sql_variant` as `ColumnData::Binary`: its base type,
+  properties, and value as they came. Upstream decodes it, which loses the type.
+
+Both are additive.
+
 ## Named pipes and LocalDB: no patch
 
 `Client::connect` takes any async stream, so `cobalt-driver` passes it a Windows named pipe

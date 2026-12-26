@@ -1,13 +1,15 @@
 //! A SQL Server database's schema as one model ([`Schema`]), whichever way it was read: from the
 //! `model.xml` in a dacpac or bacpac ([`dac`]), or from the catalog of a live database
 //! ([`catalog`]). Reading one database both ways gives equal models. [`pack`] writes a model as a
-//! dacpac, and [`publish`] plans what makes one database like another.
+//! dacpac, [`publish`] plans what makes one database like another, and [`import`] splits that plan
+//! around the rows of a bacpac.
 //!
 //! Neither reader drops anything silently: what it met and could not put in the model is counted in
 //! [`Reading::unread`]. No UI, no driver: the driver runs [`catalog::queries`] and hands back rows.
 
 pub mod catalog;
 pub mod dac;
+pub mod import;
 mod model;
 pub mod pack;
 pub mod publish;
@@ -27,6 +29,23 @@ pub struct Reading {
     /// What the model has no place for, with how often it was met: `SqlTable.LockEscalation`,
     /// `encrypted module`. A dacpac written from a reading with any of these would lose them.
     pub unread: BTreeMap<String, usize>,
+    /// Only a bacpac's has any.
+    pub state: State,
+}
+
+/// How far the numbers a database gives out have come: part of its data, not of its schema.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct State {
+    /// The last value of an identity column, by its table. None for one that never had a row.
+    pub identities: BTreeMap<Name, String>,
+    pub sequences: BTreeMap<Name, SequenceState>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SequenceState {
+    /// The start value for a sequence that nothing has used.
+    pub current: String,
+    pub last_used: Option<String>,
 }
 
 impl Reading {

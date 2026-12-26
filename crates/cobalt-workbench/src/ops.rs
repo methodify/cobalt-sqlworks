@@ -1695,6 +1695,8 @@ pub fn tree_action(state: &mut AppState, cx: &Ctx, action: TreeAction) {
             }
         }
         TreeAction::ExtractDacpac { profile, database } => crate::dacpac::extract(state, cx, profile, &database, None),
+        TreeAction::ExportBacpac { profile, database } => crate::bacpac::export(state, cx, profile, &database, None),
+        TreeAction::ImportBacpac { profile, database } => crate::bacpac::import(state, cx, profile, database.as_deref(), None),
         TreeAction::PublishDacpac { profile, database } => crate::dacpac::publish(state, cx, profile, &database, None),
         TreeAction::QueryStore { profile, database, view } => crate::querystore::view_tab(state, cx, profile, &database, view),
         TreeAction::MoveProfile { profile, group } => move_profile(state, cx, profile, group),

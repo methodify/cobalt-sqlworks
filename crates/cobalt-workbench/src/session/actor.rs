@@ -214,7 +214,7 @@ pub async fn tab_actor(
 }
 
 /// Run one statement and drain its response; a server error becomes `Err`.
-async fn run_simple(conn: &mut dyn Connection, sql: &str) -> Result<(), DriverError> {
+pub(crate) async fn run_simple(conn: &mut dyn Connection, sql: &str) -> Result<(), DriverError> {
     let mut stream = conn.execute(sql, &ExecOptions::default()).await?;
     let mut err: Option<ServerMessage> = None;
     while let Some(item) = stream.next().await {

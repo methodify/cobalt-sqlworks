@@ -59,6 +59,16 @@ where
         return Ok(ColumnData::String(None));
     }
 
+    // Cobalt patch: the whole value as it is on the wire, type and properties first.
+    if src.context().raw_variants() {
+        if total_len > MAX_VARIANT_PAYLOAD + 2 + u8::MAX as usize {
+            return Err(Error::Protocol(
+                format!("sql_variant: value length {total_len} exceeds the maximum").into(),
+            ));
+        }
+        return Ok(ColumnData::Binary(Some(read_bytes(src, total_len).await?.into())));
+    }
+
     if total_len < 2 {
         return Err(Error::Protocol(
             format!("sql_variant: invalid total length {}", total_len).into(),

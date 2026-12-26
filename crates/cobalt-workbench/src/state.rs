@@ -1807,6 +1807,8 @@ pub struct AppState {
     pub library: Library,
     pub fabric: crate::fabric::FabricState,
     pub azure: crate::azure::AzureState,
+    /// The bacpac export or import that runs, or whose result nobody has seen yet.
+    pub bacpac: Option<Box<crate::bacpac::Job>>,
     pub files: FilesState,
     pub lakehouse_pane: LakehousePane,
     pub tabs: Vec<EditorTab>,
@@ -1984,6 +1986,8 @@ pub enum Dialog {
     Extract(Box<crate::dacpac::ExtractDialog>),
     /// What publishing a dacpac would do, and the buttons that do it.
     Publish(Box<crate::dacpac::PublishDialog>),
+    /// The bacpac export or import (`AppState::bacpac`).
+    Bacpac,
     Password { profile: ConnectionProfile, password: String, remember: bool, purpose: ConnectPurpose, error: Option<String> },
     AuthWaiting { profile: ConnectionProfile, purpose: ConnectPurpose, message: String, device: Arc<parking_lot::Mutex<Option<(String, String)>>>, url: Arc<parking_lot::Mutex<Option<String>>>, cancel: Arc<std::sync::atomic::AtomicBool>, started: Instant },
     Group { group: ServerGroup, is_new: bool },
@@ -2179,6 +2183,7 @@ impl AppState {
             sidebar_view: SidebarView::Servers,
             fabric: Default::default(),
             azure: Default::default(),
+            bacpac: None,
             files: FilesState::default(),
             lakehouse_pane: LakehousePane::default(),
             sidebar_width: 280.0,

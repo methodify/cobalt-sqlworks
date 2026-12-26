@@ -871,7 +871,7 @@ impl CobaltView {
 
     fn front_command(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.active_index() else {
-            if cmd == Command::Quit {
+            if cmd == Command::Quit && !self.hold_quit(cx) {
                 crate::save_window(&self.wb.store, "window", window);
                 self.wb.shutdown();
                 window.remove_window();
@@ -882,6 +882,7 @@ impl CobaltView {
         let on = crate::editkeys::target(self, window, cx);
         let lang = on.as_ref().map(|t| t.lang).unwrap_or("");
         match cmd {
+            Command::Quit if self.hold_quit(cx) => {}
             Command::Quit => {
                 crate::save_window(&self.wb.store, "window", window);
                 self.shutdown(cx);
@@ -2209,6 +2210,27 @@ impl CobaltView {
             }
             right = right.child(div().id("status-spark").text_color(color).child(label).tooltip(|window, cx| crate::kit::tip("The local Spark session, shared by Spark notebooks and Spark tabs (one context per tab).", window, cx)));
         }
+        if let Some(j) = &self.wb.state.bacpac {
+            let label = j.label();
+            let color = if matches!(j.phase, cobalt_workbench::bacpac::Phase::Failed(_)) { theme.danger } else { theme.primary };
+            right = right.child(
+                h_flex()
+                    .id("status-bacpac")
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .test_support()
+                    .cursor_pointer()
+                    .text_color(color)
+                    .child(label)
+                    .tooltip(|window, cx| crate::kit::tip("Show it", window, cx))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        if !v.wb.state.dialog.is_open() {
+                            v.wb.state.dialog = cobalt_workbench::state::Dialog::Bacpac;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
         if cobalt_core::diag::is_on() {
             right = right.child(
                 h_flex()
@@ -2664,6 +2686,15 @@ impl Render for CobaltView {
 
 impl CobaltView {
     /// The window is closing: save tabs, stop sessions.
+    /// A bacpac export or import runs: show it instead of quitting, which would cut it off.
+    pub fn hold_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        let hold = cobalt_workbench::bacpac::hold_quit(&mut self.wb.state);
+        if hold {
+            self.op(|_, cx| cx.toast(cobalt_workbench::state::ToastKind::Warning, "To quit, stop this first, or wait until it is done."), cx);
+        }
+        hold
+    }
+
     pub fn shutdown(&mut self, cx: &mut Context<Self>) {
         crate::popout::close_all(self, cx);
         self.pull_editors(cx);

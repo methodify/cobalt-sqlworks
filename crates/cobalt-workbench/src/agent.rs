@@ -7,6 +7,7 @@
 //! - `views {layout?: stacked|tabs|canvas, columns?, active?: <set>, set?, format?: {col: key|null}}` → the active tab's run: layout, and per result set its `-- cobalt` binding, chart, pivot and formats
 //! - `lineage_sample {rows}`: open a Fabric lineage report with these rows, without signing in (the check scripts)
 //! - `azure_stand_in {base, token}`: read Azure's subscriptions and servers from another address, without signing in (the check scripts)
+//! - `bacpac {action: export|import|start|stop|hide|show|state, profile?, database?, path?}`: export to a file or import one, without the file dialog; an import waits for `start`; `state` tells how far it is
 //! - `dacpac {action: extract|publish|state, profile?, database?, path?}`: open either dialog on a file, without the file dialog; `state` tells what the open one shows
 //! - `guard_profile {profile, on?}`: switch a connection's read-only guard; tabs already connected keep theirs
 //! - `agents {allow?: profile, on?}`: let coding agents query a connection; returns who is connected and what they did
@@ -251,6 +252,7 @@ pub fn dialog_name(d: &crate::state::Dialog) -> &'static str {
         Firewall(_) => "firewall",
         Extract(_) => "extract_dacpac",
         Publish(_) => "publish_dacpac",
+        Bacpac => "bacpac",
         Password { .. } => "password",
         AuthWaiting { .. } => "auth_waiting",
         Group { .. } => "group",
@@ -430,6 +432,48 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                 }
             });
             ActionResult::with(&json!({"removed": n}))
+        }
+        "bacpac" => {
+            use crate::bacpac::{self as b, Phase};
+            let action = arg_str(args, "action").unwrap_or_default();
+            match action.as_str() {
+                "state" => {}
+                "export" | "import" => {
+                    let Some(p) = arg_str(args, "profile").and_then(|k| find_profile(wb, &k)) else { return ActionResult::BadArgs("profile is required".into()) };
+                    let (database, Some(path)) = (arg_str(args, "database"), arg_str(args, "path")) else { return ActionResult::BadArgs("path is required".into()) };
+                    if action == "export" && database.is_none() {
+                        return ActionResult::BadArgs("database is required".into());
+                    }
+                    with_ctx(wb, front, |s, cx| match (action.as_str(), &database) {
+                        ("export", Some(d)) => b::export(s, cx, p.id, d, Some(path.into())),
+                        _ => b::import(s, cx, p.id, database.as_deref(), Some(path.into())),
+                    });
+                }
+                "start" => with_ctx(wb, front, b::start),
+                "stop" => b::stop(&mut wb.state),
+                "hide" => b::close(&mut wb.state),
+                "show" if wb.state.bacpac.is_some() => wb.state.dialog = crate::state::Dialog::Bacpac,
+                "show" => {}
+                _ => return ActionResult::BadArgs("action is export, import, start, stop, hide, show, or state".into()),
+            }
+            ActionResult::with(&match &wb.state.bacpac {
+                None => json!({"phase": "none"}),
+                Some(j) => {
+                    let mut v = match &j.phase {
+                        Phase::Reading => json!({"phase": "reading"}),
+                        Phase::Ask => json!({"phase": "ask", "tables": j.file.as_ref().map(|f| f.tables.len())}),
+                        Phase::Running => json!({"phase": "running"}),
+                        Phase::Stopping => json!({"phase": "stopping"}),
+                        Phase::Exported(x) => json!({"phase": "done", "tables": x.tables, "rows": x.rows, "size": x.size, "left_out": x.left_out, "notes": x.notes}),
+                        Phase::Imported(x) => json!({"phase": "done", "tables": x.tables, "rows": x.rows, "failed": x.failed.iter().map(|f| format!("{}: {}", f.what, f.error)).collect::<Vec<_>>(), "notes": x.notes}),
+                        Phase::Failed(e) => json!({"phase": "failed", "error": e}),
+                    };
+                    v["database"] = json!(j.database);
+                    v["progress"] = json!(j.progress().0);
+                    v["seconds"] = json!(j.elapsed().as_secs_f32());
+                    v
+                }
+            })
         }
         "dacpac" => {
             let action = arg_str(args, "action").unwrap_or_default();

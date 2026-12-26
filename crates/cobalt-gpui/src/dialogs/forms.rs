@@ -10,6 +10,7 @@
 //! Enter confirms and Escape cancels where the egui dialogs do.
 
 mod azure;
+mod bacpac;
 mod confirm;
 mod dacpac;
 mod edit;
@@ -103,6 +104,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
         Dialog::Firewall(_) => azure::firewall(v, window, cx),
         Dialog::Extract(_) => dacpac::extract(v, window, cx),
         Dialog::Publish(_) => dacpac::publish(v, window, cx),
+        Dialog::Bacpac => bacpac::show(v, window, cx),
         Dialog::ConfirmFabricSave { .. } => confirm::fabric_save(v, window, cx),
         Dialog::ConfirmClose { .. } => confirm::close(v, window, cx),
         Dialog::ConfirmCloseMany { .. } => confirm::close_many(v, window, cx),
@@ -153,6 +155,7 @@ fn dialog_key(d: &Dialog) -> Option<String> {
         Dialog::Firewall(f) => format!("firewall:{}", f.server),
         Dialog::Extract(d) => format!("extract:{}", d.path.display()),
         Dialog::Publish(d) => format!("publish:{}", d.path.display()),
+        Dialog::Bacpac => "bacpac".into(),
         Dialog::ConfirmFabricSave { tab_index } => format!("fabric-save:{tab_index}"),
         Dialog::ConfirmClose { tab_index } => format!("close:{tab_index}"),
         Dialog::ConfirmCloseMany { tab_ids, .. } => format!("close-many:{}", tab_ids.len()),
@@ -376,6 +379,10 @@ pub(super) fn cancel(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     }
     if matches!(v.wb.state.dialog, Dialog::AzureBrowse { .. } | Dialog::Firewall(_)) {
         cobalt_workbench::azure::close(&mut v.wb.state);
+        return closed(v, window, cx);
+    }
+    if matches!(v.wb.state.dialog, Dialog::Bacpac) {
+        cobalt_workbench::bacpac::close(&mut v.wb.state);
         return closed(v, window, cx);
     }
     match std::mem::take(&mut v.wb.state.dialog) {

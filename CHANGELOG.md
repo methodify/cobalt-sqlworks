@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Export and import bacpacs.** Right-click a database on SQL Server, Azure SQL, or SQL database in
+  Fabric, and choose **Export bacpac** for one file with its schema and its rows. To make a database
+  from such a file, right-click the server and choose **Import bacpac**. Microsoft's
+  SqlPackage imports Cobalt's files, and Cobalt imports SqlPackage's. You can hide the dialog and go on
+  working: the status bar shows how far it is. Cobalt says what a file leaves out, and what the server
+  refused. To hide the menu items, turn off **Settings > Advanced > Features > Bacpac export and import**.
 - **Let a coding agent query through Cobalt.** An agent such as Claude Code can look at the tables of
   the connections you allow, run queries that only read, and get a plan with Cobalt's findings. It
   never sees a password, and can't open a sign-in prompt. This is off until you turn it on in

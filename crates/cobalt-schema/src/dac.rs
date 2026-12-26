@@ -145,6 +145,12 @@ impl Element {
         self.references(name).iter().map(|r| last(r)).collect()
     }
 
+    /// What the server said when the file was made: `[LastValue]`.
+    fn online(&self, name: &str) -> Option<String> {
+        let a = self.annotations.iter().find(|a| a.kind == "OnlinePropertyAnnotation" && a.name.as_deref() == Some(name))?;
+        a.properties.get("Value").map(|v| v.text.clone())
+    }
+
     fn annotation(&mut self, kind: &str) -> Option<Element> {
         let i = self.annotations.iter().position(|a| a.kind == kind)?;
         Some(self.annotations.remove(i))
@@ -359,7 +365,10 @@ impl Builder {
                 self.out.schema.xml_schemas.push(XmlSchemas { name: e.own_name(), xsd });
                 self.rest(e, &[]);
             }
-            "SqlSequence" => self.sequence(e),
+            "SqlSequence" => {
+                self.sequence_state(&e);
+                self.sequence(e)
+            }
             "SqlTable" => self.table(e),
             "SqlPrimaryKeyConstraint" | "SqlUniqueConstraint" => {
                 let on = e.reference("DefiningTable").map(|t| two(&t)).unwrap_or_default();
@@ -478,7 +487,7 @@ impl Builder {
     fn data_type_of(&mut self, e: &mut Element) -> DataType {
         let length = match (e.flag("IsMax"), e.number::<u16>("Length")) {
             (Some(true), _) => Some(Length::Max),
-            (_, n) => n.map(Length::Of),
+            (_, n) => n.or_else(|| e.number("Dimension")).map(Length::Of),
         };
         let (precision, scale) = (e.number("Precision"), e.number("Scale"));
         let name = e.reference("Type").unwrap_or_default();
@@ -490,6 +499,12 @@ impl Builder {
         match parts.as_slice() {
             [schema, name] if schema != "sys" => DataType { schema: Some(schema.clone()), name: name.clone(), ..Default::default() },
             _ => DataType { xml_schemas, xml_document, ..DataType::built_in(parts.last().map_or("", |s| s), length, precision, scale) },
+        }
+    }
+
+    fn sequence_state(&mut self, e: &Element) {
+        if let Some(current) = e.online("[CurrentValue]") {
+            self.out.state.sequences.insert(e.own_name(), crate::SequenceState { current, last_used: e.online("[LastUsedValue]") });
         }
     }
 
@@ -505,6 +520,9 @@ impl Builder {
             c.data_type = e.element("TypeSpecifier").map(|t| self.data_type(t)).unwrap_or_default();
         }
         if e.flag("IsIdentity") == Some(true) {
+            if let Some((v, on)) = e.online("[LastValue]").zip(e.name.as_deref()) {
+                self.out.state.identities.insert(owner_and_last(on).0, v);
+            }
             c.identity = Some(Identity {
                 seed: e.text("IdentitySeed").unwrap_or_else(|| "1".into()),
                 increment: e.text("IdentityIncrement").unwrap_or_else(|| "1".into()),

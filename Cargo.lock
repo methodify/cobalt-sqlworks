@@ -2019,6 +2019,7 @@ dependencies = [
  "bytes",
  "chrono",
  "cobalt-auth",
+ "cobalt-bacpac",
  "cobalt-core",
  "cobalt-driver",
  "cobalt-duckdb",

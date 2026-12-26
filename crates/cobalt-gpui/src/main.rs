@@ -104,6 +104,9 @@ fn main() {
                 // save the tabs and stop the sessions when the window closes
                 let v = view.clone();
                 window.on_window_should_close(cx, move |window, cx| {
+                    if v.update(cx, |v, cx| v.hold_quit(cx)) {
+                        return false;
+                    }
                     save_window(&v.read(cx).wb.store, "window", window);
                     v.update(cx, |v, cx| v.shutdown(cx));
                     true
