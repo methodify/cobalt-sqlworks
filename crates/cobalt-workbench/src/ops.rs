@@ -3558,6 +3558,19 @@ pub fn load_user_snippets(paths: &AppPaths) -> (Vec<cobalt_sql::snippets::UserSn
     }
 }
 
+/// Open in Excel's folder is Cobalt's own. A workbook goes once nobody has written to it for a day;
+/// one that Excel has open can't be deleted on Windows, and goes another time.
+pub fn remove_old_workbooks(dir: &std::path::Path) {
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        let old = e.metadata().is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|a| a > day)));
+        if old && path.extension().is_some_and(|x| x == "xlsx") {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// The result set (or its selection) as a temporary .xlsx, opened with the system's handler.
 pub fn open_in_excel(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, selection_only: bool) {
     let Some(t) = state.tabs.get(idx) else { return };
@@ -3575,7 +3588,8 @@ pub fn open_in_excel(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, sel
     };
     let base = t.title.split(" · ").next().unwrap_or("results").replace(|c: char| !c.is_alphanumeric() && c != '_' && c != '-', "_");
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
-    let path = std::env::temp_dir().join(format!("cobalt-{base}-{}-{nanos}.xlsx", set + 1));
+    let dir = std::env::temp_dir().join("cobalt-excel");
+    let path = dir.join(format!("{base}-{}-{nanos}.xlsx", set + 1));
     let opts = cobalt_export::ExportOptions::from_settings(&cx.settings.export);
     let fmt = state.formatter.clone().with_max_chars(0);
     let tx = cx.export_tx.clone();
@@ -3584,6 +3598,8 @@ pub fn open_in_excel(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, sel
     std::thread::Builder::new()
         .name("cobalt-open-excel".into())
         .spawn(move || {
+            let _ = std::fs::create_dir_all(&dir);
+            remove_old_workbooks(&dir);
             let mut progress = |_: cobalt_export::Progress| true;
             let result = cobalt_export::export_to_file(&rs, cobalt_export::Format::Excel, &path, &opts, &fmt, &mut progress)
                 .map_err(|e| e.to_string())

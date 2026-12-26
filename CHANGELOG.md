@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **A failed import cleans up after itself.** If the import made a new table, the table goes with it.
+- **Fixed: `_` in a local query works again on the next run.** It means the latest result from another
+  tab. Before, the second run said that the table didn't exist.
+- **Fixed: a file's local table disappeared when you renamed it.**
+- **The memory budget applies to local queries at once.** You no longer need to restart Cobalt.
+- **The connection form shows only what the engine uses.** PostgreSQL no longer lists SQL Server's
+  options, and a warehouse's tables no longer offer **Edit Data**, which can't work there.
+- **On Linux without a keychain, the connection form says where a remembered password goes:** in a file
+  that only your account can read, and that isn't encrypted.
+- **Open in Excel deletes its old workbooks** from the temporary folder after a day.
+- **Spark's Python stays in the runtime folder.** Installing it no longer adds launchers to your `PATH`
+  or entries to the Windows registry.
+
 ## 0.20.0 — 2026-12-26
 
 This release exports and imports bacpacs, connects to Azure Data Explorer, Fabric Eventhouses, and

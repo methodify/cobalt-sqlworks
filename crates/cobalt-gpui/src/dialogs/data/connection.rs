@@ -85,6 +85,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let azure_on = v.wb.settings.features.azure_discovery;
     let kusto_on = v.wb.settings.features.kusto;
     let quack_on = v.wb.settings.features.duckdb_servers;
+    let plain_secrets = v.wb.secrets.plain_file().is_some();
     let ui = &mut v.dialogs_ui.data;
     let Dialog::Connection(d) = &mut v.wb.state.dialog else { return div().into_any_element() };
     ui.open(format!("conn:{:?}", d.profile.id));
@@ -270,6 +271,9 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                     }
                 }, cx)),
             ));
+            if plain_secrets {
+                form = form.child(row("", muted("This computer has no keychain that Cobalt can use. A password you remember goes in a file that only your account can read, and the file isn't encrypted.", cx).max_w(px(300.))));
+            }
         }
         if let Some(t) = &tenant_in {
             form = form.child(row("Tenant", input(t, "Tenant", 300.)));
@@ -448,7 +452,9 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         let o = &d.profile.options;
         let enc_label = ENCRYPT.iter().find(|(e, _)| *e == o.encrypt).map(|(_, l)| *l).unwrap_or("Mandatory");
         let int_label = INTENT.iter().find(|(e, _)| *e == o.application_intent).map(|(_, l)| *l).unwrap_or("ReadWrite");
-        let timeouts = [("Application name", input(app_in, "Application name", 250.)), ("Connect timeout (s)", input(ct_in, "Connect timeout (s)", 80.)), ("Command timeout (s, 0 = none)", input(cmd_in, "Command timeout (s, 0 = none)", 80.))];
+        let timeouts = vec![("Application name", input(app_in, "Application name", 250.)), ("Connect timeout (s)", input(ct_in, "Connect timeout (s)", 80.)), ("Command timeout (s, 0 = none)", input(cmd_in, "Command timeout (s, 0 = none)", 80.))];
+        // only the SQL Server driver has a timeout of its own; the others follow the tab's
+        let timeouts = timeouts.into_iter().take(if postgres || kusto { 2 } else { 3 });
         let adv = if quack {
             v_flex().pl_4().gap_1()
             .child(row("Certificate fingerprint", input(cert_in, "Certificate fingerprint", 250.)))
@@ -469,7 +475,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                         d.profile.options.read_only = c;
                     }
                 }, cx),
-            )).children(timeouts.into_iter().map(|(label, el)| row(label, el))).child(row("", muted("The service stops every query after an hour.", cx)))
+            )).children(timeouts.map(|(label, el)| row(label, el))).child(row("", muted("The service stops every query after an hour.", cx)))
         } else {
             v_flex()
             .pl_4()
@@ -486,20 +492,21 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                     }
                 }, cx),
             ))
-            .child(row("Host name in certificate", input(cert_in, "Host name in certificate", 250.)))
-            .children(timeouts.into_iter().map(|(label, el)| row(label, el)))
-            .child(row(
+            // these three are SQL Server's
+            .when(!postgres, |f| f.child(row("Host name in certificate", input(cert_in, "Host name in certificate", 250.))))
+            .children(timeouts.map(|(label, el)| row(label, el)))
+            .when(!postgres, |f| f.child(row(
                 "Application intent",
                 combo("conn-intent", "Application intent", int_label, INTENT.iter().map(|(e, l)| (l.to_string(), *e == o.application_intent)).collect(), 180., |v, i, _, _| edit(v, |d| d.profile.options.application_intent = INTENT[i].0), cx),
-            ))
-            .child(row(
+            )))
+            .when(!postgres, |f| f.child(row(
                 "",
                 check("conn-msf", "Multi-subnet failover", o.multi_subnet_failover, true, |dl, c| {
                     if let Dialog::Connection(d) = dl {
                         d.profile.options.multi_subnet_failover = c;
                     }
                 }, cx),
-            ))
+            )))
         };
         form = form.child(adv);
     }

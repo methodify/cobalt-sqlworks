@@ -6,6 +6,7 @@ pub mod bacpac;
 pub mod diff;
 pub mod engine;
 pub mod explore;
+mod pool;
 pub mod provider;
 pub mod sqlite_provider;
 pub mod sugar;
@@ -62,9 +63,14 @@ mod tests {
         assert!(plan.contains("ResultSetExec"));
         // rename, deregister by tab
         e.rename("prod", "Prod Orders").unwrap();
+        assert_eq!(e.latest().as_deref(), Some("dev"));
         assert!(e.has_table("prod_orders") && !e.has_table("prod"));
         e.deregister_tab("2");
         assert!(!e.has_table("dev"));
+        // `_` is the result before, so a query over `_` works again on its tab's next run
+        let count = |b: Vec<arrow::array::RecordBatch>| b[0].column(0).as_any().downcast_ref::<arrow::array::Int64Array>().unwrap().value(0);
+        let before = count(e.sql("SELECT count(*) FROM prod_orders").await.unwrap().collect().await.unwrap());
+        assert_eq!(count(e.sql("SELECT count(*) FROM _").await.unwrap().collect().await.unwrap()), before);
         assert_eq!(e.tables().len(), 1);
     }
 
@@ -94,6 +100,10 @@ mod tests {
         let info = e.register_file("rows", &pq).await.unwrap();
         assert!(info.rows_known && info.rows == 4);
         assert_eq!(e.latest().as_deref(), Some("rows"));
+        // a file's table keeps its rows under a new name
+        e.rename("sales", "sales 2").unwrap();
+        assert_eq!(e.latest().as_deref(), Some("rows"));
+        assert_eq!(e.sql("SELECT * FROM sales_2").await.unwrap().count().await.unwrap(), 3);
         // a Delta table written by delta-rs
         let delta_dir = dir.join("dt");
         std::fs::create_dir_all(&delta_dir).unwrap();

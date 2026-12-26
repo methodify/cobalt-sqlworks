@@ -9,7 +9,7 @@ use super::{state_eff, Eff, Line, Menu, Row};
 use crate::kit::ph;
 use cobalt_core::catalog::{ObjectKind, ObjectRef};
 use crate::servers::{menu::kusto_scripts, tree::{kusto_folder, kusto_label}};
-use cobalt_core::{ConnectionProfile, EngineFamily};
+use cobalt_core::{ConnectionProfile, EngineFamily, EngineKind};
 use cobalt_driver::ScriptKind;
 use cobalt_workbench::actions::TreeAction;
 use cobalt_workbench::ops;
@@ -118,7 +118,9 @@ fn object(state: &AppState, theme: &Theme, p: &ConnectionProfile, db: &str, obj:
         menu.push(Menu::item("Explore (pivot builder, no SQL)", wrap(TreeAction::Explore { profile: pid, obj: obj.clone() })).tip("Group, aggregate, filter, and pivot this table in the Explore builder; the SQL it writes runs on this connection"));
     }
     menu.push(Menu::item("New Query", wrap(TreeAction::NewQuery { profile: pid, database: Some(obj.database.clone()) })));
-    if obj.kind == ObjectKind::Table && !kusto {
+    // a warehouse doesn't enforce its keys, and Edit Data needs them
+    let warehouse = state.library.servers.get(&pid).and_then(|n| n.engine.as_ref()).is_some_and(|e| matches!(e.kind, EngineKind::FabricWarehouse | EngineKind::SynapseDedicated));
+    if obj.kind == ObjectKind::Table && !kusto && !warehouse {
         menu.push(Menu::item("Edit Data", wrap(TreeAction::EditData { profile: pid, obj: obj.clone() })).tip("The table in an editable grid: change cells, and add and delete rows. Nothing is written until you save."));
     }
     menu.push(Menu::Sep);

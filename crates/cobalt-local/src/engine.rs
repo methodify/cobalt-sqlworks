@@ -8,7 +8,6 @@ use arrow::datatypes::{DataType, SchemaRef, TimeUnit};
 use cobalt_core::{ColumnInfo, SqlType};
 use cobalt_results::{MemoryBudget, ResultSet};
 use datafusion::dataframe::DataFrame;
-use datafusion::execution::memory_pool::FairSpillPool;
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
 use datafusion::prelude::{SessionConfig, SessionContext};
 use parking_lot::Mutex;
@@ -66,8 +65,15 @@ struct Entry {
 #[derive(Default)]
 struct Registry {
     tables: BTreeMap<String, Entry>,
-    /// The name `_` points at (the most recent result).
-    latest: Option<String>,
+    /// The names `_` has pointed at, the latest last. When the latest goes, `_` is the one before.
+    recent: Vec<String>,
+}
+
+impl Registry {
+    fn touch(&mut self, name: &str) {
+        self.recent.retain(|n| n != name);
+        self.recent.push(name.to_string());
+    }
 }
 
 /// The schema scratch tables live in.
@@ -75,8 +81,12 @@ pub const SCRATCH_SCHEMA: &str = "scratch";
 /// Registry names of scratch tables start with this.
 pub const SCRATCH_PREFIX: &str = "scratch.";
 
+/// The engine works with at least this much memory.
+const MIN_MEMORY: usize = 64 << 20;
+
 pub struct Engine {
     ctx: SessionContext,
+    pool: Arc<crate::pool::ResizablePool>,
     registry: Mutex<Registry>,
     budget: Arc<MemoryBudget>,
     spill_dir: PathBuf,
@@ -93,7 +103,8 @@ impl Engine {
     /// `budget_bytes` sizes the engine's memory pool (operators spill past it, under `spill_dir`).
     pub fn new(budget: Arc<MemoryBudget>, budget_bytes: usize, spill_dir: PathBuf) -> Result<Self, String> {
         let _ = std::fs::create_dir_all(&spill_dir);
-        let rt = RuntimeEnvBuilder::new().with_memory_pool(Arc::new(FairSpillPool::new(budget_bytes.max(64 << 20)))).with_temp_file_path(spill_dir.clone()).build_arc().map_err(|e| e.to_string())?;
+        let pool = Arc::new(crate::pool::ResizablePool::new(budget_bytes.max(MIN_MEMORY)));
+        let rt = RuntimeEnvBuilder::new().with_memory_pool(pool.clone()).with_temp_file_path(spill_dir.clone()).build_arc().map_err(|e| e.to_string())?;
         let config = SessionConfig::new().with_batch_size(8192).with_information_schema(true);
         let ctx = SessionContext::new_with_config_rt(config, rt);
         if let Some(cat) = ctx.catalog("datafusion") {
@@ -101,7 +112,7 @@ impl Engine {
         }
         // delta-rs learns abfss:// (OneLake) once
         deltalake::azure::register_handlers(None);
-        Ok(Self { ctx, registry: Mutex::new(Registry::default()), budget, spill_dir, scratch_dir: Mutex::new(None), generation: std::sync::atomic::AtomicU64::new(1) })
+        Ok(Self { ctx, pool, registry: Mutex::new(Registry::default()), budget, spill_dir, scratch_dir: Mutex::new(None), generation: std::sync::atomic::AtomicU64::new(1) })
     }
 
     /// Where scratch tables persist; the `.parquet` files there register as `scratch.<name>`.
@@ -196,10 +207,15 @@ impl Engine {
         let info = TableInfo { name: name.to_string(), source: TableSource::OneLake { url: url.to_string() }, columns: columns_for(&self.ctx.table_provider(name).await.map_err(|e| e.to_string())?.schema()), rows: 0, rows_known: false, live: false, memory_bytes: None, file_bytes: None };
         let mut r = self.registry.lock();
         r.tables.insert(name.to_string(), Entry { info: info.clone(), rs: None });
-        r.latest = Some(name.to_string());
+        r.touch(name);
         drop(r);
         self.bump();
         Ok(info)
+    }
+
+    /// Give the engine another amount of memory. Queries that are running keep what they hold.
+    pub fn set_memory(&self, bytes: usize) {
+        self.pool.set_limit(bytes.max(MIN_MEMORY));
     }
 
     pub fn budget(&self) -> &Arc<MemoryBudget> {
@@ -231,21 +247,40 @@ impl Engine {
         let mut r = self.registry.lock();
         let live = rs.state().is_live();
         r.tables.insert(name.to_string(), Entry { info: TableInfo { name: name.to_string(), source, columns: rs.columns.clone(), rows: rs.row_count(), rows_known: true, live, memory_bytes: Some(rs.bytes_in_memory()), file_bytes: None }, rs: Some(rs) });
-        r.latest = Some(name.to_string());
+        r.touch(name);
         drop(r);
         self.bump();
+    }
+
+    /// The provider of a registered table (the in-memory catalog answers at once).
+    fn provider(&self, name: &str) -> Option<Arc<dyn datafusion::catalog::TableProvider>> {
+        use futures_util::FutureExt;
+        self.ctx.table_provider(table_ref(name).as_str()).now_or_never()?.ok()
+    }
+
+    /// Point `_` at the most recent table that is still there.
+    fn point_latest(&self) {
+        let before = self.latest();
+        {
+            let mut r = self.registry.lock();
+            let Registry { tables, recent } = &mut *r;
+            recent.retain(|n| tables.contains_key(n));
+        }
+        let now = self.latest();
+        if now == before && now.is_some() {
+            return;
+        }
+        let _ = self.ctx.deregister_table(LATEST);
+        if let Some(p) = now.and_then(|n| self.provider(&n)) {
+            let _ = self.ctx.register_table(LATEST, p);
+        }
     }
 
     /// Forget a table.
     pub fn deregister(&self, name: &str) {
         let _ = self.ctx.deregister_table(name);
-        let mut r = self.registry.lock();
-        r.tables.remove(name);
-        if r.latest.as_deref() == Some(name) {
-            r.latest = None;
-            let _ = self.ctx.deregister_table(LATEST);
-        }
-        drop(r);
+        self.registry.lock().tables.remove(name);
+        self.point_latest();
         self.bump();
     }
 
@@ -321,23 +356,30 @@ impl Engine {
             let Some(e) = r.tables.get(from) else { return Err(format!("no local table named {from}")) };
             (e.rs.clone(), e.info.source.clone())
         };
-        let was_latest = self.registry.lock().latest.as_deref() == Some(from);
+        let provider = self.provider(from);
+        let place = self.registry.lock().recent.iter().position(|n| n == from);
+        let info = self.registry.lock().tables.get(from).map(|e| e.info.clone());
         self.deregister(from);
         if let Some(rs) = rs {
             self.register_result(&to, rs, source);
-            if !was_latest {
-                // register_result makes the new name the latest; restore the previous one
-                let prev = self.registry.lock().tables.values().filter(|e| e.info.name != to).map(|e| e.info.name.clone()).next_back();
-                if let Some(p) = prev {
-                    let prs = self.registry.lock().tables.get(&p).and_then(|e| e.rs.clone());
-                    if let Some(prs) = prs {
-                        let _ = self.ctx.deregister_table(LATEST);
-                        let _ = self.ctx.register_table(LATEST, Arc::new(ResultSetProvider::new(prs)));
-                        self.registry.lock().latest = Some(p);
-                    }
-                }
+        } else if let (Some(p), Some(info)) = (provider, info) {
+            self.ctx.register_table(quote_ident(&to).as_str(), p).map_err(|e| e.to_string())?;
+            self.registry.lock().tables.insert(to.clone(), Entry { info: TableInfo { name: to.clone(), ..info }, rs: None });
+        }
+        // a new name doesn't make the table the latest
+        {
+            let mut r = self.registry.lock();
+            r.recent.retain(|n| *n != to);
+            if let Some(i) = place {
+                let i = i.min(r.recent.len());
+                r.recent.insert(i, to.clone());
             }
         }
+        let _ = self.ctx.deregister_table(LATEST);
+        if let Some(p) = self.latest().and_then(|n| self.provider(&n)) {
+            let _ = self.ctx.register_table(LATEST, p);
+        }
+        self.bump();
         Ok(())
     }
 
@@ -365,7 +407,7 @@ impl Engine {
         let info = TableInfo { name: name.to_string(), source: TableSource::Sqlite { path: path.to_path_buf(), table: table.to_string() }, columns, rows: rows as usize, rows_known: true, live: false, memory_bytes: None, file_bytes: std::fs::metadata(path).ok().map(|m| m.len()) };
         let mut r = self.registry.lock();
         r.tables.insert(name.to_string(), Entry { info: info.clone(), rs: None });
-        r.latest = Some(name.to_string());
+        r.touch(name);
         drop(r);
         self.bump();
         Ok(info)
@@ -391,7 +433,7 @@ impl Engine {
         let info = TableInfo { name: name.to_string(), source: TableSource::DuckDb { path: path.to_path_buf(), table: table.to_string() }, columns: columns_for(&schema), rows: rows as usize, rows_known: true, live: false, memory_bytes: None, file_bytes: std::fs::metadata(path).ok().map(|m| m.len()) };
         let mut r = self.registry.lock();
         r.tables.insert(name.to_string(), Entry { info: info.clone(), rs: None });
-        r.latest = Some(name.to_string());
+        r.touch(name);
         drop(r);
         self.bump();
         Ok(info)
@@ -414,7 +456,7 @@ impl Engine {
         let info = TableInfo { name: name.to_string(), source: TableSource::Bacpac { path: path.to_path_buf(), table: format!("{schema}.{table}") }, columns: file.columns(i), rows: 0, rows_known: false, live: false, memory_bytes: None, file_bytes: Some(file.file.tables[i].size()) };
         let mut r = self.registry.lock();
         r.tables.insert(name.to_string(), Entry { info: info.clone(), rs: None });
-        r.latest = Some(name.to_string());
+        r.touch(name);
         drop(r);
         self.bump();
         Ok(info)
@@ -466,7 +508,7 @@ impl Engine {
         let info = TableInfo { name: name.to_string(), source: TableSource::File { path: path.to_path_buf() }, columns, rows: rows.unwrap_or(0), rows_known: rows.is_some(), live: false, memory_bytes: None, file_bytes: std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len()) };
         let mut r = self.registry.lock();
         r.tables.insert(name.to_string(), Entry { info: info.clone(), rs: None });
-        r.latest = Some(name.to_string());
+        r.touch(name);
         drop(r);
         self.bump();
         Ok(info)
@@ -564,7 +606,7 @@ impl Engine {
     }
 
     pub fn latest(&self) -> Option<String> {
-        self.registry.lock().latest.clone()
+        self.registry.lock().recent.last().cloned()
     }
 
     pub fn has_table(&self, name: &str) -> bool {

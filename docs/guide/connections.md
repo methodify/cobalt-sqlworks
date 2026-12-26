@@ -80,11 +80,12 @@ If the server closes your session, Cobalt opens a new one at the next run. Tempo
 |---|---|
 | **Encrypt** | **Mandatory** encrypts everything, **Strict (TDS 8)** also encrypts the start of the conversation, and **Optional** encrypts if the server can |
 | **Trust server certificate** | Accepts a certificate that no known authority signed. Use it for a test server. |
-| **Host name in certificate** | The name to look for, if it isn't the server's |
+| **Host name in certificate** | SQL Server only. The name to look for, if it isn't the server's |
 | **Application name** | What the server's administrators see for your session |
-| **Connect timeout**, **Command timeout** | How long to wait, in seconds |
-| **Application intent** | **ReadOnly** goes to a readable secondary in an availability group |
-| **Multi-subnet failover** | Tries all the addresses of a listener at the same time |
+| **Connect timeout** | How long to wait for the server, in seconds |
+| **Command timeout** | SQL Server only. How long a query can run, in seconds |
+| **Application intent** | SQL Server only. **ReadOnly** goes to a readable secondary in an availability group |
+| **Multi-subnet failover** | SQL Server only. Tries all the addresses of a listener at the same time |
 
 ## Share connections
 

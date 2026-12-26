@@ -253,6 +253,9 @@ pub(crate) fn uv_env(dirs: &RuntimeDirs) -> Vec<(String, String)> {
         ("UV_PYTHON_PREFERENCE".into(), "only-managed".into()),
         ("UV_NO_PROGRESS".into(), "1".into()),
         ("UV_LINK_MODE".into(), "copy".into()),
+        // Python stays in the runtime folder: no launchers on the PATH, nothing in the registry
+        ("UV_PYTHON_INSTALL_BIN".into(), "0".into()),
+        ("UV_PYTHON_INSTALL_REGISTRY".into(), "0".into()),
     ]
 }
 

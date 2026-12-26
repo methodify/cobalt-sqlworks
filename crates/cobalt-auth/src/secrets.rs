@@ -14,6 +14,10 @@ pub trait SecretStore: Send + Sync {
     fn get(&self, r: &SecretRef) -> Result<Option<Secret>>;
     fn set(&self, r: &SecretRef, s: &Secret) -> Result<()>;
     fn delete(&self, r: &SecretRef) -> Result<()>;
+    /// The file the secrets are in when nothing encrypts them, so that the app can say so.
+    fn plain_file(&self) -> Option<&Path> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -228,19 +232,29 @@ impl FileFallbackStore {
     fn save(&self, map: &BTreeMap<String, String>) -> Result<()> {
         let json = serde_json::to_vec_pretty(map).map_err(|e| AuthError::Secret(e.to_string()))?;
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)
-            .map_err(|e| AuthError::Secret(format!("write {}: {e}", tmp.display())))?;
+        // for its owner only from the first byte; a leftover could have other permissions
+        let _ = std::fs::remove_file(&tmp);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
+        options
+            .open(&tmp)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &json))
+            .map_err(|e| AuthError::Secret(format!("write {}: {e}", tmp.display())))?;
         std::fs::rename(&tmp, &self.path)
             .map_err(|e| AuthError::Secret(format!("rename to {}: {e}", self.path.display())))
     }
 }
 
 impl SecretStore for FileFallbackStore {
+    fn plain_file(&self) -> Option<&Path> {
+        Some(&self.path)
+    }
+
     fn get(&self, r: &SecretRef) -> Result<Option<Secret>> {
         let _g = self.lock.lock().unwrap();
         let map = self.load()?;
@@ -315,6 +329,7 @@ mod tests {
         {
             let store = FileFallbackStore::new(&path);
             assert_eq!(store.get(&r).unwrap(), None);
+            assert_eq!(store.plain_file(), Some(path.as_path()));
             store.set(&r, &Secret::new("tok/with+chars=")).unwrap();
         }
         let raw = std::fs::read_to_string(&path).unwrap();

@@ -279,6 +279,11 @@ async fn run_import(
                     };
                     if let Err(rb) = run_simple(conn, rollback).await {
                         tracing::warn!(error = %rb, "rollback after failed import");
+                    } else if create_sql.is_some() {
+                        // the table was made for this file, and it is empty again
+                        if let Err(d) = run_simple(conn, &format!("DROP TABLE {table}")).await {
+                            tracing::warn!(error = %d, "dropping the table of a failed import");
+                        }
                     }
                 }
                 Err(match e {

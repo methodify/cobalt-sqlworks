@@ -496,6 +496,7 @@ impl Workbench {
         let _ = cobalt_store::save_settings(&self.paths.settings_file(), &self.settings);
         self.state.formatter = CellFormatter::from_settings(&self.settings.results);
         self.budget.set_limit(self.settings.advanced.memory_budget_bytes as usize);
+        self.local.set_memory(self.settings.advanced.memory_budget_bytes as usize);
         self.resolver.set_config(cobalt_auth::entra::EntraConfig::from_settings(&self.settings.connections));
         change
     }

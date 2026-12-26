@@ -42,7 +42,7 @@ Under **Destination**, choose **OneLake lakehouse**, and pick the lakehouse. A D
 
 ![The import dialog, with the columns, their types, and a preview](import.webp "Cobalt suggests types from the content of the file.")
 
-The rows go in as one transaction, so a file that fails leaves no rows behind. If a value doesn't fit its column's type, the import stops and names the column. To load the file anyway, change the column's type to text. If Cobalt made a new table for it, the empty table stays. Kusto has no transactions: there, the message says how many rows went in. A DuckDB server doesn't take files yet.
+The rows go in as one transaction, so a file that fails leaves no rows behind. If a value doesn't fit its column's type, the import stops and names the column. To load the file anyway, change the column's type to text. If Cobalt made a new table for it, that table goes too. Kusto has no transactions: there, the message says how many rows went in. A DuckDB server doesn't take files yet.
 
 **File or lakehouse** sends the file to another format, or to a lakehouse.
 

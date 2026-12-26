@@ -44,7 +44,7 @@ These have your data in them, and anyone who can read your files can read them:
 - **Open tabs** are saved, including ones that you never saved to a file.
 - **Notebooks** have the rows of their results.
 - **Local tables that you keep**, and the **Scratch** database, have rows in them.
-- **Open in Excel** leaves a workbook in your temporary folder.
+- **Open in Excel** puts a workbook in your temporary folder. Cobalt deletes it when you use **Open in Excel** a day or more later.
 
 The log doesn't record your results. It can have the names of servers, databases, files, and accounts, and error messages from a server, which can quote a value.
 

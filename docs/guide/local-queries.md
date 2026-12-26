@@ -14,7 +14,7 @@ Cobalt has a database engine inside. Every result you see is a table for it, and
 1. Run a query in any tab.
 2. Under the result, choose **Query this result**.
 
-A local tab opens with SQL over that result. The table has the name of its tab, such as `sqlquery_1`. `_` means the latest result or file, which is quick for one look. In a query that you run more than once, use the table's name.
+A local tab opens with SQL over that result. The table has the name of its tab, such as `sqlquery_1`. `_` means the latest result or file from another tab, which is quick for one look. It changes when another tab runs, so in a query that you keep, use the table's name.
 
 To start with an empty tab, choose **File > New Local Query**. The **Local tables** sidebar, {key:view.local}, lists every table that you can use.
 

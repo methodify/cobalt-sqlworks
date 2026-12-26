@@ -59,7 +59,7 @@ Cobalt draws Japanese, Arabic, Hindi, and other scripts with your system's fonts
 
 ## Memory
 
-**Result memory budget** is how much memory results can use, 1,024 MB unless you change it. Larger results go to disk. If a [local query](local-queries) runs out of memory, raise this and restart Cobalt.
+**Result memory budget** is how much memory results can use, 1,024 MB unless you change it. Larger results go to disk. If a [local query](local-queries) runs out of memory, raise this. A bacpac connection uses the new amount after you restart Cobalt.
 
 ## The file
 

@@ -69,8 +69,10 @@ failed_import() { # engine, schema, table for a query
   for _ in $(seq 25); do sleep 0.3; said=$(count "name~='ten'"); [ "$said" = 0 ] || break; done
   check "$1: the import names the value that does not fit" "$([ "$said" != 0 ] && echo yes)" "yes"
   A dismiss_dialog >/dev/null; sleep 0.3
+  query "select 7 as n"
+  check "$1: the tab still runs queries" "$(tab 't["run"]["state"]') $(cell 0 0)" "done 7"
   query "select count(*) as n from $3"
-  check "$1: a failed import leaves no rows, and the tab still runs queries" "$(tab 't["run"]["state"]') $(cell 0 0)" "done 0"
+  check "$1: a failed import leaves no table" "$(tab 't["run"]["state"]')" "failed"
   query "drop table if exists $3"
 }
 A guard_profile --args '{"profile":"local","on":false}' >/dev/null
