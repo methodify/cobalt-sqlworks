@@ -102,7 +102,7 @@ impl CobaltView {
                 Some(ShowSettings),
             ],
         );
-        let mut help = vec![Some(Welcome), Some(Changelog), Some(KeyboardShortcuts), Some(SendFeedback), Some(CheckForUpdates), Some(About)];
+        let mut help = vec![Some(Welcome), Some(Changelog), Some(KeyboardShortcuts), Some(SendFeedback), Some(Diagnostics), Some(CheckForUpdates), Some(About)];
         if !self.wb.settings.features.feedback {
             help.retain(|c| *c != Some(SendFeedback));
         }

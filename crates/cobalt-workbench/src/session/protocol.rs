@@ -100,6 +100,27 @@ pub enum MetadataRequest {
     ReadSchema { database: String },
 }
 
+impl MetadataRequest {
+    /// For the diagnostics.
+    pub fn what(&self) -> &'static str {
+        match self {
+            Self::Probe => "server version",
+            Self::ListDatabases => "databases",
+            Self::ListObjects { .. } => "objects",
+            Self::ListColumns { .. } => "columns",
+            Self::ListParameters { .. } => "parameters",
+            Self::ListIndexes { .. } => "indexes",
+            Self::ListKeys { .. } => "keys",
+            Self::LoadCatalog { .. } => "names for completion",
+            Self::Script { .. } => "script",
+            Self::TableStats { .. } => "table size",
+            Self::DistinctValues { .. } | Self::SampleValues { .. } => "values of a column",
+            Self::TableLinks { .. } => "foreign keys",
+            Self::ReadSchema { .. } => "whole schema",
+        }
+    }
+}
+
 /// Session runtime → UI.
 #[derive(Debug)]
 pub enum Event {
@@ -153,4 +174,23 @@ pub enum MetadataResponse {
     /// `outgoing`: the table's foreign keys; `incoming`: other tables' keys pointing at it.
     Links { outgoing: Vec<KeyInfo>, incoming: Vec<KeyInfo> },
     Schema { engine: EngineInfo, reading: Box<cobalt_schema::Reading> },
+}
+
+impl MetadataResponse {
+    /// How many of what came back, for the diagnostics.
+    pub fn size(&self) -> Option<(&'static str, usize)> {
+        Some(match self {
+            Self::Databases(v) => ("databases", v.len()),
+            Self::Objects(v) => ("objects", v.len()),
+            Self::Columns(v) => ("columns", v.len()),
+            Self::Parameters(v) => ("parameters", v.len()),
+            Self::Indexes(v) => ("indexes", v.len()),
+            Self::Keys(v) => ("keys", v.len()),
+            Self::Values(v) => ("values", v.len()),
+            Self::NamedValues(v) => ("values", v.len()),
+            Self::Links { outgoing, incoming } => ("foreign keys", outgoing.len() + incoming.len()),
+            Self::Schema { reading, .. } => ("tables", reading.schema.tables.len()),
+            Self::Probe(_) | Self::Catalog(_) | Self::Script(_) | Self::TableStats(_) => return None,
+        })
+    }
 }

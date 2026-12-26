@@ -7,7 +7,7 @@
 //!     measure open <file>
 //!     measure grow <file> <out> <copies>    every part that many times, for a large file
 //!     measure wide <out> <columns> <rows>   one wide table, most of it empty text and zeros
-//!     measure model <out> <tables> <columns>
+//!     measure model <out> <tables> <columns> [parts]   that many parts of 20 KB, without real rows
 
 use cobalt_bacpac::{Bacpac, Part, Table};
 use cobalt_schema::pack::{write_package, About, Platform};
@@ -333,12 +333,24 @@ async fn main() {
         ["query", file, sql] => query(file, sql).await,
         ["cached", folder, sql] => cached(folder, sql).await,
         ["parquet", file, table, out] => to_parquet(file, table, out),
-        ["open", file] => drop(open(file)),
+        ["open", file] => {
+            cobalt_core::diag::start();
+            drop(open(file));
+            println!("{}", cobalt_core::diag::report(&[]));
+        }
         ["grow", file, out, copies] => grow(file, out, copies.parse().unwrap()),
         ["wide", out, columns, rows] => wide(out, columns.parse().unwrap(), rows.parse().unwrap()),
-        ["model", out, tables, columns] => {
-            let tables = (0..tables.parse().unwrap()).map(|n: usize| wide_table(&format!("TABLE{n}"), columns.parse().unwrap())).collect();
-            package(&Schema { tables, ..Default::default() }, out).finish().unwrap();
+        ["model", out, tables, columns, ref parts @ ..] => {
+            let tables: usize = tables.parse().unwrap();
+            let schema = (0..tables).map(|n: usize| wide_table(&format!("TABLE{n}"), columns.parse().unwrap())).collect();
+            let mut zip = package(&Schema { tables: schema, ..Default::default() }, out);
+            let filler: Vec<u8> = (0..20_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+            let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            for i in 0..parts.first().map_or(0, |p| p.parse::<usize>().unwrap()) {
+                zip.start_file(format!("Data/dbo.TABLE{}/TableData-{:03}-00000.BCP", i % tables, i / tables), stored).unwrap();
+                zip.write_all(&filler).unwrap();
+            }
+            zip.finish().unwrap();
         }
         _ => println!("see the top of this file"),
     }

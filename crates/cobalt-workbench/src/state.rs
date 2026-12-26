@@ -2012,6 +2012,8 @@ pub enum Dialog {
     ConfirmForgetLocal { name: String },
     AdsImport { path: String, summary: Option<String>, error: Option<String> },
     UpdateAvailable { info: crate::update::UpdateInfo },
+    /// Collect steps and times for a report (`cobalt_core::diag` has them).
+    Diagnostics,
 }
 
 /// Where the model chooser lists models from.

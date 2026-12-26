@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod chart;
 pub mod condfmt;
 pub mod dashboard;
+pub mod diag;
 pub mod engine;
 pub mod explore;
 pub mod ids;

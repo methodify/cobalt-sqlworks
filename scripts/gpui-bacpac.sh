@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bacpac checks: open a made-up file, query it, see what its menus offer, read a table from a local
-# query, check the file, see a write refused, and turn the feature off.
+# query, check the file, see a write refused, collect diagnostics, and turn the feature off.
 # Start a test copy first: bash scripts/uia/fresh.sh
 # Usage: bash scripts/gpui-bacpac.sh
 set -u
@@ -33,12 +33,24 @@ said() { A messages | python -c 'import json,sys; print(sum(sys.argv[1] in m["te
 make=target/debug/examples/make.exe
 [ -f "$make" ] || cargo +1.100.0 build -q --offline -p cobalt-bacpac --example make
 "$make" "$work/Made up.bacpac" 100000
+report() { uia find 'name~=Cobalt diagnostics;role=document' | grep -c "$1"; }
+A command --args '{"id":"help.diagnostics"}' >/dev/null; sleep 0.5
+check "Diagnostics are off" "$(count 'name=Not collecting') $(count 'name=Collecting diagnostics')" "1 0"
+click "role=button;name=Start"
+A dismiss_dialog >/dev/null; sleep 0.4
+check "The status bar says that they are on" "$(count 'role=button;name=Collecting diagnostics')" "1"
 A open_path --args "{\"path\":\"$work/Made up.bacpac\"}" >/dev/null
 for _ in $(seq 40); do sleep 0.25; [ "$(tab 'isinstance(t["connection"], dict) and "engine" in t["connection"]')" = True ] && break; done
 check "Opening the file makes a connection" "$(count 'name=server: Made up.bacpac') $(count 'name=database Made up')" "1 1"
 
 run "SELECT TOP (3) o.orderid, c.CustomerName, o.amount FROM sales.Orders o WITH (NOLOCK) JOIN [Sales].[Customers] c ON c.customerid = o.customerid ORDER BY o.Amount DESC"
 check "T-SQL runs on it" "$(rows '[d["total_rows"], d["rows"][0][0], d["columns"][2]["type"]]')" "[3, 99999, 'money']"
+click "role=button;name=Collecting diagnostics"
+check "The report has the steps" "$(report 'bacpac.model.*browse.*query: engine Bacpac, batches 1')" "1"
+check "It has no names" "$(report 'Made up\|Sales\|Orders\|Customer\|bacpac-check')" "0"
+click "role=button;name=Stop"
+check "Stop stops" "$(count 'name^=Stopped: ') $(count 'role=button;name=Collecting diagnostics')" "1 0"
+A dismiss_dialog >/dev/null; sleep 0.4
 run "DELETE FROM Sales.Orders"
 check "A write is refused" "$(tab 't["run"]["state"]') $(said 'read-only')" "failed 1"
 run "SELECT count(*) FROM Sales.Orders" estimated_plan

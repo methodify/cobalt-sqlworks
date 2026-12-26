@@ -68,4 +68,5 @@ once_cell.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 rusqlite.workspace = true
+zip.workspace = true
 async-trait.workspace = true

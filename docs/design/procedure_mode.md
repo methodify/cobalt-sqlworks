@@ -1,6 +1,6 @@
 # Procedure mode: deploy and run in one step
 
-*Status: proposed 2026-12-23 (w-e36c). Nothing is built. Section 7 lists what needs a decision.*
+*Status: declined 2026-12-25 (w-e36c). Nothing is built. Kept in case it comes back.*
 
 You edit a stored procedure, fill in its parameters above the results, and press one button. Cobalt
 deploys the procedure, runs it with those values, and shows the results. A **Test run** does the

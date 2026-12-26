@@ -617,6 +617,7 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         }
         Command::CheckForUpdates => state.update_check_requested = true,
         Command::KeyboardShortcuts => state.shortcuts_open = true,
+        Command::Diagnostics => state.dialog = Dialog::Diagnostics,
         Command::Quit
         | Command::Find
         | Command::Replace

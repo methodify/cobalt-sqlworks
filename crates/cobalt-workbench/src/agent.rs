@@ -277,6 +277,7 @@ pub fn dialog_name(d: &crate::state::Dialog) -> &'static str {
         ConfirmForgetLocal { .. } => "confirm_forget_local",
         AdsImport { .. } => "ads_import",
         UpdateAvailable { .. } => "update_available",
+        Diagnostics => "diagnostics",
     }
 }
 

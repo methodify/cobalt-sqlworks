@@ -18,6 +18,7 @@ pub mod copy;
 pub mod dacpac;
 pub mod dashboard;
 pub mod delta_schema;
+pub mod diagnostics;
 pub mod dispatch;
 pub mod drop;
 pub mod editor_core;

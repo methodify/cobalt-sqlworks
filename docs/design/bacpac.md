@@ -9,6 +9,7 @@ Open or drop a `.bacpac`, and it becomes a read-only connection in the **Servers
 | Part | Place |
 |---|---|
 | Reads rows into Arrow | `crates/cobalt-bacpac` |
+| Where each part is in the zip, in two reads (`docs/design/diagnostics.md`) | `crates/cobalt-bacpac/src/directory.rs` |
 | An open file, its tables for DataFusion, and the connection | `crates/cobalt-local/src/bacpac/` |
 | `CHECK FILE` and its report | `crates/cobalt-local/src/bacpac/check.rs` |
 | A made-up file of any size | `crates/cobalt-bacpac/examples/make.rs` |

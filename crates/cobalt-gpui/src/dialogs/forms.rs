@@ -97,6 +97,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     let body = match &v.wb.state.dialog {
         Dialog::AuthWaiting { .. } => status::auth(v, window, cx),
         Dialog::UpdateAvailable { .. } => status::update(v, window, cx),
+        Dialog::Diagnostics => status::diagnostics(v, window, cx),
         Dialog::HostKey { .. } => confirm::host_key(v, window, cx),
         Dialog::AzureBrowse { .. } => azure::browse(v, window, cx),
         Dialog::Firewall(_) => azure::firewall(v, window, cx),
@@ -146,6 +147,7 @@ fn dialog_key(d: &Dialog) -> Option<String> {
     Some(match d {
         Dialog::AuthWaiting { profile, .. } => format!("auth:{}", profile.id),
         Dialog::UpdateAvailable { info } => format!("update:{}", info.version),
+        Dialog::Diagnostics => "diagnostics".into(),
         Dialog::HostKey { profile, .. } => format!("host-key:{}", profile.id),
         Dialog::AzureBrowse { .. } => "azure".into(),
         Dialog::Firewall(f) => format!("firewall:{}", f.server),

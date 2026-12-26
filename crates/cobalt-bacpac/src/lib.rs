@@ -6,26 +6,29 @@
 //! `docs/design/bacpac.md`, and `docs/research/bacpac_spike.md` for what was measured.
 
 mod decode;
+mod directory;
 mod layout;
 
 pub use decode::PartReader;
 pub use layout::{column_type, DataColumn, Layout};
 
 use arrow::datatypes::{Field, Schema as ArrowSchema, SchemaRef};
-use cobalt_core::SqlType;
+use cobalt_core::{diag, SqlType};
 use cobalt_schema::{dac, Name, Reading};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0}")]
     Io(#[from] io::Error),
-    #[error("{0}")]
-    Zip(#[from] zip::result::ZipError),
+    #[error("the file could not be read as a zip: {0}")]
+    Zip(&'static str),
     #[error("{0}")]
     Schema(#[from] cobalt_schema::Error),
     #[error("{0}")]
@@ -34,13 +37,27 @@ pub enum Error {
     Row { column: String, of: SqlType, what: &'static str, at: u64 },
     #[error("Cobalt can't read the type of column {column}, {of}")]
     Type { column: String, of: String, built_in: bool },
-    #[error("the rows are compressed with {0}, which Cobalt can't read")]
-    Compressed(zip::CompressionMethod),
+    #[error("the file is compressed with method {0}, which Cobalt can't read")]
+    Compressed(u16),
     #[error("{0}")]
     Other(String),
 }
 
 impl Error {
+    /// The kind of error, for the diagnostics.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Error::Io(e) => diag::io_kind(e),
+            Error::Zip(_) => "the zip",
+            Error::Schema(_) => "model.xml",
+            Error::Arrow(_) => "a batch",
+            Error::Row { .. } => "a row",
+            Error::Type { .. } => "a type",
+            Error::Compressed(_) => "the compression",
+            Error::Other(_) => "another error",
+        }
+    }
+
     /// What went wrong without a name or a value from the file, for a report that can be shared.
     pub fn without_names(&self) -> String {
         match self {
@@ -65,14 +82,39 @@ struct Shared {
     file: Arc<File>,
     at: u64,
     len: u64,
+    reads: Arc<Reads>,
+}
+
+/// What reading the file has cost, for the diagnostics.
+#[derive(Default)]
+struct Reads {
+    count: AtomicU64,
+    bytes: AtomicU64,
+    nanos: AtomicU64,
+}
+
+impl Reads {
+    fn add(&self, bytes: usize, time: Duration) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+        self.nanos.fetch_add(time.as_nanos() as u64, Ordering::Relaxed);
+    }
+
+    /// What was read since the last call goes with `step`.
+    fn note(&self, step: &diag::Step) {
+        let take = |n: &AtomicU64| n.swap(0, Ordering::Relaxed);
+        step.n("reads", take(&self.count)).bytes("read", take(&self.bytes)).took("reading", Duration::from_nanos(take(&self.nanos)));
+    }
 }
 
 impl Read for Shared {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let start = Instant::now();
         #[cfg(windows)]
         let n = std::os::windows::fs::FileExt::seek_read(&*self.file, buf, self.at)?;
         #[cfg(unix)]
         let n = std::os::unix::fs::FileExt::read_at(&*self.file, buf, self.at)?;
+        self.reads.add(n, start.elapsed());
         self.at += n as u64;
         Ok(n)
     }
@@ -130,7 +172,9 @@ impl Table {
 }
 
 pub struct Bacpac {
-    zip: zip::ZipArchive<Shared>,
+    file: Shared,
+    /// The files in the zip.
+    entries: Vec<directory::Entry>,
     pub reading: Reading,
     /// In the order of `reading.schema.tables`.
     pub tables: Vec<Table>,
@@ -143,18 +187,42 @@ pub struct Bacpac {
 impl Bacpac {
     /// Reads the schema and the list of parts. No rows.
     pub fn open(path: &Path) -> Result<Bacpac> {
+        Bacpac::open_telling(path, |_| {})
+    }
+
+    /// [`Bacpac::open`], telling what it does as it goes: words for the person who waits.
+    pub fn open_telling(path: &Path, tell: impl Fn(&'static str)) -> Result<Bacpac> {
+        tell("Opening the file");
+        let step = diag::step("bacpac.file");
         let file = File::open(path)?;
         let len = file.metadata()?.len();
-        let shared = Shared { file: Arc::new(file), at: 0, len };
-        let reading = dac::read_package(io::BufReader::new(shared.clone()))?;
-        let mut zip = zip::ZipArchive::new(shared)?;
+        step.bytes("size", len);
+        drop(step);
+        let reads = Arc::<Reads>::default();
+        let shared = Shared { file: Arc::new(file), at: 0, len, reads: Arc::clone(&reads) };
+        let step = diag::step("bacpac.directory");
+        let entries = directory::read(&mut shared.clone(), len)?;
+        reads.note(&step);
+        step.n("files", entries.len());
+        drop(step);
+        tell("Reading the schema");
+        let step = diag::step("bacpac.model");
+        let model = entries.iter().find(|e| e.name == "model.xml").ok_or(Error::Zip("it has no model.xml"))?;
+        step.bytes("size", model.size);
+        let reading = dac::read_model(io::BufReader::with_capacity(1 << 16, bytes(&shared, model)?))?;
+        reads.note(&step);
+        step.n("tables", reading.schema.tables.len()).n("modules", reading.schema.modules.len()).n("alias types", reading.schema.alias_types.len());
+        drop(step);
+        tell("Working out the columns");
+        let step = diag::step("bacpac.parts");
         let mut parts: BTreeMap<String, Vec<Part>> = BTreeMap::new();
-        for index in 0..zip.len() {
-            let e = zip.by_index_raw(index)?;
-            let name = unescape(e.name());
+        for (index, e) in entries.iter().enumerate() {
+            let name = unescape(&e.name);
             let Some((table, file)) = name.strip_prefix("Data/").and_then(|n| n.rsplit_once('/')) else { continue };
-            parts.entry(table.to_string()).or_default().push(Part { index, name: file.to_string(), size: e.size(), compressed: e.compressed_size() });
+            parts.entry(table.to_string()).or_default().push(Part { index, name: file.to_string(), size: e.size, compressed: e.compressed });
         }
+        drop(step);
+        let step = diag::step("bacpac.columns");
         let mut tables = Vec::new();
         for t in &reading.schema.tables {
             let mut own = parts.remove(&format!("{}.{}", t.name.schema, t.name.name)).unwrap_or_default();
@@ -167,7 +235,10 @@ impl Bacpac {
             let schema = Arc::new(ArrowSchema::new(columns.iter().map(|c| field(c)).collect::<Vec<_>>()));
             tables.push(Table { name: t.name.clone(), columns, schema, parts: own, problem });
         }
-        Ok(Bacpac { zip, reading, tables, strays: parts.into_keys().collect(), size: len })
+        step.n("columns", tables.iter().map(|t| t.columns.len()).sum::<usize>()).n("tables with rows", tables.iter().filter(|t| !t.parts.is_empty()).count());
+        step.n("tables that can't be read", tables.iter().filter(|t| t.problem.is_some()).count());
+        drop(step);
+        Ok(Bacpac { file: shared, entries, reading, tables, strays: parts.into_keys().collect(), size: len })
     }
 
     pub fn table(&self, schema: &str, name: &str) -> Option<&Table> {
@@ -186,27 +257,8 @@ impl Bacpac {
         PartReader::new(self.bytes(part)?, table, projection, rows)
     }
 
-    /// The bytes of a part, without the zip's compression.
     fn bytes(&self, part: &Part) -> Result<Box<dyn Read + Send>> {
-        let (raw, how) = self.raw(part)?;
-        let raw = io::BufReader::with_capacity(1 << 17, raw);
-        match how {
-            zip::CompressionMethod::Deflated => Ok(Box::new(flate2::read::DeflateDecoder::new(raw))),
-            zip::CompressionMethod::Stored => Ok(Box::new(raw)),
-            other => Err(Error::Compressed(other)),
-        }
-    }
-
-    /// The part as it is in the file, and how it is compressed.
-    fn raw(&self, part: &Part) -> Result<(io::Take<Shared>, zip::CompressionMethod)> {
-        let mut zip = self.zip.clone();
-        let e = zip.by_index_raw(part.index)?;
-        let how = e.compression();
-        let (start, len) = (e.data_start().ok_or_else(|| Error::Other(format!("{} has no data", part.name)))?, e.compressed_size());
-        drop(e);
-        let mut s = zip.into_inner();
-        s.at = start;
-        Ok((s.take(len), how))
+        bytes(&self.file, &self.entries[part.index])
     }
 
     /// Only undoes the compression: what a read costs at the least. Gives the bytes.
@@ -220,6 +272,18 @@ impl Bacpac {
                 k => n += k as u64,
             }
         }
+    }
+}
+
+/// The bytes of a file in the zip, without its compression.
+fn bytes(file: &Shared, e: &directory::Entry) -> Result<Box<dyn Read + Send>> {
+    let mut raw = file.clone();
+    raw.at = e.data(&mut raw)?;
+    let raw = io::BufReader::with_capacity(1 << 17, raw.take(e.compressed));
+    match e.method {
+        8 => Ok(Box::new(flate2::read::DeflateDecoder::new(raw))),
+        0 => Ok(Box::new(raw)),
+        other => Err(Error::Compressed(other)),
     }
 }
 

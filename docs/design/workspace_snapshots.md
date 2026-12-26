@@ -1,6 +1,6 @@
 # Workspace snapshots: what changed in a Fabric workspace
 
-*Status: proposed 2026-12-23 (w-4bcf). Nothing is built. Section 8 lists what needs a decision.*
+*Status: declined 2026-12-25 (w-4bcf). Nothing is built. Kept in case it comes back.*
 
 You take a snapshot of a Fabric workspace before a deployment, and another one after. Cobalt shows
 what was added, removed, renamed, and changed, down to the lines of a notebook. Cobalt only reads

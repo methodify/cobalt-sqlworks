@@ -46,12 +46,13 @@ brief plus four parallel research passes (web + source-code reading), ~25k words
 4. `docs/research/04_competitors_and_beyond.md` §5 "Top 30" (10 min)
 5. Everything else on demand.
 - `design/files_tab.md` — the Files sidebar: every row does what a dropped file does (kinds, verbs, what stays out).
-- `design/procedure_mode.md` — proposal: deploy a stored procedure and run it with values from the parameter strip.
-- `design/workspace_snapshots.md` — proposal: save a Fabric workspace's items and definitions, and compare two.
+- `design/procedure_mode.md` — declined: deploy a stored procedure and run it with values from the parameter strip.
+- `design/workspace_snapshots.md` — declined: save a Fabric workspace's items and definitions, and compare two.
 - `design/schema_model.md` — one model of a SQL Server schema, read from a dacpac or the catalog (Slate 8).
 - `research/bacpac_spike.md` — a bacpac can be queried in place: its encoding, measurements, and what a mounted one needs (Slate 8).
 - `design/mcp_server.md` — coding agents that query through Cobalt: who can connect, what they can run, proposals (Slate 8).
 - `design/bacpac.md` — a bacpac as a read-only connection: how queries read it, memory, and **Check file** (Slate 8).
+- `design/diagnostics.md` — **Collect Diagnostics**: what the report records, why it can't hold a name, and what it found about opening a bacpac.
 - `design/dacpac.md` — extract a dacpac and publish one: the plan, its risk labels, and how the script undoes itself.
 - `design/kusto.md` — Azure Data Explorer and Fabric Eventhouse: sign-in, running and browsing KQL, and what is left out (Slate 7).
 - `design/feedback.md` — Help › Send Feedback: a marked-up picture and a note; where it goes is open.

@@ -10,7 +10,7 @@ pub use connection::BacpacDriver;
 use arrow::datatypes::SchemaRef;
 use async_trait::async_trait;
 use cobalt_bacpac::{Bacpac, Part, Table};
-use cobalt_core::{ColumnInfo, SqlType};
+use cobalt_core::{diag, ColumnInfo, SqlType};
 use cobalt_schema::ModuleKind;
 use datafusion::catalog::{CatalogProvider, SchemaProvider, Session, TableProvider};
 use datafusion::common::stats::Precision;
@@ -52,6 +52,14 @@ pub struct Mounted {
     rows: Mutex<HashMap<usize, u64>>,
 }
 
+/// When the file that is being opened was started: one at a time.
+static OPENING: Mutex<Option<(&'static str, Instant)>> = Mutex::new(None);
+
+/// What is done with the file that is being opened, and how long it has taken so far.
+pub fn opening() -> Option<(&'static str, Duration)> {
+    OPENING.lock().map(|(what, s)| (what, s.elapsed()))
+}
+
 /// Which file it is, and that it hasn't changed.
 type Key = (PathBuf, u64, Option<SystemTime>);
 
@@ -63,13 +71,24 @@ impl Mounted {
         let meta = std::fs::metadata(path).map_err(say)?;
         let key = (std::fs::canonicalize(path).map_err(say)?, meta.len(), meta.modified().ok());
         // held while the file is read, so that two tabs that open at once read it once
+        let step = diag::step("bacpac.wait for another tab");
         let mut open = OPEN.lock();
+        drop(step);
         open.retain(|(_, m)| m.strong_count() > 0);
         if let Some(m) = open.iter().find(|(k, _)| *k == key).and_then(|(_, m)| m.upgrade()) {
             return Ok(m);
         }
         let start = Instant::now();
-        let file = Bacpac::open(path).map_err(|e| e.to_string())?;
+        let step = diag::step("bacpac.open");
+        if diag::is_on() {
+            step.word("in", diag::place(path));
+        }
+        let file = Bacpac::open_telling(path, |what| *OPENING.lock() = Some((what, start)));
+        *OPENING.lock() = None;
+        let file = file.map_err(|e| {
+            step.fails(e.kind(), None);
+            e.to_string()
+        })?;
         let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, t) in file.tables.iter().enumerate() {
             by_name.entry(t.name.name.to_lowercase()).or_default().push(i);

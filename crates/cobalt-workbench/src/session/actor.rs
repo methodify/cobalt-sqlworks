@@ -42,7 +42,14 @@ async fn open(shared: &Shared, profile: &ConnectionProfile, creds: &ResolvedCred
     if let Some(db) = database {
         p.database = Some(db.to_string());
     }
-    shared.driver.connect(&p, creds, role).await
+    let step = diag::step("connect");
+    step.word("engine", p.engine.label()).word("for", if role == ConnectionRole::Query { "a tab" } else { "browsing" });
+    let r = shared.driver.connect(&p, creds, role).await;
+    if let Err(e) = &r {
+        let (kind, code) = e.kind();
+        step.fails(kind, code);
+    }
+    r
 }
 
 enum Live {
@@ -113,7 +120,23 @@ pub async fn tab_actor(
     shared: Shared,
 ) {
     let mut creds = creds;
-    let mut conn = match open(&shared, &profile, &creds, database.as_deref(), ConnectionRole::Query).await {
+    // what the tab asks for while it connects waits; a close doesn't
+    let mut held = std::collections::VecDeque::new();
+    let opened = {
+        let opening = open(&shared, &profile, &creds, database.as_deref(), ConnectionRole::Query);
+        tokio::pin!(opening);
+        loop {
+            tokio::select! {
+                r = &mut opening => break r,
+                m = rx.recv() => match m {
+                    // the tab may be connecting again by now, so it hears nothing from this one
+                    None | Some(TabMsg::Close) => return,
+                    Some(m) => held.push_back(m),
+                },
+            }
+        }
+    };
+    let mut conn = match opened {
         Ok(c) => c,
         Err(e) => {
             shared.emit(Event::ConnectFailed { tab, error: e.to_string(), hint: e.hint().map(str::to_string), database });
@@ -124,7 +147,14 @@ pub async fn tab_actor(
     let mut last_used = Instant::now();
     let mut force_dead = false;
 
-    while let Some(msg) = rx.recv().await {
+    loop {
+        let msg = match held.pop_front() {
+            Some(m) => m,
+            None => match rx.recv().await {
+                Some(m) => m,
+                None => break,
+            },
+        };
         let needs_conn = matches!(msg, TabMsg::Run { .. } | TabMsg::Import { .. } | TabMsg::ChangeDatabase { .. });
         if needs_conn {
             let reconnect = !matches!(msg, TabMsg::Run { reconnect: false, .. });
@@ -293,6 +323,12 @@ async fn run_script(
     shared: &Shared,
 ) -> bool {
     let batches = split_batches(script);
+    let step = diag::step("query");
+    step.word("engine", conn.engine().kind.label()).n("batches", batches.len());
+    if sink.is_some() {
+        step.word("to", "a file");
+    }
+    let mut first_row = None;
     let started = Instant::now();
     shared.emit(Event::RunStarted { tab, run, batches: batches.len() });
     let mut total_rows = 0u64;
@@ -437,6 +473,7 @@ async fn run_script(
                         }
                         rows_in_set += n;
                         total_rows += n;
+                        first_row.get_or_insert_with(|| started.elapsed());
                         if rows_in_set >= cap {
                             rs.set_state(RunState::Paused);
                             shared.emit(Event::Paused { tab, run, index: rs.index });
@@ -494,6 +531,9 @@ async fn run_script(
         }
         drop(stream);
         let had_error = batch_error.is_some();
+        if let Some(e) = &batch_error {
+            step.fails("server error", Some(e.number as i64));
+        }
         shared.emit(Event::BatchDone { tab, run, batch: bi, error: batch_error, elapsed: batch_started.elapsed() });
         if cancelled {
             break 'batches;
@@ -508,6 +548,13 @@ async fn run_script(
     if let Some(s) = &sink {
         let end = if cancelled { SinkMsg::Failed("cancelled".into()) } else if failed { SinkMsg::Failed("the query failed".into()) } else { SinkMsg::RunEnd };
         let _ = sink_push(s, end, rx).await;
+    }
+    step.n("results", rs_index).n("rows", total_rows);
+    if let Some(t) = first_row {
+        step.took("first rows after", t);
+    }
+    if cancelled {
+        step.fails("cancelled", None);
     }
     shared.emit(Event::RunDone { tab, run, cancelled, failed, elapsed: started.elapsed(), total_rows });
     false
@@ -556,7 +603,22 @@ pub async fn meta_actor(profile: ConnectionProfile, creds: ResolvedCredentials, 
                         }
                     }
                     let c = conn.as_mut().unwrap();
-                    match serve(c.as_mut(), kind.clone()).await {
+                    let step = diag::step("browse");
+                    step.word("what", kind.what()).word("engine", c.engine().kind.label());
+                    let served = serve(c.as_mut(), kind.clone()).await;
+                    match &served {
+                        Ok(r) => {
+                            if let Some((name, n)) = r.size() {
+                                step.n(name, n);
+                            }
+                        }
+                        Err(e) => {
+                            let (kind, code) = e.kind();
+                            step.fails(kind, code);
+                        }
+                    }
+                    drop(step);
+                    match served {
                         Err(DriverError::Disconnected(why)) if !reopened => {
                             tracing::info!(profile = %profile.id, "metadata connection lost ({why}); reopening once");
                             reopened = true;

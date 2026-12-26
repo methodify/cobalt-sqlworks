@@ -1587,6 +1587,10 @@ impl CobaltView {
             .child(self.tool("cancel", ph::STOP, "Cancel", "Cancel (Alt+Break)", running, Command::CancelQuery, cx))
             .child(self.tool("run-to-file", ph::EXPORT, "Run to file", format!("Run the query straight into a file or lakehouse, without filling the grid ({})", key(Command::RunToFile)), !running, Command::RunToFile, cx))
             .child(div().w(px(1.)).h(px(18.)).bg(theme.border));
+        if matches!(self.wb.state.tabs[i].conn, ConnState::Connecting) {
+            // the time that a file has taken goes on without other wakes
+            self.schedule_wake(Duration::from_millis(500), cx);
+        }
         let t = &self.wb.state.tabs[i];
         let is_query = t.tabular.is_none() && t.local.is_none() && t.spark.is_none();
         bar = bar.children(spark_chips);
@@ -1604,7 +1608,12 @@ impl CobaltView {
                         .child(self.tool("change-connection", ph::ARROWS_LEFT_RIGHT, "Change…", "Change the connection of this tab: another server, or another database on it", !running, Command::ChangeConnection, cx))
                         .child(self.tool("disconnect", ph::PLUGS, "Disconnect", "Disconnect", !running, Command::DisconnectTab, cx));
                 }
-                ConnState::Connecting => bar = bar.child(div().text_sm().text_color(theme.muted_foreground).child("Connecting…")),
+                ConnState::Connecting => {
+                    let text = connecting(t);
+                    bar = bar
+                        .child(div().id("tab-connecting").role(Role::Status).aria_label(text.clone()).test_support().text_sm().text_color(theme.muted_foreground).child(text))
+                        .child(self.tool("stop-connecting", ph::X, "Stop connecting", "Don't wait for this connection", true, Command::DisconnectTab, cx));
+                }
                 ConnState::Failed { error, hint } => {
                     let tip = format!("{error}{}", hint.as_ref().map(|h| format!("\n\n{h}")).unwrap_or_default());
                     bar = bar
@@ -2084,8 +2093,8 @@ impl CobaltView {
                             .child(div().text_color(theme.muted_foreground).child(detail));
                     }
                     None => {
-                        let text = if matches!(t.conn, ConnState::Connecting) { "Connecting…" } else { "Not connected" };
-                        left = left.child(div().id("status-connection").role(Role::Status).aria_label(text).test_support().text_color(theme.muted_foreground).child(text));
+                        let text = if matches!(t.conn, ConnState::Connecting) { connecting(t) } else { "Not connected".into() };
+                        left = left.child(div().id("status-connection").role(Role::Status).aria_label(text.clone()).test_support().text_color(theme.muted_foreground).child(text));
                     }
                 }
             }
@@ -2166,6 +2175,22 @@ impl CobaltView {
                 label.push_str(&format!(" · {} tab{}", k.contexts.len(), if k.contexts.len() == 1 { "" } else { "s" }));
             }
             right = right.child(div().id("status-spark").text_color(color).child(label).tooltip(|window, cx| crate::kit::tip("The local Spark session, shared by Spark notebooks and Spark tabs (one context per tab).", window, cx)));
+        }
+        if cobalt_core::diag::is_on() {
+            right = right.child(
+                h_flex()
+                    .id("status-diagnostics")
+                    .role(Role::Button)
+                    .aria_label("Collecting diagnostics")
+                    .test_support()
+                    .gap_1()
+                    .cursor_pointer()
+                    .text_color(theme.primary)
+                    .child(crate::kit::icon(crate::kit::ph::RECORD))
+                    .child("Collecting diagnostics")
+                    .tooltip(|window, cx| crate::kit::tip("Cobalt keeps steps and times for a report. Click to see it, or to stop.", window, cx))
+                    .on_click(cx.listener(|v, _, window, cx| v.command(Command::Diagnostics, window, cx))),
+            );
         }
         let agents = self.wb.agents.present();
         if !agents.is_empty() {
@@ -2857,4 +2882,13 @@ impl ToolbarFit {
 /// The width of a toolbar label at the UI font (an estimate: about 7.4 px a character at 14 px).
 fn toolbar_text_w(text: &str) -> f32 {
     text.chars().count() as f32 * 7.4
+}
+
+/// What a tab that connects says: for a bacpac, the step it is at and the time so far.
+fn connecting(t: &cobalt_workbench::state::EditorTab) -> String {
+    let file = t.profile.as_ref().is_some_and(|p| p.engine == cobalt_core::EngineFamily::Bacpac);
+    match file.then(cobalt_local::bacpac::opening).flatten() {
+        Some((step, time)) => format!("{step}… {}:{:02}", time.as_secs() / 60, time.as_secs() % 60),
+        None => "Connecting…".into(),
+    }
 }

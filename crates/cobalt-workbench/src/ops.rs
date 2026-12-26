@@ -1050,10 +1050,14 @@ pub fn begin_connect(state: &mut AppState, cx: &Ctx, profile: ConnectionProfile,
             let prompter = UiPrompter { cancel, device, url, host: host.clone() };
             let p2 = profile.clone();
             cx.session.spawn(async move {
+                let step = diag::step("sign-in");
+                step.word("with", p2.auth.label());
                 let result = resolver.resolve(&p2, &prompter).await.map_err(|e| {
+                    step.fails("sign-in", None);
                     let hint = e.hint().map(|h| format!(" — {h}")).unwrap_or_default();
                     format!("{e}{hint}")
                 });
+                drop(step);
                 let _ = tx.send(AuthDone { purpose, profile: p2, result, host_key: None });
                 host.request_repaint();
             });
@@ -1308,6 +1312,8 @@ pub fn disconnect_tab(state: &mut AppState, cx: &Ctx, idx: usize) {
         cx.session.send(Command::Disconnect { tab: t.id });
         t.conn = ConnState::Disconnected;
         t.creds = None;
+        // a run that waited for the connection doesn't start with a later one
+        t.pending_run = None;
     }
 }
 

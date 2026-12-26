@@ -16,6 +16,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::*;
+use cobalt_core::diag;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -237,4 +238,90 @@ fn update_act(v: &mut CobaltView, a: Act, window: &mut Window, cx: &mut Cx) {
         v.wb.state.dialog = Dialog::UpdateAvailable { info };
         cx.notify();
     }
+}
+
+// ---- Diagnostics ----
+
+/// The most lines the dialog shows; Copy and Save have them all.
+const LINES: usize = 200;
+
+pub fn diagnostics(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement {
+    let (on, steps) = (diag::is_on(), diag::count());
+    if on {
+        v.schedule_wake(Duration::from_millis(500), cx);
+    }
+    let theme = cx.theme().clone();
+    let state = match (on, steps) {
+        (true, n) => format!("Collecting: {n} step{} so far", if n == 1 { "" } else { "s" }),
+        (false, 0) => "Not collecting".to_string(),
+        (false, n) => format!("Stopped: {n} step{}", if n == 1 { "" } else { "s" }),
+    };
+    let report = (on || steps > 0).then(|| cobalt_workbench::diagnostics::report(&v.wb.settings));
+    let shown = report.as_deref().map(|r| {
+        let n = r.lines().count();
+        let mut s = r.lines().take(LINES).collect::<Vec<_>>().join("\n");
+        if n > LINES {
+            s.push_str(&format!("\n… and {} more lines. Copy and Save have them all.", n - LINES));
+        }
+        s
+    });
+    let has = report.is_some();
+    card(v, "Collect diagnostics", 760., window, cx)
+        .child(note("When something is slow or fails, this finds out where. Choose Start, close this dialog, and do the slow thing. Then come back here, and save or copy the report to share it.", cx))
+        .child(note("The report has steps, times, counts, sizes, and error numbers. It has no names of servers, databases, or files, and no queries, values, or accounts. Cobalt doesn't send it anywhere.", cx))
+        .child(div().id("diagnostics-state").role(Role::Status).aria_label(state.clone()).test_support().text_sm().child(state))
+        .when_some(shown, |d, s| {
+            d.child(div().id("diagnostics-report").role(Role::Document).aria_label(s.clone()).test_support().max_h(px(320.)).overflow_scroll().p_2().rounded_md().bg(theme.muted).text_xs().font_family(theme.mono_font_family.clone()).whitespace_nowrap().child(s))
+        })
+        .child(
+            buttons()
+                .child(crate::dialogs::choice(
+                    v,
+                    "diagnostics-toggle",
+                    match (on, steps) {
+                        (true, _) => "&Stop",
+                        (false, 0) => "&Start",
+                        (false, _) => "&Start again",
+                    },
+                    true,
+                    |_, _, cx| {
+                        if diag::is_on() { diag::stop() } else { diag::start() }
+                        cx.notify();
+                    },
+                    cx,
+                ))
+                .child(crate::dialogs::choice(
+                    v,
+                    "diagnostics-copy",
+                    "&Copy",
+                    has,
+                    |v, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(cobalt_workbench::diagnostics::report(&v.wb.settings)));
+                        v.op(|_, c| c.toast(ToastKind::Info, "The report is copied"), cx);
+                    },
+                    cx,
+                ))
+                .child(crate::dialogs::choice(v, "diagnostics-save", "Sa&ve…", has, |v, _, cx| save_report(v, cx), cx))
+                .child(crate::dialogs::choice(v, "cancel-dialog", "Close", true, |v, window, cx| super::cancel(v, window, cx), cx)),
+        )
+        .into_any_element()
+}
+
+fn save_report(v: &mut CobaltView, cx: &mut Cx) {
+    let text = cobalt_workbench::diagnostics::report(&v.wb.settings);
+    let rx = cx.prompt_for_new_path(&std::env::current_dir().unwrap_or_default(), Some("cobalt-diagnostics.txt"));
+    cx.spawn(async move |this, cx| {
+        let Ok(Ok(Some(mut path))) = rx.await else { return };
+        if path.extension().is_none() {
+            path.set_extension("txt");
+        }
+        let _ = this.update(cx, |v, cx| {
+            let (kind, say) = match std::fs::write(&path, text) {
+                Ok(()) => (ToastKind::Info, format!("Report saved to {}", path.display())),
+                Err(e) => (ToastKind::Error, format!("Could not save the report: {e}")),
+            };
+            v.op(|_, c| c.toast(kind, say), cx);
+        });
+    })
+    .detach();
 }

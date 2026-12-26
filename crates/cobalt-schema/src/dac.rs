@@ -776,6 +776,7 @@ impl Builder {
 /// database's default one, and an index is where its table is. In the model, `None` is `PRIMARY`.
 fn places(schema: &mut Schema, default: Option<String>) {
     let default = default.unwrap_or_else(|| PRIMARY.into());
+    schema.alias_types.sort_by(|a, b| a.name.cmp(&b.name));
     for t in schema.tables.iter_mut().filter(|t| t.memory.is_none()) {
         // the clustered index takes the table's place before anything is filled in
         t.settle();

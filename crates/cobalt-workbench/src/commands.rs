@@ -161,6 +161,7 @@ pub enum Command {
     KeyboardShortcuts,
     /// Help → Send feedback: a picture of the window to mark up, and a note.
     SendFeedback,
+    Diagnostics,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -343,6 +344,7 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::Changelog, id: "help.changelog", label: "What's New (Changelog)", category: Category::Help, default_key: None },
     CommandInfo { cmd: Command::KeyboardShortcuts, id: "help.shortcuts", label: "Keyboard Shortcuts", category: Category::Help, default_key: None },
     CommandInfo { cmd: Command::SendFeedback, id: "help.feedback", label: "Send Feedback…", category: Category::Help, default_key: None },
+    CommandInfo { cmd: Command::Diagnostics, id: "help.diagnostics", label: "Collect Diagnostics…", category: Category::Help, default_key: None },
 ];
 
 pub fn info(cmd: Command) -> &'static CommandInfo {

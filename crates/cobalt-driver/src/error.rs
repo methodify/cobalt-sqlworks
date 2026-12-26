@@ -27,6 +27,23 @@ pub enum DriverError {
 }
 
 impl DriverError {
+    /// The kind of error and its number, for the diagnostics: no text of the server's.
+    pub fn kind(&self) -> (&'static str, Option<i64>) {
+        match self {
+            Self::Connect(_) => ("could not connect", None),
+            Self::Login(_) => ("sign-in refused", None),
+            Self::Tunnel(_) => ("SSH tunnel", None),
+            Self::Tls(_) => ("TLS", None),
+            Self::Server(m) => ("server error", Some(m.number as i64)),
+            Self::Disconnected(_) => ("connection lost", None),
+            Self::Cancelled => ("cancelled", None),
+            Self::Timeout(s) => ("timed out after seconds", Some(*s as i64)),
+            Self::Unsupported(_) => ("not supported", None),
+            Self::Conversion { .. } => ("a value that can't be converted", None),
+            Self::Other(_) => ("another error", None),
+        }
+    }
+
     /// A hint we can show under the raw error (certificate/firewall/login guidance).
     pub fn hint(&self) -> Option<&'static str> {
         let text = self.to_string().to_ascii_lowercase();

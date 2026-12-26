@@ -117,9 +117,23 @@ pub enum Length {
     Of(u16),
 }
 
+/// The alias type that `t` names, in a list ordered by name. A database can have thousands, and
+/// this is asked for every column.
+fn alias<'a>(aliases: &'a [AliasType], t: &DataType) -> Option<&'a AliasType> {
+    let s = t.schema.as_deref()?;
+    aliases.binary_search_by(|a| (a.name.schema.as_str(), a.name.name.as_str()).cmp(&(s, t.name.as_str()))).ok().map(|i| &aliases[i])
+}
+
+impl Schema {
+    /// The alias type that a column's type names.
+    pub fn alias(&self, t: &DataType) -> Option<&AliasType> {
+        alias(&self.alias_types, t)
+    }
+}
+
 /// Some of a table's columns have large values, by their own type or by the one it stands for.
 pub(crate) fn has_large(columns: &[Column], aliases: &[AliasType]) -> bool {
-    let base = |t: &DataType| t.schema.as_ref().and_then(|s| aliases.iter().find(|a| a.name.schema == *s && a.name.name == t.name)).map(|a| &a.base);
+    let base = |t: &DataType| alias(aliases, t).map(|a| &a.base);
     columns.iter().any(|c| c.computed.is_none() && base(&c.data_type).unwrap_or(&c.data_type).is_large())
 }
 

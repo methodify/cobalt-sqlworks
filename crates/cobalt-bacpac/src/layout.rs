@@ -40,7 +40,7 @@ impl DataColumn {
     pub fn new(c: &Column, schema: &Schema) -> Result<DataColumn> {
         let mut t = &c.data_type;
         if let Some(s) = &t.schema {
-            let alias = schema.alias_types.iter().find(|a| a.name.schema == *s && a.name.name == t.name);
+            let alias = schema.alias(t);
             t = &alias.ok_or_else(|| Error::Type { column: c.name.clone(), of: format!("{s}.{}", t.name), built_in: false })?.base;
         }
         let sql_type = sql_type(t);
@@ -53,7 +53,7 @@ impl DataColumn {
 /// The SQL type of a column, by the type its alias stands for.
 pub fn column_type(c: &Column, schema: &Schema) -> SqlType {
     let t = &c.data_type;
-    let alias = t.schema.as_ref().and_then(|s| schema.alias_types.iter().find(|a| a.name.schema == *s && a.name.name == t.name));
+    let alias = schema.alias(t);
     sql_type(alias.map_or(t, |a| &a.base))
 }
 

@@ -42,6 +42,10 @@ in `design/roadmap_sqlly.md`.
 - **Grid**: computed columns; more cell decoders.
 - **DBA**: table and object designers; Extended Events.
 - **Connections**: JDBC connection strings; MySQL; ClickHouse.
+- **Procedure mode**: deploy a stored procedure and run it with values from a strip, in one step
+  (declined 2026-12-25; the proposal is `docs/design/procedure_mode.md`).
+- **Fabric workspace snapshots**: save a workspace's items and definitions, and compare two
+  (declined 2026-12-25; the design is `docs/design/workspace_snapshots.md`).
 
 ## Declined earlier
 

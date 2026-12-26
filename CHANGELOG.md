@@ -26,6 +26,14 @@
 - **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and
   opens a new issue in your browser with your note filled in. Paste the picture, then submit. Nothing
   is public until you do. You need a GitHub account.
+- **Collect diagnostics that you can share.** When something is slow or fails, choose **Help >
+  Collect Diagnostics**, then **Start**, and do the slow thing. The report says which step took the
+  time. It has counts, sizes, times, and error numbers, and no names, paths, queries, values, or
+  accounts. Cobalt doesn't send it anywhere: you save or copy it.
+- **Large bacpac files open with far fewer reads.** Cobalt read a file with 40,000 parts in 160,000
+  small pieces, which could take minutes on a network drive or a scanned one. It now takes about 30.
+  While a file opens, the tab shows the step and the time so far, and **Stop connecting** gives up
+  the wait for any connection.
 - **Fixed: LocalDB connects.** In 0.19.4, connecting to LocalDB failed with "No process is on the
   other end of the pipe". LocalDB doesn't support encryption, and Cobalt now connects without it.
   The connection stays on your computer.
