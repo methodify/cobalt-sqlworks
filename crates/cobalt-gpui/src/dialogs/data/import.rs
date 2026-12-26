@@ -36,6 +36,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let Dialog::Import(d0) = &v.wb.state.dialog else { return div().into_any_element() };
     let tabs = &v.wb.state.tabs;
     let (connected, db_name) = tabs.get(d0.tab_index).map(|t| (t.conn.is_connected(), t.conn.database().unwrap_or("").to_string())).unwrap_or((false, String::new()));
+    let kusto = tabs.get(d0.tab_index).is_some_and(|t| t.is_kusto());
     let file_target = tabs.get(d0.tab_index).and_then(|t| t.profile.as_ref()).map(|p| p.is_file()).unwrap_or(false);
     let connected_tabs: Vec<(usize, String)> = tabs.iter().enumerate().filter(|(_, t)| t.conn.is_connected()).map(|(i, t)| (i, t.title.to_string())).collect();
     let target_title = tabs.get(d0.tab_index).map(|t| t.title.to_string()).unwrap_or_else(|| "choose…".into());
@@ -59,7 +60,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     // ---- text boxes ----
     let path_in = (!is_results).then(|| ui.text("path", &mut d.path, "", false, window, cx));
     let delim_in = (!is_results && is_csv).then(|| ui.text("delimiter", &mut d.delimiter, ",", false, window, cx));
-    let schema_in = (to_table && !file_target).then(|| ui.text("schema", &mut d.schema_name, "dbo", false, window, cx));
+    let schema_in = (to_table && !file_target && !kusto).then(|| ui.text("schema", &mut d.schema_name, "dbo", false, window, cx));
     let table_in = to_table.then(|| ui.text("table", &mut d.table_name, "table", false, window, cx));
     let col_ins: Vec<_> = d
         .columns
@@ -98,7 +99,9 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     }
 
     // ---- the form ----
-    let intro = if is_results {
+    let intro = if to_table && kusto {
+        "The rows go in through the target tab's connection with Kusto's .ingest inline, 4 MB at a time. Microsoft means it for trying things out; for large or regular loads, use a pipeline. Kusto has no transactions, so a load that stops keeps the rows that are already in."
+    } else if is_results {
         "The rows stream through the target tab's connection as a bulk insert, in one transaction — any connected tab, so results can land on another server."
     } else if to_table {
         "The file streams through the target tab's connection as a bulk insert, in one transaction."

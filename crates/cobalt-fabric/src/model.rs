@@ -44,7 +44,7 @@ pub struct Capacity {
     pub state: String,
 }
 
-/// Fabric item types Cobalt can open a SQL connection to. Every other `ItemType` is skipped.
+/// Fabric item types Cobalt can open a connection to: SQL, and KQL for an Eventhouse and its databases. Every other `ItemType` is skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SqlItemKind {
     Warehouse,
@@ -60,6 +60,10 @@ pub enum SqlItemKind {
     /// The endpoint listed as an item of its own (child of a lakehouse / mirror).
     #[serde(rename = "SQLEndpoint")]
     SqlEndpoint,
+    #[serde(rename = "KQLDatabase")]
+    KqlDatabase,
+    /// The cluster that holds KQL databases.
+    Eventhouse,
 }
 
 impl SqlItemKind {
@@ -73,6 +77,8 @@ impl SqlItemKind {
             "MirroredCatalog" | "MirroredAzureDatabricksCatalog" => Self::MirroredCatalog,
             "WarehouseSnapshot" => Self::WarehouseSnapshot,
             "SQLEndpoint" => Self::SqlEndpoint,
+            "KQLDatabase" => Self::KqlDatabase,
+            "Eventhouse" => Self::Eventhouse,
             _ => return None,
         })
     }
@@ -88,6 +94,8 @@ impl SqlItemKind {
             Self::MirroredCatalog => "mirroredAzureDatabricksCatalogs",
             Self::WarehouseSnapshot => "warehouseSnapshots",
             Self::SqlEndpoint => "sqlEndpoints",
+            Self::KqlDatabase => "kqlDatabases",
+            Self::Eventhouse => "eventhouses",
         }
     }
 
@@ -101,7 +109,14 @@ impl SqlItemKind {
             Self::MirroredCatalog => "Mirrored catalog",
             Self::WarehouseSnapshot => "Warehouse snapshot",
             Self::SqlEndpoint => "SQL endpoint",
+            Self::KqlDatabase => "KQL database",
+            Self::Eventhouse => "Eventhouse",
         }
+    }
+
+    /// Queried with KQL, over a Kusto connection.
+    pub fn is_kusto(&self) -> bool {
+        matches!(self, Self::KqlDatabase | Self::Eventhouse)
     }
 
     /// Items that are the SQL endpoint of another item (listed under their parent, not twice).
@@ -140,10 +155,11 @@ pub struct SqlItem {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SqlTarget {
     /// Host, optionally with `,port` (`xxx.datawarehouse.fabric.microsoft.com` or
-    /// `yyy.database.fabric.microsoft.com,1433`).
+    /// `yyy.database.fabric.microsoft.com,1433`); the query URI for Kusto.
     pub server: String,
     /// Initial catalog: the item's display name for warehouses/lakehouses/mirrors, the
-    /// `<name>-<guid>` database name for SQL database in Fabric.
+    /// `<name>-<guid>` database name for SQL database in Fabric. Empty for an Eventhouse, which
+    /// opens its first database.
     pub database: String,
     /// SQL endpoint provisioning state for lakehouse-style items (`Success`, `InProgress`, `Failed`).
     #[serde(default)]
@@ -297,6 +313,8 @@ pub(crate) struct WireProps {
     pub server_fqdn: Option<String>,
     #[serde(rename = "databaseName", default)]
     pub database_name: Option<String>,
+    #[serde(rename = "queryServiceUri", default)]
+    pub query_service_uri: Option<String>,
     #[serde(rename = "sqlEndpointProperties", default)]
     pub sql_endpoint: Option<WireSqlEndpoint>,
     #[serde(rename = "oneLakeTablesPath", default)]
@@ -326,6 +344,11 @@ impl WireDetail {
                 let server = p.server_fqdn.clone().or_else(|| connection_string_part(p.connection_string.as_deref()?, "Data Source"))?;
                 let database = p.database_name.clone().or_else(|| connection_string_part(p.connection_string.as_deref()?, "Initial Catalog"))?;
                 Some(SqlTarget { server, database, provisioning: None, onelake_tables_path: None, default_schema: None, collation: p.collation })
+            }
+            SqlItemKind::KqlDatabase | SqlItemKind::Eventhouse => {
+                let server = p.query_service_uri.filter(|u| !u.is_empty())?;
+                let database = if item.kind == SqlItemKind::KqlDatabase { item.display_name.clone() } else { String::new() };
+                Some(SqlTarget { server, database, provisioning: None, onelake_tables_path: None, default_schema: None, collation: None })
             }
             SqlItemKind::Warehouse | SqlItemKind::WarehouseSnapshot => {
                 let server = p.connection_string.clone()?;
@@ -395,6 +418,20 @@ mod tests {
         let d: WireDetail = serde_json::from_str(r#"{"properties":{"connectionString":"Data Source=h,1433;Initial Catalog=db-1;Encrypt=True"}}"#).unwrap();
         let t = d.into_target(&item(SqlItemKind::SqlDatabase, "n")).unwrap();
         assert_eq!((t.server.as_str(), t.database.as_str()), ("h,1433", "db-1"));
+    }
+
+    #[test]
+    fn kql_items_use_the_query_uri() {
+        let detail = || serde_json::from_str::<WireDetail>(r#"{"properties":{"queryServiceUri":"https://a.z0.kusto.fabric.microsoft.com","ingestionServiceUri":"https://ingest-a.z0.kusto.fabric.microsoft.com","databaseType":"ReadWrite"}}"#).unwrap();
+        for (kind, database) in [("KQLDatabase", "Telemetry"), ("Eventhouse", "")] {
+            let kind = SqlItemKind::parse(kind).unwrap();
+            assert!(kind.is_kusto());
+            let t = detail().into_target(&item(kind, "Telemetry")).unwrap();
+            assert_eq!((t.server.as_str(), t.database.as_str()), ("https://a.z0.kusto.fabric.microsoft.com", database));
+        }
+        // one that is still being made has no address yet
+        let d: WireDetail = serde_json::from_str(r#"{"properties":{"queryServiceUri":""}}"#).unwrap();
+        assert!(d.into_target(&item(SqlItemKind::KqlDatabase, "n")).is_none());
     }
 
     #[test]

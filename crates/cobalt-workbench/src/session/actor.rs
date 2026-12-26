@@ -229,7 +229,8 @@ async fn run_simple(conn: &mut dyn Connection, sql: &str) -> Result<(), DriverEr
 }
 
 /// Import Data: optional CREATE TABLE, then BEGIN TRAN → bulk insert → COMMIT (ROLLBACK on any
-/// failure or cancel). Returns true if the connection is unusable afterwards.
+/// failure or cancel). Kusto has no transactions, and says itself what a load that stops left.
+/// Returns true if the connection is unusable afterwards.
 async fn run_import(
     tab: TabId,
     table: &str,
@@ -248,7 +249,10 @@ async fn run_import(
         if let Some(sql) = create_sql {
             run_simple(conn, sql).await.map_err(|e| format!("CREATE TABLE failed: {e}"))?;
         }
-        run_simple(conn, "BEGIN TRANSACTION").await.map_err(|e| e.to_string())?;
+        let transaction = conn.engine().kind != cobalt_core::EngineKind::Kusto;
+        if transaction {
+            run_simple(conn, "BEGIN TRANSACTION").await.map_err(|e| e.to_string())?;
+        }
         let mut last = Instant::now();
         let emit = shared.clone();
         let mut progress = move |rows: u64| -> bool {
@@ -260,6 +264,7 @@ async fn run_import(
         };
         let loaded = conn.bulk_insert(table, columns, rx, &mut progress).await;
         match loaded {
+            Ok(n) if !transaction => Ok(n),
             Ok(n) => {
                 run_simple(conn, "COMMIT TRANSACTION").await.map_err(|e| format!("COMMIT failed: {e}"))?;
                 Ok(n)
@@ -267,7 +272,7 @@ async fn run_import(
             Err(e) => {
                 if matches!(e, DriverError::Disconnected(_)) {
                     lost = true;
-                } else {
+                } else if transaction {
                     let rollback = if conn.engine().kind == cobalt_core::EngineKind::Sqlite { "ROLLBACK" } else { "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION" };
                     if let Err(rb) = run_simple(conn, rollback).await {
                         tracing::warn!(error = %rb, "rollback after failed import");

@@ -2407,7 +2407,7 @@ fn views_base(text: &str, start: usize) -> usize {
     let mut base = line_start;
     while base > 0 {
         let prev = text[..base - 1].rfind('\n').map(|p| p + 1).unwrap_or(0);
-        if text[prev..base - 1].trim_start().starts_with("--") {
+        if text[prev..base - 1].trim_start().starts_with("--") || text[prev..].trim_start().starts_with("//") {
             base = prev;
         } else {
             break;
@@ -2416,14 +2416,20 @@ fn views_base(text: &str, start: usize) -> usize {
     base
 }
 
-/// The `-- cobalt` directives a run of `t` applies: (views, base offset in the editor text).
-fn run_views(t: &EditorTab, mode: RunMode) -> Option<(Arc<cobalt_sql::directives::ScriptViews>, usize, usize)> {
-    if matches!(t.syntax(), crate::editor_text::Syntax::Dax | crate::editor_text::Syntax::Kql) || !t.text.contains("cobalt") {
+/// The `-- cobalt` directives (and KQL's `render`) a run of `t` applies, as the settings allow:
+/// (views, base offset in the editor text).
+fn run_views(t: &EditorTab, mode: RunMode, editor: &cobalt_core::settings::EditorSettings) -> Option<(Arc<cobalt_sql::directives::ScriptViews>, usize, usize)> {
+    use crate::editor_text::Syntax;
+    let comments = editor.view_directives_apply;
+    let render = t.syntax() == Syntax::Kql && editor.kql_render && t.text.contains("render");
+    // a chart that `render` drew can be changed, and the change is written as a comment
+    if t.syntax() == Syntax::Dax || !((comments && t.text.contains("cobalt")) || render) {
         return None;
     }
     let (start, end) = run_range(t, mode)?;
     let base = views_base(&t.text, start);
-    let views = cobalt_sql::directives::scan(&t.text[base..end], t.syntax().dialect());
+    let mut views = cobalt_sql::directives::scan(&t.text[base..end], t.syntax().dialect());
+    views.retain(comments, render);
     Some((Arc::new(views), base, end))
 }
 
@@ -2498,7 +2504,9 @@ pub fn write_views(state: &mut AppState, cx: &Ctx) {
     t.editor.cursors.set_single(crate::editor_core::Sel::cursor(c));
     t.editor.cursor = c;
     let new_end = (end as isize + delta) as usize;
-    r.views = Some(Arc::new(scan(&t.text[base..new_end], dialect)));
+    let mut now = scan(&t.text[base..new_end], dialect);
+    now.retain(true, cx.settings.editor.kql_render);
+    r.views = Some(Arc::new(now));
     r.views_end = new_end;
     r.views_hash = hash_text(&t.text);
     cx.host.request_repaint();
@@ -2548,7 +2556,7 @@ pub fn run_sql(state: &mut AppState, cx: &Ctx, idx: usize, mode: RunMode) {
     // Edit Data runs its own text (the save script, then the query again) in place of the editor's
     let overridden = t.script_override.is_some();
     let Some((mut script, start_line)) = t.script_override.take().map(|s| (s, 1)).or_else(|| script_for(t, mode)) else { return };
-    let views = if !overridden && cx.settings.editor.view_directives_apply { run_views(t, mode) } else { None };
+    let views = if !overridden { run_views(t, mode, &cx.settings.editor) } else { None };
     // the parameter strip's values go in (a DECLARE on the batch's first line, or literals)
     if !overridden && cx.settings.editor.parameter_strip {
         let dialect = t.syntax().dialect();
@@ -2819,8 +2827,6 @@ pub fn handle_followups(state: &mut AppState, cx: &Ctx, followups: Vec<Followup>
 pub fn open_import_dialog(state: &mut AppState, cx: &Ctx, idx: usize, path: Option<PathBuf>) {
     let Some(t) = state.tabs.get(idx) else { return };
     let connected = t.conn.is_connected();
-    // rows go into Kusto through its ingestion, so a file is for the local engine there
-    let kusto = t.syntax() == crate::editor_text::Syntax::Kql;
     let _ = cx;
     let path = match path {
         Some(p) => p,
@@ -2833,7 +2839,7 @@ pub fn open_import_dialog(state: &mut AppState, cx: &Ctx, idx: usize, path: Opti
         tab_index: idx,
         source: ImportSource::File,
         path: path.to_string_lossy().to_string(),
-        destination: if connected && !kusto { 0 } else { 1 },
+        destination: if connected { 0 } else { 1 },
         delimiter: String::new(),
         has_header: true,
         inspection: None,
@@ -2916,7 +2922,7 @@ pub fn import_request_existing_columns(state: &mut AppState, cx: &Ctx) {
 }
 
 /// The included columns as `ColumnInfo` (names and SQL types as edited) plus their source indexes.
-fn import_columns(d: &ImportDialog) -> Result<(Vec<ColumnInfo>, Vec<usize>), String> {
+fn import_columns(d: &ImportDialog, kusto: bool) -> Result<(Vec<ColumnInfo>, Vec<usize>), String> {
     let mut columns: Vec<ColumnInfo> = Vec::new();
     let mut indexes: Vec<usize> = Vec::new();
     for (i, c) in d.columns.iter().enumerate() {
@@ -2927,7 +2933,11 @@ fn import_columns(d: &ImportDialog) -> Result<(Vec<ColumnInfo>, Vec<usize>), Str
         if name.is_empty() {
             return Err(format!("Column {} has no name.", i + 1));
         }
-        let Some(ty) = cobalt_import::parse_sql_type(&c.sql_type) else {
+        // Kusto's own names first: its `decimal` and `real` aren't SQL Server's
+        let Some(ty) = kusto.then(|| cobalt_sql::kql::parse_type(&c.sql_type)).flatten().or_else(|| cobalt_import::parse_sql_type(&c.sql_type)) else {
+            if kusto {
+                return Err(format!("Column {name}: type \"{}\" is not recognised (try string, int, long, real, decimal, datetime, timespan, bool, guid, dynamic).", c.sql_type));
+            }
             return Err(format!("Column {name}: type \"{}\" is not recognised (try int, bigint, nvarchar(100), decimal(18,2), date, datetime2, bit…).", c.sql_type));
         };
         columns.push(ColumnInfo::new(name, ty, c.nullable, columns.len()));
@@ -2947,7 +2957,7 @@ pub fn open_import_export(state: &mut AppState, cx: &Ctx) {
         d.result = Some(Err("Nothing to import: the file could not be read.".into()));
         return;
     };
-    let (columns, indexes) = match import_columns(d) {
+    let (columns, indexes) = match import_columns(d, false) {
         Ok(v) => v,
         Err(e) => {
             d.result = Some(Err(e));
@@ -3074,16 +3084,17 @@ pub fn start_import(state: &mut AppState, cx: &Ctx) {
     };
     let table_name = d.table_name.trim().to_string();
     let file_target = state.tabs.get(d.tab_index).and_then(|t| t.profile.as_ref()).map(|p| p.is_file()).unwrap_or(false);
+    let kusto_target = state.tabs.get(d.tab_index).is_some_and(|t| t.is_kusto());
     let pg_target = state.tabs.get(d.tab_index).and_then(|t| t.profile.as_ref()).map(|p| p.engine == cobalt_core::EngineFamily::Postgres).unwrap_or(false);
     let schema_name = {
         let s = d.schema_name.trim().to_string();
         if pg_target && s.is_empty() { "public".to_string() } else { s }
     };
-    if table_name.is_empty() || (schema_name.is_empty() && !file_target) {
-        d.result = Some(Err(if file_target { "Give the target table a name." } else { "Give the target table a schema and a name." }.into()));
+    if table_name.is_empty() || (schema_name.is_empty() && !file_target && !kusto_target) {
+        d.result = Some(Err(if file_target || kusto_target { "Give the target table a name." } else { "Give the target table a schema and a name." }.into()));
         return;
     }
-    let (columns, indexes) = match import_columns(d) {
+    let (columns, indexes) = match import_columns(d, kusto_target) {
         Ok(v) => v,
         Err(e) => {
             d.result = Some(Err(e));
@@ -3095,10 +3106,6 @@ pub fn start_import(state: &mut AppState, cx: &Ctx) {
         d.result = Some(Err("The tab is not connected.".into()));
         return;
     }
-    if t.syntax() == crate::editor_text::Syntax::Kql {
-        d.result = Some(Err("Cobalt doesn't load files into Kusto. Choose the local engine, or another connection.".into()));
-        return;
-    }
     if t.profile.as_ref().is_some_and(|p| p.engine == cobalt_core::EngineFamily::Quack) {
         d.result = Some(Err("Cobalt doesn't load files into a DuckDB server yet. Choose the local engine, or another connection.".into()));
         return;
@@ -3108,6 +3115,8 @@ pub fn start_import(state: &mut AppState, cx: &Ctx) {
     let duck_target = state.tabs.get(d.tab_index).and_then(|t| t.profile.as_ref()).map(|p| p.engine == cobalt_core::EngineFamily::DuckDb).unwrap_or(false);
     let create_sql = if d.existing {
         None
+    } else if kusto_target {
+        Some(cobalt_sql::kql::create_table(&table_name, &col_defs))
     } else if duck_target {
         Some(cobalt_duckdb::create_table_sql(&cobalt_duckdb::quote(&table_name), &col_defs))
     } else if file_target {
@@ -3117,7 +3126,9 @@ pub fn start_import(state: &mut AppState, cx: &Ctx) {
     } else {
         Some(cobalt_import::create_table_sql(&schema_name, &table_name, &col_defs))
     };
-    let table = if file_target {
+    let table = if kusto_target {
+        cobalt_sql::kql::quote_name(&table_name)
+    } else if file_target {
         cobalt_sqlite::quote(&table_name)
     } else if pg_target {
         format!("{}.{}", cobalt_driver::postgres::q(&schema_name), cobalt_driver::postgres::q(&table_name))

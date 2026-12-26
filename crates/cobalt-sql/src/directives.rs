@@ -1,4 +1,4 @@
-//! `-- cobalt …` view directives: a result set's chart, pivot and formats, and the results
+//! `-- cobalt …` view directives (`// cobalt …` in KQL): a result set's chart, pivot and formats, and the results
 //! layout, kept in the SQL as comments (docs/design/view_directives.md).
 //!
 //! [`scan`] finds the directives of a script and binds them to statements; [`ScriptViews::assign`]
@@ -8,7 +8,7 @@
 use crate::batches::split_batches;
 use crate::lexer::{tokenize_dialect, Dialect, TokenKind};
 use crate::statements::statements_dialect;
-use cobalt_core::chart::{Agg, ChartKind, ChartSpec};
+use cobalt_core::chart::{Agg, ChartKind, ChartSpec, Render};
 use cobalt_core::condfmt::{CmpOp, CondRule, Rgb};
 use cobalt_core::NumberFormat;
 
@@ -87,6 +87,8 @@ pub enum Verb {
     Format(Vec<(String, ColumnFormat)>),
     /// `layout`: the script's results layout.
     Layout(Layout),
+    /// KQL's own `render` operator: read, never written.
+    Render(Render),
     /// A verb this version doesn't know (kept, never rewritten).
     Other(String),
 }
@@ -99,6 +101,7 @@ impl Verb {
             Verb::Pivot(_) => "pivot",
             Verb::Format(_) => "format",
             Verb::Layout(_) => "layout",
+            Verb::Render(_) => "render",
             Verb::Other(v) => v,
         }
     }
@@ -181,9 +184,14 @@ fn list(v: &str) -> Vec<String> {
     v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
 }
 
+/// What follows the `--` or, in KQL, the `//` of a comment.
+fn after_dashes(comment: &str) -> Option<&str> {
+    comment.strip_prefix("--").or_else(|| comment.strip_prefix("//"))
+}
+
 /// The words after `-- cobalt` in a comment, or `None` when it isn't a directive.
 fn body(comment: &str) -> Option<&str> {
-    let rest = comment.strip_prefix("--")?.trim_start();
+    let rest = after_dashes(comment)?.trim_start();
     let rest = rest.strip_prefix(MARKER)?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
         return None;
@@ -226,6 +234,7 @@ pub fn parse_line(comment: &str) -> Option<(Verb, usize)> {
             }
             spec.x = get("x").map(str::to_string).filter(|s| !s.is_empty());
             spec.y = get("y").map(list).unwrap_or_default();
+            spec.series = get("series").map(str::to_string).filter(|s| !s.is_empty());
             if let Some(a) = get("agg").and_then(Agg::parse) {
                 spec.agg = a;
             }
@@ -447,6 +456,9 @@ impl Verb {
                 if !s.y.is_empty() {
                     w.push(kv_word("y", &s.y.join(","), true));
                 }
+                if let Some(c) = &s.series {
+                    w.push(kv_word("series", c, false));
+                }
                 if s.agg != ChartSpec::default().agg {
                     w.push(format!("agg={}", s.agg.key()));
                 }
@@ -490,7 +502,7 @@ impl Verb {
                     }
                 }
             }
-            Verb::Other(_) => {}
+            Verb::Render(_) | Verb::Other(_) => {}
         }
         if set > 1 && !matches!(self, Verb::Layout(_)) {
             w.push(format!("set={set}"));
@@ -537,9 +549,26 @@ pub struct ScriptViews {
     pub layout_range: Option<(usize, usize)>,
     /// The statements of the script, in order.
     pub statements: Vec<StatementViews>,
+    /// The script is KQL, whose comments start with `//`.
+    pub kql: bool,
 }
 
 impl ScriptViews {
+    /// `line` as the script's language writes a comment.
+    fn comment(&self, line: &str) -> String {
+        if self.kql { line.replacen("--", "//", 1) } else { line.to_string() }
+    }
+
+    /// Keep only what the settings let through: the comments, and KQL's `render`.
+    pub fn retain(&mut self, comments: bool, render: bool) {
+        for s in &mut self.statements {
+            s.directives.retain(|d| if matches!(d.verb, Verb::Render(_)) { render } else { comments });
+        }
+        if !comments {
+            (self.layout, self.layout_range) = (None, None);
+        }
+    }
+
     /// The statement (index into `statements`) and its 1-based set for the `k`-th (0-based)
     /// result set of `batch`. Each statement that returns rows takes one set, or as many as its
     /// highest `set=`.
@@ -600,6 +629,9 @@ fn returns(stmt: &str, dialect: Dialect) -> Returns {
 
 /// Find the directives of `script` and bind them to its statements.
 pub fn scan(script: &str, dialect: Dialect) -> ScriptViews {
+    if dialect == Dialect::Kql {
+        return scan_kql(script);
+    }
     let mut out = ScriptViews::default();
     for (bi, b) in split_batches(script).iter().enumerate() {
         let base = b.start_offset;
@@ -648,6 +680,33 @@ pub fn scan(script: &str, dialect: Dialect) -> ScriptViews {
     out
 }
 
+/// [`scan`] for KQL: what returns rows is a query's tabular statement, or a command.
+fn scan_kql(script: &str) -> ScriptViews {
+    let mut out = ScriptViews { kql: true, ..Default::default() };
+    let mut comments: Vec<Directive> = Vec::new();
+    for t in tokenize_dialect(script, Dialect::Kql).iter().filter(|t| t.kind == TokenKind::LineComment) {
+        let text = t.text(script).trim_end();
+        let Some((verb, set)) = parse_line(text) else { continue };
+        let range = (t.start, t.start + text.len());
+        if let Verb::Layout(l) = verb {
+            (out.layout, out.layout_range) = (Some(l), Some(range));
+        } else {
+            comments.push(Directive { verb, set, range });
+        }
+    }
+    let mut prev_end = 0;
+    for r in crate::kql::results(script) {
+        // directly above it, or between its `let` statements and the query
+        let mut directives: Vec<Directive> = comments.iter().filter(|d| d.range.0 >= prev_end && d.range.0 < r.query).cloned().collect();
+        let first = directives.first().map_or(r.start, |d| d.range.0.min(r.start));
+        let block_start = script[..first].rfind('\n').map_or(0, |p| p + 1).max(prev_end);
+        directives.extend(r.render.map(|(render, range)| Directive { verb: Verb::Render(render), set: 1, range }));
+        out.statements.push(StatementViews { batch: 0, range: (r.start, r.end), returns: Returns::Rows, directives, block_start });
+        prev_end = r.end;
+    }
+    out
+}
+
 /// An edit to the text: replace `range` with `text`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edit {
@@ -662,6 +721,8 @@ pub struct Edit {
 /// statement, indented like it. `None` when nothing changes.
 pub fn rewrite_block(text: &str, views: &ScriptViews, stmt: usize, verb: &str, set: usize, line: Option<&str>) -> Option<Edit> {
     let s = views.statements.get(stmt)?;
+    let line = line.map(|l| views.comment(l));
+    let line = line.as_deref();
     let old: Vec<&Directive> = s.directives.iter().filter(|d| d.verb.key() == verb && d.set == set).collect();
     let stmt_line_start = text[..s.range.0].rfind('\n').map(|p| p + 1).unwrap_or(0);
     let indent: String = text[stmt_line_start..s.range.0].chars().take_while(|c| c.is_whitespace()).collect();
@@ -703,7 +764,7 @@ pub fn rewrite_block(text: &str, views: &ScriptViews, stmt: usize, verb: &str, s
 
 /// The edit that sets the script's layout line (`None` or `Stacked` removes it).
 pub fn set_layout(text: &str, views: &ScriptViews, layout: Option<Layout>) -> Option<Edit> {
-    let line = layout.filter(|l| *l != Layout::Stacked).map(|l| Verb::Layout(l).to_line(1));
+    let line = layout.filter(|l| *l != Layout::Stacked).map(|l| views.comment(&Verb::Layout(l).to_line(1)));
     match (views.layout_range, line) {
         (None, None) => None,
         (None, Some(l)) => Some(Edit { range: (0, 0), text: format!("{l}\n") }),
@@ -730,7 +791,7 @@ const VERBS: [(&str, &str); 4] = [("chart", "Chart this result"), ("pivot", "Piv
 /// What to offer for the text of a `-- cobalt` comment up to the cursor (`line` starts at `--`),
 /// given the statement's column names. `None` when the comment isn't a directive.
 pub fn complete(line: &str, columns: &[String]) -> Option<(usize, Vec<Suggestion>)> {
-    let rest = line.strip_prefix("--")?.trim_start();
+    let rest = after_dashes(line)?.trim_start();
     // still typing the marker
     if MARKER.starts_with(rest) && !rest.is_empty() {
         let at = line.len() - rest.len();
@@ -762,7 +823,7 @@ pub fn complete(line: &str, columns: &[String]) -> Option<(usize, Vec<Suggestion
         let part = &value[sep..];
         let filter = |v: Vec<Suggestion>| -> Vec<Suggestion> { v.into_iter().filter(|(l, _, _)| l.starts_with(&part.to_ascii_lowercase())).collect() };
         return Some(match (verb.as_str(), key.as_str()) {
-            ("chart", "x" | "y") | ("pivot", "rows" | "cols" | "values") => col_items(at, part, "Column"),
+            ("chart", "x" | "y" | "series") | ("pivot", "rows" | "cols" | "values") => col_items(at, part, "Column"),
             (_, "agg") => (at, filter(simple(&["sum", "count", "avg", "min", "max", "count_distinct", "none"], "Aggregation"))),
             ("format", _) => {
                 let after_colon = value[..sep].ends_with(':');
@@ -781,7 +842,7 @@ pub fn complete(line: &str, columns: &[String]) -> Option<(usize, Vec<Suggestion
     Some((word_start, match verb.as_str() {
         "chart" => {
             let mut v = simple(&["bar", "line", "area", "scatter", "pie", "donut", "histogram", "stacked", "horizontal"], "Chart");
-            v.extend(["x=", "y=", "agg=", "top=", "bins=", "set="].iter().map(|k| (k.to_string(), k.to_string(), "Key")));
+            v.extend(["x=", "y=", "series=", "agg=", "top=", "bins=", "set="].iter().map(|k| (k.to_string(), k.to_string(), "Key")));
             starts(v)
         }
         "pivot" => starts(["rows=", "cols=", "values=", "agg=", "set="].iter().map(|k| (k.to_string(), k.to_string(), "Key")).collect()),
@@ -924,6 +985,31 @@ mod tests {
         let plain = "SELECT 1;";
         let e = set_layout(plain, &scan(plain, Dialect::TSql), Some(Layout::Tabs)).unwrap();
         assert_eq!(apply(plain, &e), "-- cobalt layout tabs\nSELECT 1;");
+    }
+
+    #[test]
+    fn kql_reads_its_comments_and_render() {
+        let kql = "// cobalt layout tabs\n// cobalt format n=number0\nlet d = 1h;\nEvents | summarize n = count() by bin(T, d), Level\n| render timechart with (title='a, b', ycolumns=n, ['other one'], series='Level')\n\n.show tables\n\nEvents | take 5; Events | render barchart kind=stacked\n";
+        let v = scan(kql, Dialect::Kql);
+        assert_eq!((v.layout, v.statements.len()), (Some(Layout::Tabs), 4));
+        assert_eq!(v.statements[0].directives.iter().map(|d| d.verb.key()).collect::<Vec<_>>(), ["format", "render"]);
+        let Verb::Render(r) = &v.statements[0].directives[1].verb else { panic!() };
+        assert_eq!(r, &Render { kind: ChartKind::Line, over_time: true, y: vec!["n".into(), "other one".into()], series: Some("Level".into()), ..Default::default() });
+        assert!(v.statements[1].directives.is_empty() && v.statements[2].directives.is_empty());
+        let Verb::Render(r) = &v.statements[3].directives[0].verb else { panic!() };
+        assert_eq!((r.kind, r.stacked, r.horizontal), (ChartKind::Bar, true, true));
+        assert_eq!(v.assign(0, 3), Some((3, 1)));
+        // a change is written as a KQL comment, above the query's `let`
+        let e = rewrite_block(kql, &v, 0, "chart", 1, Some("-- cobalt chart bar x=T")).unwrap();
+        let t = apply(kql, &e);
+        assert!(t.contains("n=number0\n// cobalt chart bar x=T\nlet d"), "{t}");
+        let e = set_layout(kql, &v, Some(Layout::Canvas { columns: 3 })).unwrap();
+        assert!(apply(kql, &e).starts_with("// cobalt layout canvas columns=3\n// cobalt format"));
+        // a table is a grid
+        assert!(scan("T | render table", Dialect::Kql).statements[0].directives.is_empty());
+        let mut v = v;
+        v.retain(false, true);
+        assert_eq!((v.layout, v.statements[0].directives.len()), (None, 1));
     }
 
     #[test]

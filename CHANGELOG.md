@@ -17,7 +17,15 @@
   URI**. You browse tables, materialized views, external tables, and functions, and the editor colours
   KQL and offers tables, operators, and columns as you type. **Ctrl+Enter** runs the query at the
   caret (a blank line ends a query), and rows show as they arrive. You sign in with Microsoft Entra.
+  - A query that ends in `render` shows as its chart, and `// cobalt` lines keep a chart, pivot, or
+    format with the query. To see rows only, turn off **Draw the chart that KQL's render asks for** in
+    Settings.
+  - The Fabric panel lists Eventhouses and KQL databases, and opens them on the panel's sign-in.
+  - **Import data from file** loads a small file into a new or an existing table.
+
   To hide the engine, turn off **Settings > Advanced > Features > Kusto connections**.
+- **Split a chart by a column.** Choose a column under **Series**, and each of its values gets its own
+  line or bars.
 - **Connect to a DuckDB server.** Choose **DuckDB server (Quack)** as the engine of a new connection, and
   enter the server and its token. You browse and query a DuckDB that runs `quack_serve` as you do a
   DuckDB file. The first connection downloads DuckDB and two of its extensions. If a table on the

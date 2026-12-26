@@ -280,7 +280,7 @@ impl FabricClient {
     pub async fn item_detail(&self, item: &SqlItem) -> Result<SqlItemDetail> {
         let url = format!("{}/workspaces/{}/{}/{}", self.base, item.workspace_id, item.kind.detail_segment(), item.id);
         let d: WireDetail = self.get_json(&url).await?;
-        let target = d.into_target(item).ok_or_else(|| FabricError::Decode(format!("{} {} has no SQL connection details", item.kind.label(), item.display_name)))?;
+        let target = d.into_target(item).ok_or_else(|| FabricError::Decode(format!("{} {} has no connection details yet", item.kind.label(), item.display_name)))?;
         Ok(SqlItemDetail { item: item.clone(), target })
     }
 }

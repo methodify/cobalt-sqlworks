@@ -83,6 +83,29 @@ key '{"key":"L","ctrl":true}'; key '{"key":"P","shift":true,"alt":true}'; sleep 
 A command --args '{"id":"query.parse"}' >/dev/null; A command --args '{"id":"query.estimated_plan"}' >/dev/null; sleep 1
 check "Est. plan and Parse send nothing" "$(asked "len(d['seen']) - $n")" 0
 
+# ---- charts: what `render` asks for, and `// cobalt` lines
+chart() { A views | python -c "import json,sys; c=json.load(sys.stdin)['invoked']['result']['sets'][0]['chart'] or {}; print(c.get('kind'), c.get('x'), c.get('y'), c.get('series'))" | tr -d '\r'; }
+text "sales | render timechart"
+key '{"key":"F5"}'; ran
+check "render draws its chart, with a line for each region" "$(chart)" "line day ['n'] region"
+A settings --args '{"set":{"editor.kql_render":false}}' >/dev/null
+key '{"key":"F5"}'; ran
+check "Switched off in Settings, render shows rows only" "$(chart)" "None None None None"
+A settings --args '{"set":{"editor.kql_render":true}}' >/dev/null
+# (Git Bash would make a `/` of a `//` that starts an argument)
+text $'\n// cobalt chart bar x=name y=age\npeople\n| render piechart'
+key '{"key":"F5"}'; ran
+check "A // cobalt line wins over render" "$(chart)" "bar name ['age'] None"
+click "name=chart kind line"
+check "A change to the chart goes back to the line" "$(st "print(t['text'].splitlines()[1])")" "// cobalt chart line x=name y=age"
+
+# ---- load a file
+printf 'id,a note\n1,"say ""hi"""\n2,\n' > target/kusto-load$slot.csv
+A import --args "{\"path\":\"$(cygpath -m "$PWD")/target/kusto-load$slot.csv\",\"table\":\"my table\"}" >/dev/null
+check "A file loads into a new table" "$(seen 'name~=Imported 2 rows into my table')" 1
+check "... through a create command and one ingest" "$(asked "*[s['csl'].split('<|')[-1].replace(chr(10), '|') for s in d['seen'] if s['csl'].startswith(('.create', '.ingest'))]")" ".create table ['my table'] (id: long, ['a note']: string) |\"1\",\"say \"\"hi\"\"\"|\"2\",|"
+A dismiss_dialog >/dev/null; rm -f target/kusto-load$slot.csv
+
 # ---- write
 text ""
 key '{"key":"Home","ctrl":true}'

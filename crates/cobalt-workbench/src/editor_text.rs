@@ -179,6 +179,10 @@ impl EditorTab {
         self.spark.is_some() || self.syntax() == Syntax::Sql
     }
 
+    /// Whether this tab's connection is to Kusto.
+    pub fn is_kusto(&self) -> bool {
+        self.profile.as_ref().is_some_and(|p| p.engine == cobalt_core::EngineFamily::Kusto)
+    }
     pub fn syntax(&self) -> Syntax {
         if self.spark.is_some() {
             Syntax::SparkSql

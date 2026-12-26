@@ -1115,12 +1115,14 @@ pub fn column_named(rs: &ResultSet, name: &str) -> Option<String> {
 /// A set's `-- cobalt` chart and formats (pivot: see `pivot`); names the result doesn't have are skipped.
 pub fn apply_directives<'d>(v: &mut ResultSetView, directives: impl Iterator<Item = &'d cobalt_sql::directives::Directive>) {
     use cobalt_sql::directives::Verb;
+    let mut render = None;
     for d in directives {
         match &d.verb {
             Verb::Chart(spec) => {
                 let mut spec = spec.clone();
                 spec.x = spec.x.and_then(|x| column_named(&v.rs, &x));
                 spec.y = spec.y.iter().filter_map(|y| column_named(&v.rs, y)).collect();
+                spec.series = spec.series.and_then(|s| column_named(&v.rs, &s));
                 if spec.y.is_empty() && spec.x.is_none() {
                     // nothing named: the chart the toggle would make
                     let kind = spec.kind;
@@ -1151,8 +1153,13 @@ pub fn apply_directives<'d>(v: &mut ResultSetView, directives: impl Iterator<Ite
                     v.pivot = Some(pv);
                 }
             }
+            Verb::Render(r) => render = Some(r),
             Verb::Layout(_) | Verb::Other(_) => {}
         }
+    }
+    // the query's own chart, unless a comment says how to look at it
+    if let (Some(r), true) = (render, v.chart.is_none() && v.pivot.is_none()) {
+        v.chart = cobalt_results::chart::render_spec(&v.rs, r).map(ChartView::new);
     }
 }
 
@@ -2632,10 +2639,12 @@ impl AppState {
                 }
             }
             Event::ImportDone { tab, result } => {
+                let kusto = self.tabs.iter().find(|t| t.id == tab).is_some_and(|t| t.is_kusto());
                 let (file, pg) = self.tabs.iter().find(|t| t.id == tab).and_then(|t| t.profile.as_ref()).map(|p| (p.is_file(), p.engine == cobalt_core::EngineFamily::Postgres)).unwrap_or((false, false));
-                let target = if let Dialog::Import(d) = &self.dialog { Some(if file { format!("\"{}\"", d.table_name) } else if pg { format!("\"{}\".\"{}\"", if d.schema_name.trim().is_empty() { "public" } else { d.schema_name.trim() }, d.table_name) } else { format!("[{}].[{}]", d.schema_name, d.table_name) }) } else { None };
+                let target = if let Dialog::Import(d) = &self.dialog { Some(if kusto { d.table_name.clone() } else if file { format!("\"{}\"", d.table_name) } else if pg { format!("\"{}\".\"{}\"", if d.schema_name.trim().is_empty() { "public" } else { d.schema_name.trim() }, d.table_name) } else { format!("[{}].[{}]", d.schema_name, d.table_name) }) } else { None };
                 let msg = match &result {
                     Ok((rows, el)) => Ok(format!("Imported {} rows into {} in {:.1}s", fmt_count(*rows), target.clone().unwrap_or_default(), el.as_secs_f32())),
+                    Err(e) if kusto => Err(if e == "cancelled" { "Import cancelled; no rows were loaded.".to_string() } else { format!("Import failed: {e}") }),
                     Err(e) if e == "cancelled" => Err("Import cancelled; the transaction was rolled back.".to_string()),
                     Err(e) => Err(format!("Import failed (rolled back): {e}")),
                 };

@@ -214,6 +214,32 @@ pub trait Connection: Send {
     }
 }
 
+/// Cast every column to the Arrow type the target SQL type expects. A value that doesn't fit its
+/// type is an error when `strict`, and NULL otherwise.
+pub(crate) fn cast_batch(batch: &RecordBatch, columns: &[ColumnInfo], strict: bool) -> Result<RecordBatch> {
+    use arrow::datatypes::DataType;
+    let options = arrow::compute::CastOptions { safe: !strict, ..Default::default() };
+    let mut arrays = Vec::with_capacity(columns.len());
+    for (i, col) in columns.iter().enumerate() {
+        let src = batch.column(i);
+        let target = col.sql_type.arrow_type();
+        let target = match (&target, src.data_type()) {
+            // strings: keep whatever width the source has
+            (DataType::Utf8 | DataType::LargeUtf8, DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View) => src.data_type().clone(),
+            (DataType::Binary | DataType::LargeBinary, DataType::Binary | DataType::LargeBinary | DataType::BinaryView) => src.data_type().clone(),
+            _ => target,
+        };
+        let arr = if src.data_type() == &target {
+            src.clone()
+        } else {
+            arrow::compute::cast_with_options(src, &target, &options).map_err(|e| DriverError::Conversion { column: col.name.clone(), detail: format!("cannot convert {:?} to {}: {e}", src.data_type(), col.sql_type) })?
+        };
+        arrays.push(arr);
+    }
+    let schema = std::sync::Arc::new(arrow::datatypes::Schema::new(columns.iter().zip(arrays.iter()).map(|(c, a)| arrow::datatypes::Field::new(c.name.clone(), a.data_type().clone(), true)).collect::<Vec<_>>()));
+    RecordBatch::try_new(schema, arrays).map_err(|e| DriverError::Other(e.to_string()))
+}
+
 /// Split a script into batches on `GO` lines (`GO`, `go`, `GO 3`), ignoring `GO` inside
 /// strings/comments is *not* attempted (matches SSMS/ADS behavior: GO must be alone on a line).
 pub fn split_batches(script: &str) -> Vec<Batch> {

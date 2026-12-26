@@ -377,6 +377,11 @@ pub fn action(state: &mut AppState, cx: &Ctx, a: FabricAction) {
             }
         },
         FabricAction::CopyConnectionString { item_id } => match state.fabric.details.get(&item_id).and_then(|d| d.get()) {
+            Some(t) if state.fabric.item(&item_id).is_some_and(|i| i.kind.is_kusto()) => {
+                let base = t.server.trim_end_matches('/');
+                cx.host.copy_text(if t.database.is_empty() { base.to_string() } else { format!("{base}/{}", t.database) });
+                cx.toast(ToastKind::Success, "Address copied.");
+            }
             Some(t) => {
                 cx.host.copy_text(format!("Server={};Database={};Authentication=Active Directory Interactive;Encrypt=True", t.server, t.database));
                 cx.toast(ToastKind::Success, "Connection string copied.");
@@ -388,6 +393,11 @@ pub fn action(state: &mut AppState, cx: &Ctx, a: FabricAction) {
         },
         FabricAction::OpenInPortal { item_id } => {
             if let Some(item) = state.fabric.item(&item_id).cloned() {
+                if item.kind.is_kusto() {
+                    // the address of the item's own page isn't documented; its workspace's page has it
+                    cobalt_auth::entra::open_in_browser(&format!("https://app.fabric.microsoft.com/groups/{}", item.workspace_id));
+                    return;
+                }
                 let seg = match item.kind {
                     SqlItemKind::Warehouse => "warehouses",
                     SqlItemKind::Lakehouse => "lakehouses",
@@ -1678,7 +1688,10 @@ fn ephemeral_profile(state: &AppState, cx: &Ctx, item_id: &str, target: &SqlTarg
     let mut p = ConnectionProfile::new(server, AuthMethod::EntraInteractive { tenant: tenant_hint(cx), account_hint: state.fabric.account.as_ref().map(|a| a.username.clone()) });
     p.id = ephemeral_id(item_id);
     p.port = port;
-    p.database = Some(target.database.clone());
+    p.database = Some(target.database.clone()).filter(|d| !d.is_empty());
+    if item.kind.is_kusto() {
+        p.engine = cobalt_core::EngineFamily::Kusto;
+    }
     let label = if item.kind == SqlItemKind::SqlEndpoint { format!("{} (SQL endpoint)", item.display_name) } else { item.display_name.clone() };
     p.name = Some(if ws_name.is_empty() { label } else { format!("{label} · {ws_name}") });
     if let Some(slot) = state.fabric.slot {
@@ -1736,6 +1749,7 @@ pub fn pin_kind(p: &FabricPin) -> Option<SqlItemKind> {
     SqlItemKind::parse(&p.item_kind).or(match p.item_kind.as_str() {
         "SqlDatabase" => Some(SqlItemKind::SqlDatabase),
         "SqlEndpoint" => Some(SqlItemKind::SqlEndpoint),
+        "KqlDatabase" => Some(SqlItemKind::KqlDatabase),
         _ => None,
     })
 }

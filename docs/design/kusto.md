@@ -53,6 +53,19 @@ inside a string or a bracket don't count.
 | `dynamic` | JSON |
 | `string` | text |
 
+### Charts
+
+A query that ends in `render` shows as that chart: bar, column, line, time, area, pie, or scatter, with
+its `xcolumn`, `ycolumns`, `series`, and `kind`. Where the query names no columns, Cobalt picks the X
+column, the numbers, and a text column that splits them into series, as Kusto's own tools do. A chart
+has at most 12 series, and says how many it left out.
+
+- A `// cobalt chart …` or `pivot` line above the query wins over `render`. Changing the chart writes
+  such a line ([view directives](view_directives.md)).
+- `render table`, `card`, and the other kinds Cobalt has no chart for leave the grid as it is. So does
+  `make-series`, whose columns are arrays. The title isn't used.
+- To see rows only, turn off **Settings > Editor > Draw the chart that KQL's render asks for**.
+
 ## Browsing
 
 `.show database ["name"] schema as json` gives tables, materialized views, external tables, and
@@ -60,6 +73,26 @@ functions with their columns and parameters in one request. The catalog has no k
 own, so views hold the materialized views, synonyms the external tables, and table functions the
 functions; the front end shows Kusto's names. Double-click a table for `take 1000`. The script menu
 gives a create command for each kind.
+
+**In the Fabric panel**, Eventhouses and KQL databases are listed with the workspace's other items, and
+open on the panel's sign-in. `GET /workspaces/{id}/eventhouses/{id}` and `/kqlDatabases/{id}` give the
+query URI. A database opens its tables in the panel; an Eventhouse opens a query on its first
+database. **Open in Fabric portal** goes to the workspace, because Microsoft doesn't document the
+address of the item's own page.
+
+## Loading a file
+
+**Import data from file** and **Save results as table** work on a Kusto connection. A new table comes
+from a `.create table` command. The rows go in as CSV through `.ingest inline`, 4 MB at a time, with a
+mapping by column name. 60,000 rows took 5 seconds on a small Eventhouse.
+
+- Microsoft means `.ingest inline` for exploration, and the dialog says so. The queued and streaming
+  routes need another endpoint or a policy on the table, so they are left out.
+- Kusto has no transactions. A load that fails or is cancelled part way keeps the rows that are in, and
+  the message says how many.
+- A value that doesn't fit its column's type stops the load. Kusto on its own would store a null.
+- Text has no null in Kusto: a missing text becomes an empty one. Binary becomes text (`0x…`).
+- A read-only connection refuses a load.
 
 ## Writing
 
@@ -71,10 +104,9 @@ operators; where it can't tell, it offers the table's columns. The same lexer co
 
 ## What a Kusto connection doesn't do
 
-- **Edit Data, Import, and Explore over a table** are off. Kusto has no row updates, and Explore's
+- **Edit Data and Explore over a table** are off. Kusto has no row updates, and Explore's
   queries are SQL. Explore works over a result, as for any connection.
 - **Format and Uppercase keywords** leave KQL alone.
-- **`render`** runs, and the rows show in the grid, but the chart isn't drawn from it.
 - **Plans and Parse** are off: the buttons are dimmed, and the driver refuses a plan request. A script
   sent to be checked must never run.
 

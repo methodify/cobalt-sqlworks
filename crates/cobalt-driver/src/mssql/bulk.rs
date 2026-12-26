@@ -42,7 +42,7 @@ pub(crate) async fn bulk_insert(
             outcome = Err(DriverError::Other(format!("the file batch has {} columns but {} were mapped", batch.num_columns(), columns.len())));
             break;
         }
-        let casted = match cast_batch(&batch, columns) {
+        let casted = match crate::cast_batch(&batch, columns, false) {
             Ok(c) => c,
             Err(e) => {
                 outcome = Err(e);
@@ -89,29 +89,6 @@ pub(crate) async fn bulk_insert(
         }
     }
     outcome.map(|_| total)
-}
-
-/// Cast every column to the Arrow type the target SQL type expects.
-fn cast_batch(batch: &RecordBatch, columns: &[ColumnInfo]) -> Result<RecordBatch> {
-    let mut arrays = Vec::with_capacity(columns.len());
-    for (i, col) in columns.iter().enumerate() {
-        let src = batch.column(i);
-        let target = col.sql_type.arrow_type();
-        let target = match (&target, src.data_type()) {
-            // strings: keep whatever width the source has
-            (DataType::Utf8 | DataType::LargeUtf8, DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View) => src.data_type().clone(),
-            (DataType::Binary | DataType::LargeBinary, DataType::Binary | DataType::LargeBinary | DataType::BinaryView) => src.data_type().clone(),
-            _ => target,
-        };
-        let arr = if src.data_type() == &target {
-            src.clone()
-        } else {
-            arrow::compute::cast(src, &target).map_err(|e| DriverError::Conversion { column: col.name.clone(), detail: format!("cannot convert {:?} to {}: {e}", src.data_type(), col.sql_type) })?
-        };
-        arrays.push(arr);
-    }
-    let schema = std::sync::Arc::new(arrow::datatypes::Schema::new(columns.iter().zip(arrays.iter()).map(|(c, a)| arrow::datatypes::Field::new(c.name.clone(), a.data_type().clone(), true)).collect::<Vec<_>>()));
-    RecordBatch::try_new(schema, arrays).map_err(|e| DriverError::Other(e.to_string()))
 }
 
 fn null_for(ty: &SqlType) -> ColumnData<'static> {

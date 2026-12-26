@@ -8,7 +8,8 @@
 use super::{state_eff, Eff, Line, Menu, Row};
 use crate::kit::ph;
 use cobalt_core::catalog::{ObjectKind, ObjectRef};
-use cobalt_core::ConnectionProfile;
+use crate::servers::{menu::kusto_scripts, tree::{kusto_folder, kusto_label}};
+use cobalt_core::{ConnectionProfile, EngineFamily};
 use cobalt_driver::ScriptKind;
 use cobalt_workbench::actions::TreeAction;
 use cobalt_workbench::ops;
@@ -48,6 +49,7 @@ pub(crate) fn lines(state: &AppState, theme: &Theme, profile: &ConnectionProfile
         _ => &[],
     };
     let loading = dbn.objects.is_loading();
+    let kusto = profile.engine == EngineFamily::Kusto;
     for folder in FOLDERS {
         let mut items: Vec<&ObjectRef> = objects.iter().filter(|o| folder.kinds().contains(&o.kind)).collect();
         if items.is_empty() && !matches!(folder, Folder::Tables | Folder::Views) {
@@ -68,7 +70,7 @@ pub(crate) fn lines(state: &AppState, theme: &Theme, profile: &ConnectionProfile
                     f.insert(folder);
                 }
             })),
-            ..Row::tree(depth, "folder", folder.label())
+            ..Row::tree(depth, "folder", if kusto { kusto_folder(folder) } else { folder.label() })
         }));
         if !expanded {
             continue;
@@ -83,8 +85,9 @@ pub(crate) fn lines(state: &AppState, theme: &Theme, profile: &ConnectionProfile
 fn object(state: &AppState, theme: &Theme, p: &ConnectionProfile, db: &str, obj: &ObjectRef, depth: usize, wrap: &Wrap, out: &mut Vec<Line>) {
     let pid = p.id;
     let dbn = state.library.servers.get(&pid).and_then(|n| n.db_nodes.get(db));
+    let kusto = p.engine == EngineFamily::Kusto;
     let oid = obj.object_id.unwrap_or(0);
-    let has_columns = matches!(obj.kind, ObjectKind::Table | ObjectKind::View | ObjectKind::TableType);
+    let has_columns = matches!(obj.kind, ObjectKind::Table | ObjectKind::View | ObjectKind::TableType) || kusto && obj.kind == ObjectKind::Synonym;
     let expanded = has_columns && dbn.map(|d| d.expanded_objects.contains(&oid)).unwrap_or(false);
     let columns = dbn.and_then(|d| d.columns.get(&oid));
     let click = has_columns.then(|| {
@@ -107,18 +110,20 @@ fn object(state: &AppState, theme: &Theme, p: &ConnectionProfile, db: &str, obj:
     let table_like = matches!(obj.kind, ObjectKind::Table | ObjectKind::View | ObjectKind::Synonym);
     let dbl = table_like.then(|| wrap(TreeAction::SelectTop { profile: pid, obj: obj.clone() }));
     let mut menu = Vec::new();
-    if matches!(obj.kind, ObjectKind::Table | ObjectKind::View | ObjectKind::Synonym | ObjectKind::TableFunction) {
+    if table_like || obj.kind == ObjectKind::TableFunction && !kusto {
         menu.push(Menu::item("Select Top 1000 Rows", wrap(TreeAction::SelectTop { profile: pid, obj: obj.clone() })));
     }
-    if matches!(obj.kind, ObjectKind::Table | ObjectKind::View) {
+    // both write SQL
+    if matches!(obj.kind, ObjectKind::Table | ObjectKind::View) && !kusto {
         menu.push(Menu::item("Explore (pivot builder, no SQL)", wrap(TreeAction::Explore { profile: pid, obj: obj.clone() })).tip("Group, aggregate, filter, and pivot this table in the Explore builder; the SQL it writes runs on this connection"));
     }
     menu.push(Menu::item("New Query", wrap(TreeAction::NewQuery { profile: pid, database: Some(obj.database.clone()) })));
-    if obj.kind == ObjectKind::Table {
+    if obj.kind == ObjectKind::Table && !kusto {
         menu.push(Menu::item("Edit Data", wrap(TreeAction::EditData { profile: pid, obj: obj.clone() })).tip("The table in an editable grid: change cells, and add and delete rows. Nothing is written until you save."));
     }
     menu.push(Menu::Sep);
     let kinds: &[(ScriptKind, &str)] = match obj.kind {
+        k if kusto => kusto_scripts(k),
         ObjectKind::Table => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
         ObjectKind::View => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
         ObjectKind::Procedure | ObjectKind::ScalarFunction | ObjectKind::TableFunction | ObjectKind::AggregateFunction => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Execute, "EXECUTE")],
@@ -138,7 +143,7 @@ fn object(state: &AppState, theme: &Theme, p: &ConnectionProfile, db: &str, obj:
         dbl,
         tip: table_like.then(|| "Double-click: the first 1,000 rows".to_string()),
         menu,
-        ..Row::tree(depth, obj.kind.label(), obj.qualified())
+        ..Row::tree(depth, if kusto { kusto_label(obj.kind) } else { obj.kind.label() }, obj.qualified())
     }));
     if !expanded {
         return;
@@ -146,12 +151,13 @@ fn object(state: &AppState, theme: &Theme, p: &ConnectionProfile, db: &str, obj:
     match columns {
         Some(Loadable::Loaded(cols)) => {
             for c in cols {
-                let detail = format!("{}{}", c.sql_type, if c.nullable { ", null" } else { ", not null" });
+                let detail = if kusto { cobalt_sql::kql::type_name(&c.sql_type) } else { format!("{}{}", c.sql_type, if c.nullable { ", null" } else { ", not null" }) };
+                let insert = if kusto { cobalt_sql::kql::quote_name(&c.name) } else { c.name.clone() };
                 out.push(Line::Row(Row {
                     icon: Some(if c.in_primary_key { ph::KEY } else { ph::COLUMNS }),
                     icon_color: Some(if c.in_primary_key { theme.warning } else { theme.muted_foreground }),
                     detail: Some(detail),
-                    menu: vec![Menu::item("Copy name", wrap(TreeAction::CopyText(c.name.clone()))), Menu::item("Insert name into editor", wrap(TreeAction::InsertIntoEditor(c.name.clone())))],
+                    menu: vec![Menu::item("Copy name", wrap(TreeAction::CopyText(c.name.clone()))), Menu::item("Insert name into editor", wrap(TreeAction::InsertIntoEditor(insert)))],
                     ..Row::tree(depth + 1, "column", c.name.clone())
                 }));
             }

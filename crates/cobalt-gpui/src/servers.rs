@@ -8,9 +8,9 @@
 //! Accessible names match the egui tree: `server: local`, `database: cobalt_test`,
 //! `group: Prod`, `folder: Tables`, `Table: dbo.Customers`, `column: id`, `local table x`.
 
-mod menu;
+pub(crate) mod menu;
 mod model;
-mod tree;
+pub(crate) mod tree;
 
 use crate::app::CobaltView;
 use crate::kit::{icon, ph};

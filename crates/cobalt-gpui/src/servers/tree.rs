@@ -458,14 +458,18 @@ struct At<'a> {
 }
 
 impl At<'_> {
-    /// Kusto has other names for what fills some of the folders.
     fn label(&self, folder: Folder) -> &'static str {
-        match folder {
-            Folder::Views if self.kusto => "Materialized views",
-            Folder::Synonyms if self.kusto => "External tables",
-            Folder::TableFunctions if self.kusto => "Functions",
-            f => f.label(),
-        }
+        if self.kusto { kusto_folder(folder) } else { folder.label() }
+    }
+}
+
+/// Kusto has other names for what fills some of the folders.
+pub(crate) fn kusto_folder(folder: Folder) -> &'static str {
+    match folder {
+        Folder::Views => "Materialized views",
+        Folder::Synonyms => "External tables",
+        Folder::TableFunctions => "Functions",
+        f => f.label(),
     }
 }
 
@@ -564,7 +568,7 @@ fn folder(dbn: &DbNode, at: &At<'_>, folder: Folder, depth: usize, out: &mut Vec
 }
 
 /// What Kusto calls an object.
-pub(super) fn kusto_label(kind: ObjectKind) -> &'static str {
+pub(crate) fn kusto_label(kind: ObjectKind) -> &'static str {
     match kind {
         ObjectKind::View => "Materialized view",
         ObjectKind::Synonym => "External table",

@@ -107,6 +107,11 @@ async fn answer(mut s: TcpStream, seen: Arc<Seen>) {
     match (path.as_str(), csl.as_str()) {
         ("/v1/rest/mgmt", ".show databases") => parts.push((0, r#"{"Tables":[{"TableName":"Table_0","Columns":[{"ColumnName":"DatabaseName"},{"ColumnName":"DatabaseAccessMode"},{"ColumnName":"PrettyName"}],"Rows":[["1a2b","ReadWrite","Sales"],["plain","ReadOnly",""]]}]}"#.into())),
         ("/v1/rest/mgmt", ".show version") => parts.push((0, r#"{"Tables":[{"Columns":[{"ColumnName":"BuildVersion"},{"ColumnName":"ServiceOffering"}],"Rows":[["1.2.3","{\"Type\":\"Microsoft Fabric Eventhouse\"}"]]}]}"#.into())),
+        ("/v1/rest/mgmt", c) if c.starts_with(".ingest") && c.contains("refuse me") => {
+            status = "400 Bad Request";
+            parts.push((0, r#"{"error":{"@message":"No room"}}"#.into()));
+        }
+        ("/v1/rest/mgmt", c) if c.starts_with(".ingest") => parts.push((0, r#"{"Tables":[{"Columns":[{"ColumnName":"ExtentId"}],"Rows":[["e"]]}]}"#.into())),
         ("/v1/rest/mgmt", c) if c.starts_with(".cancel") => parts.push((0, r#"{"Tables":[]}"#.into())),
         (_, "bad") => {
             status = "400 Bad Request";
@@ -274,6 +279,58 @@ async fn the_sign_in_goes_only_to_kusto() {
 // A real cluster
 // ---------------------------------------------------------------------------------------------
 
+/// Rows for a load: a number, a text, and a time.
+fn load(batches: Vec<Vec<(Option<i64>, String)>>) -> (Vec<ColumnInfo>, std::sync::mpsc::Receiver<Result<arrow::array::RecordBatch, String>>) {
+    use arrow::array::{ArrayRef, Int64Array, RecordBatch, StringArray};
+    let (tx, rx) = std::sync::mpsc::channel();
+    for b in batches {
+        let ids: ArrayRef = Arc::new(b.iter().map(|r| r.0).collect::<Int64Array>());
+        let notes: ArrayRef = Arc::new(b.iter().map(|r| Some(r.1.clone())).collect::<StringArray>());
+        let when: ArrayRef = Arc::new(b.iter().map(|_| Some("2026-12-25 10:30:00.25")).collect::<StringArray>());
+        tx.send(Ok(RecordBatch::try_from_iter([("a", ids), ("b", notes), ("c", when)]).unwrap())).unwrap();
+    }
+    let col = |n: &str, t, i| ColumnInfo::new(n, t, true, i);
+    (vec![col("id", SqlType::BigInt, 0), col("a note", SqlType::NVarChar { len: None }, 1), col("at", SqlType::DateTime2 { scale: 7 }, 2)], rx)
+}
+
+#[tokio::test]
+async fn a_load_goes_in_as_csv_by_column_name() {
+    let (at, seen) = stand_in().await;
+    let mut c = connect(&at, |_| {}).await.unwrap();
+    let (cols, rx) = load(vec![vec![(Some(1), "say \"hi\", 'you'\nthere".into())], vec![(None, String::new())]]);
+    assert_eq!(c.bulk_insert("['my table']", &cols, rx, &mut |_| true).await.unwrap(), 2);
+    let sent = seen.csl().pop().unwrap();
+    let (head, data) = sent.split_once(" <|\n").unwrap();
+    assert!(head.starts_with(".ingest inline into table ['my table'] with (format='csv', ingestionMapping='[{"), "{head}");
+    assert!(head.contains(r#""Column":"a note""#) && head.contains(r#""Ordinal":"1""#), "{head}");
+    assert_eq!(data, "\"1\",\"say \"\"hi\"\", 'you'\nthere\",\"2026-12-25T10:30:00.250\"\n,\"\",\"2026-12-25T10:30:00.250\"\n");
+
+    // a value that isn't its column's type stops the load, and nothing is sent
+    let n = seen.csl().len();
+    let (mut cols, rx) = load(vec![vec![(Some(1), "x".into())]]);
+    cols[1].sql_type = SqlType::Int;
+    assert!(c.bulk_insert("t", &cols, rx, &mut |_| true).await.is_err());
+    let mut ro = connect(&at, |p| p.options.read_only = true).await.unwrap();
+    let (cols, rx) = load(vec![vec![(Some(1), "x".into())]]);
+    assert!(ro.bulk_insert("t", &cols, rx, &mut |_| true).await.is_err());
+    assert!(!seen.csl()[n..].iter().any(|s| s.starts_with(".ingest")));
+}
+
+#[tokio::test]
+async fn a_load_that_stops_says_what_it_left() {
+    let (at, _) = stand_in().await;
+    let mut c = connect(&at, |_| {}).await.unwrap();
+    let big = "x".repeat(3 << 20);
+    let (cols, rx) = load(vec![vec![(Some(1), big.clone()), (Some(2), big.clone()), (Some(3), "refuse me".into())]]);
+    let e = c.bulk_insert("t", &cols, rx, &mut |_| true).await.unwrap_err().to_string();
+    assert!(e.contains("No room") && e.contains("keeps the 2 rows"), "{e}");
+    let (cols, rx) = load(vec![vec![(Some(1), big.clone()), (Some(2), big), (Some(3), "x".into())]]);
+    let e = c.bulk_insert("t", &cols, rx, &mut |n| n == 0).await.unwrap_err().to_string();
+    assert!(e.contains("Cancelled") && e.contains("keeps the 2 rows"), "{e}");
+    let (cols, rx) = load(vec![vec![(Some(1), "x".into())]]);
+    assert!(matches!(c.bulk_insert("t", &cols, rx, &mut |_| false).await, Err(DriverError::Cancelled)));
+}
+
 #[tokio::test]
 async fn live() {
     let (Ok(at), Ok(file)) = (std::env::var("COBALT_TEST_KUSTO"), std::env::var("COBALT_TEST_KUSTO_TOKEN")) else { return };
@@ -358,6 +415,46 @@ async fn live() {
     assert!(!cat.objects.iter().any(|o| o.name.starts_with("cobalt_test_")));
     outcome.unwrap();
     assert!(failed.is_empty(), "{failed:?}");
+
+    // a load: every type, a line break, nulls, and a part of its full size
+    let types = [("n", SqlType::BigInt), ("two words", SqlType::NVarChar { len: None }), ("at", SqlType::DateTime2 { scale: 7 }), ("d", SqlType::Decimal { precision: 18, scale: 2 }), ("b", SqlType::Bit), ("f", SqlType::Float), ("s", SqlType::Time { scale: 7 }), ("j", SqlType::Json)];
+    let cols: Vec<ColumnInfo> = types.iter().enumerate().map(|(i, (n, t))| ColumnInfo::new(*n, t.clone(), true, i)).collect();
+    let defs: Vec<_> = types.iter().map(|(n, t)| (n.to_string(), t.clone(), true)).collect();
+    let g = run(&mut *c, &cobalt_sql::kql::create_table("cobalt_test_load", &defs)).await;
+    assert!(g.error.is_none(), "{:?}", g.error);
+    let rows = 60_000usize;
+    let outcome = async {
+        use arrow::array::{ArrayRef, RecordBatch, StringArray};
+        let text = |f: &dyn Fn(usize) -> Option<String>| Arc::new((0..rows).map(f).collect::<StringArray>()) as ArrayRef;
+        let every = |v: &'static str| move |i: usize| (i != 1).then(|| v.to_string());
+        let arrays = [
+            text(&|i| (i != 1).then(|| i.to_string())),
+            text(&|i| (i != 1).then(|| format!("a \"q\", it's\nline {i} // é {}", "z".repeat(60)))),
+            text(&every("2026-12-25 10:30:00.250001")),
+            text(&every("12.34")),
+            text(&every("true")),
+            text(&every("0.5")),
+            text(&every("01:02:03")),
+            text(&every("{\"k\":[1,null]}")),
+        ];
+        let b = RecordBatch::try_from_iter(types.iter().map(|t| t.0).zip(arrays)).map_err(|e| e.to_string())?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(b)).unwrap();
+        drop(tx);
+        let t = std::time::Instant::now();
+        let n = c.bulk_insert("cobalt_test_load", &cols, rx, &mut |_| true).await.map_err(|e| e.to_string())?;
+        println!("loaded {n} rows in {:?}", t.elapsed());
+        let g = run(&mut *c, "cobalt_test_load | summarize count(), countif(isnull(n) and isnull(at) and isnull(d) and isnull(b) and isnull(f) and isnull(s) and isnull(j) and isempty(['two words'])), countif(['two words'] has 'line' and ['two words'] contains '\\n' and ['two words'] has 'é' and ['two words'] contains '\"q\"'), countif(at == datetime(2026-12-25T10:30:00.250001) and d == decimal(12.34) and b and f == 0.5 and s == time(01:02:03) and tostring(j.k[0]) == '1'), sum(n) | project r = strcat_array(pack_array(count_, countif_, countif_1, countif_2, sum_n), ' ')").await;
+        if let Some(e) = g.error {
+            return Err(e.message);
+        }
+        let got = arrow::util::display::array_value_to_string(g.batches[0].column(0), 0).unwrap();
+        let want = format!("{rows} 1 {} {} {}", rows - 1, rows - 1, (0..rows).sum::<usize>() - 1);
+        if got == want { Ok(()) } else { Err(format!("{got}, not {want}")) }
+    }
+    .await;
+    assert!(run(&mut *c, ".drop table cobalt_test_load").await.error.is_none());
+    outcome.unwrap();
 
     // cancel
     let h = c.cancel_handle();

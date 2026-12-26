@@ -349,6 +349,9 @@ pub fn apply_chart_args(v: &mut crate::state::ResultSetView, args: Option<&Value
             _ => c.spec.y.clone(),
         };
     }
+    if let Some(s) = arg_str(args, "series") {
+        c.spec.series = Some(s).filter(|s| !s.is_empty());
+    }
     if let Some(a) = arg_str(args, "agg") {
         match cobalt_core::Agg::parse(&a) {
             Some(a) => c.spec.agg = a,

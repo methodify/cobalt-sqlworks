@@ -107,6 +107,9 @@ pub struct ChartSpec {
     pub x: Option<String>,
     /// The Y columns, one series each (count needs none).
     pub y: Vec<String>,
+    /// A column whose values each become a series (one per Y column).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
     pub agg: Agg,
     /// Keep the N largest X categories (by the first series) and fold the rest into "other".
     pub top_n: Option<usize>,
@@ -114,6 +117,19 @@ pub struct ChartSpec {
     pub horizontal: bool,
     /// Histogram: the number of bins; None = from the data (Freedman–Diaconis, else Sturges).
     pub bins: Option<usize>,
+}
+
+/// What a query itself says about its chart (KQL's `render`), before the result's columns are known.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Render {
+    pub kind: ChartKind,
+    pub stacked: bool,
+    pub horizontal: bool,
+    /// X is the first date column unless `x` names one.
+    pub over_time: bool,
+    pub x: Option<String>,
+    pub y: Vec<String>,
+    pub series: Option<String>,
 }
 
 impl ChartSpec {

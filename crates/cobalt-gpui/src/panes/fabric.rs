@@ -34,6 +34,8 @@ fn kind_icon(kind: SqlItemKind) -> &'static str {
         SqlItemKind::SqlDatabase => ph::DATABASE,
         SqlItemKind::MirroredDatabase | SqlItemKind::MirroredCatalog => ph::COPY,
         SqlItemKind::SqlEndpoint => ph::PLUG,
+        SqlItemKind::KqlDatabase => ph::DATABASE,
+        SqlItemKind::Eventhouse => ph::HARD_DRIVES,
     }
 }
 
@@ -157,7 +159,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
 
     let mut lines = Vec::new();
     let mut pending = Vec::new();
-    tree_lines(&v.wb.state, &theme, studio, &mut lines, &mut pending);
+    tree_lines(&v.wb.state, &theme, studio, v.wb.settings.features.kusto, &mut lines, &mut pending);
     // what the egui panel asks for while drawing (an expanded item's objects)
     for a in pending {
         let ((), toasts) = v.wb.with_cx(|s, c| fabric::action(s, c, a));
@@ -167,7 +169,7 @@ pub fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltVi
     pane(out)
 }
 
-fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Line>, pending: &mut Vec<FabricAction>) {
+fn tree_lines(state: &AppState, theme: &Theme, studio: bool, kusto: bool, lines: &mut Vec<Line>, pending: &mut Vec<FabricAction>) {
     let filter = state.fabric.search.trim().to_lowercase();
     // recent
     let recent: Vec<FabricPin> = state.fabric.recent.iter().filter(|p| !state.fabric.is_pinned(&p.item_id)).cloned().collect();
@@ -194,6 +196,7 @@ fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Lin
         Loadable::NotLoaded | Loadable::Loading => lines.push(Line::loading(0, "Loading workspaces…")),
         Loadable::Failed(e) => lines.push(Line::error(0, e.clone())),
         Loadable::Loaded(ws) => {
+            let shown = |i: &SqlItem| !i.kind.is_child_endpoint() && (kusto || !i.kind.is_kusto());
             if ws.is_empty() {
                 lines.push(Line::note(0, "No Fabric workspaces for this account."));
             }
@@ -202,7 +205,7 @@ fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Lin
                 let matches_ws = filter.is_empty() || w.display_name.to_lowercase().contains(&filter);
                 let matching_items: Vec<SqlItem> = items
                     .and_then(|l| l.get())
-                    .map(|v| v.iter().filter(|i| !i.kind.is_child_endpoint() && (matches_ws || i.display_name.to_lowercase().contains(&filter))).cloned().collect())
+                    .map(|v| v.iter().filter(|i| shown(i) && (matches_ws || i.display_name.to_lowercase().contains(&filter))).cloned().collect())
                     .unwrap_or_default();
                 if !filter.is_empty() && !matches_ws && matching_items.is_empty() {
                     continue;
@@ -217,7 +220,7 @@ fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Lin
                     (_, None, Some(r)) => r.clone(),
                     _ => String::new(),
                 };
-                let loaded_empty = items.and_then(|l| l.get()).map(|v| v.iter().all(|i| i.kind.is_child_endpoint())).unwrap_or(false);
+                let loaded_empty = items.and_then(|l| l.get()).map(|v| !v.iter().any(shown)).unwrap_or(false);
                 let mut menu = Vec::new();
                 if studio {
                     menu.push(Menu::named("Inventory", "fabric studio inventory", true, act(FabricAction::Inventory { workspace: Some(w.id.clone()) })).tip("Every item in this workspace, with its type, folder, and what Cobalt can do with it, as a result set"));
@@ -227,7 +230,7 @@ fn tree_lines(state: &AppState, theme: &Theme, studio: bool, lines: &mut Vec<Lin
                 lines.push(Line::Row(Row {
                     chevron: Some(expanded),
                     icon: Some(ph::FOLDER),
-                    detail: Some(if loaded_empty { "no SQL items".to_string() } else { subtitle }).filter(|s| !s.is_empty()),
+                    detail: Some(if loaded_empty { "nothing to query".to_string() } else { subtitle }).filter(|s| !s.is_empty()),
                     click: Some(act(FabricAction::ToggleWorkspace(w.id.clone()))),
                     menu,
                     a11y: format!("fabric workspace {}", w.display_name),
@@ -358,6 +361,9 @@ fn model_row(state: &AppState, theme: &Theme, m: &FabricItem, depth: usize, line
 /// One item row. `expandable` rows get a chevron that opens the inline object explorer.
 #[allow(clippy::too_many_arguments)]
 fn item_row(state: &AppState, theme: &Theme, studio: bool, item_id: &str, name: &str, kind: Option<SqlItemKind>, subtitle: Option<&str>, pinned: bool, known: bool, depth: usize, expandable: bool, lines: &mut Vec<Line>, pending: &mut Vec<FabricAction>) {
+    // an Eventhouse is a cluster: its databases are items of their own
+    let expandable = expandable && kind != Some(SqlItemKind::Eventhouse);
+    let kusto = kind.is_some_and(|k| k.is_kusto());
     let expanded = expandable && state.fabric.expanded_items.contains(item_id);
     let provisioning = state.fabric.details.get(item_id).and_then(|d| d.get()).and_then(|t| t.provisioning.clone());
     let not_ready = provisioning.as_deref().map(|p| !p.eq_ignore_ascii_case("Success")).unwrap_or(false);
@@ -395,7 +401,7 @@ fn item_row(state: &AppState, theme: &Theme, studio: bool, item_id: &str, name: 
         menu.push(Menu::named("Check SQL endpoint drift", "fabric studio drift", known, act(FabricAction::Drift { item_id: id.clone() })).tip("Compare the lakehouse's Delta tables on OneLake with what its SQL analytics endpoint shows: missing tables and columns, and type differences"));
     }
     menu.push(Menu::item_if("Save to Servers…", known, act(FabricAction::SaveToServers { item_id: id.clone() })));
-    menu.push(Menu::item_if("Copy connection string", known, act(FabricAction::CopyConnectionString { item_id: id.clone() })));
+    menu.push(Menu::item_if(if kusto { "Copy address" } else { "Copy connection string" }, known, act(FabricAction::CopyConnectionString { item_id: id.clone() })));
     menu.push(Menu::item_if("Open in Fabric portal", known, act(FabricAction::OpenInPortal { item_id: id.clone() })));
     let muted = theme.muted_foreground;
     lines.push(Line::Row(Row {
@@ -407,7 +413,7 @@ fn item_row(state: &AppState, theme: &Theme, studio: bool, item_id: &str, name: 
         detail: Some(sub).filter(|s| !s.is_empty()),
         trailing: pinned.then_some(ph::PUSH_PIN),
         dbl: known.then(|| act(FabricAction::Open { item_id: id.clone() })),
-        tip: Some("Double-click: open a query · chevron: explore objects · right-click: more".into()),
+        tip: Some(if expandable { "Double-click: open a query · chevron: explore objects · right-click: more" } else { "Double-click: open a query · right-click: more" }.into()),
         menu,
         a11y: format!("fabric item {name}"),
         ..Row::tree(depth, "", name.to_string())

@@ -7,6 +7,7 @@ use crate::display::CellFormatter;
 use crate::ResultSet;
 use arrow::array::{Array, ArrayRef, Float64Array};
 use arrow::datatypes::{DataType, TimeUnit};
+use cobalt_core::chart::Render;
 use cobalt_core::{Agg, ChartKind, ChartSpec, SqlType};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -51,6 +52,8 @@ pub struct ChartData {
     /// Histogram: the bin edges (points + 1 of them) and whether the count came from the data.
     pub bin_edges: Vec<f64>,
     pub bins_auto: bool,
+    /// Values of the series column beyond the ones drawn.
+    pub more_series: usize,
     pub generation: u64,
     /// Why no chart could be built, in words.
     pub error: Option<String>,
@@ -58,7 +61,7 @@ pub struct ChartData {
 
 impl ChartData {
     pub fn empty(generation: u64, error: impl Into<String>) -> Self {
-        Self { x_kind: XKind::RowNumber, x_name: String::new(), x_values: Vec::new(), x_labels: Vec::new(), series: Vec::new(), rows: Vec::new(), total_rows: 0, distinct_x: 0, has_other: false, bin_edges: Vec::new(), bins_auto: false, generation, error: Some(error.into()) }
+        Self { x_kind: XKind::RowNumber, x_name: String::new(), x_values: Vec::new(), x_labels: Vec::new(), series: Vec::new(), rows: Vec::new(), total_rows: 0, distinct_x: 0, has_other: false, bin_edges: Vec::new(), bins_auto: false, more_series: 0, generation, error: Some(error.into()) }
     }
     pub fn points(&self) -> usize {
         self.x_labels.len().max(self.x_values.len())
@@ -110,6 +113,38 @@ pub fn default_spec(rs: &ResultSet, selected_cols: &[usize]) -> ChartSpec {
     }
     spec
 }
+
+/// The chart that `render` asks for, over the columns the result has: X is the first one (or the
+/// first date), Y the numeric ones, and a text column splits them into series. `None` when there is
+/// nothing to draw.
+pub fn render_spec(rs: &ResultSet, r: &Render) -> Option<ChartSpec> {
+    let cols = &rs.columns;
+    let named = |n: &String| col_index(rs, n);
+    let x = r.x.as_ref().and_then(named).or_else(|| cols.iter().position(|c| is_time(&c.sql_type)).filter(|_| r.over_time)).unwrap_or(0);
+    let series = r.series.as_ref().and_then(named);
+    let mut y: Vec<usize> = r.y.iter().filter_map(named).filter(|i| is_numeric(&cols[*i].sql_type)).collect();
+    if y.is_empty() {
+        y = numeric_columns(rs).into_iter().filter(|i| *i != x && Some(*i) != series).take(MAX_SERIES).collect();
+    }
+    if y.is_empty() {
+        return None;
+    }
+    let series = series.or_else(|| cols.iter().enumerate().position(|(i, c)| i != x && matches!(c.sql_type, SqlType::NVarChar { .. } | SqlType::VarChar { .. }))).filter(|i| *i != x && !r.kind.is_round());
+    let points = series.is_none() && !matches!(r.kind, ChartKind::Bar | ChartKind::Pie | ChartKind::Donut);
+    Some(ChartSpec {
+        kind: r.kind,
+        x: Some(cols[x].name.clone()),
+        y: y.into_iter().map(|i| cols[i].name.clone()).collect(),
+        series: series.map(|i| cols[i].name.clone()),
+        agg: if points || r.kind == ChartKind::Scatter { Agg::None } else { Agg::Sum },
+        stacked: r.stacked,
+        horizontal: r.horizontal,
+        ..Default::default()
+    })
+}
+
+/// The most series a chart draws.
+pub const MAX_SERIES: usize = 12;
 
 fn col_index(rs: &ResultSet, name: &str) -> Option<usize> {
     rs.columns.iter().position(|c| c.name == name).or_else(|| rs.columns.iter().position(|c| c.name.eq_ignore_ascii_case(name)))
@@ -209,8 +244,43 @@ pub fn chart_data(rs: &ResultSet, spec: &ChartSpec, fmt: &CellFormatter) -> Char
     }
     let x_kind = if histogram { XKind::Bin } else { x_kind };
     let agg = if (spec.kind.is_round() || histogram) && spec.agg == Agg::None { if y_idx.is_empty() { Agg::Count } else { Agg::Sum } } else { spec.agg };
-    let n_series = if y_idx.is_empty() { 1 } else { y_idx.len() };
-    let series_names: Vec<String> = if y_idx.is_empty() { vec!["count".to_string()] } else { y_idx.iter().map(|i| cols[*i].name.clone()).collect() };
+    let per = y_idx.len().max(1);
+    let mut series_names: Vec<String> = if y_idx.is_empty() { vec!["count".to_string()] } else { y_idx.iter().map(|i| cols[*i].name.clone()).collect() };
+    // a series column: the values with the most rows, each with its own series per Y column
+    let mut more_series = 0;
+    let split: Option<(usize, HashMap<Arc<str>, usize>)> = match &spec.series {
+        Some(n) if !spec.kind.is_round() => match col_index(rs, n) {
+            None => return ChartData::empty(generation, format!("no column named {n}")),
+            Some(i) => {
+                let mut found: Vec<(Arc<str>, usize)> = Vec::new();
+                let mut at: HashMap<Arc<str>, usize> = HashMap::new();
+                for batch in rs.view_batches(65_536).flatten() {
+                    for label in fmt.format_column(batch.column(i), &cols[i]).iter() {
+                        let k = *at.entry(label.clone()).or_insert_with(|| {
+                            found.push((label.clone(), 0));
+                            found.len() - 1
+                        });
+                        found[k].1 += 1;
+                    }
+                }
+                let keep = (MAX_SERIES / per).max(1);
+                if found.len() > keep {
+                    more_series = found.len() - keep;
+                    found.sort_by_key(|f| std::cmp::Reverse(f.1));
+                    found.truncate(keep);
+                }
+                found.sort_by(|a, b| a.0.cmp(&b.0));
+                let names = found.iter().flat_map(|(l, _)| series_names.iter().map(move |y| if per == 1 { l.to_string() } else { format!("{l} · {y}") })).collect();
+                series_names = names;
+                Some((i, found.into_iter().enumerate().map(|(k, (l, _))| (l, k)).collect()))
+            }
+        },
+        _ => None,
+    };
+    let n_series = series_names.len().max(1);
+    if series_names.is_empty() {
+        series_names.push(String::new());
+    }
     // accumulators per X: index into the point vectors
     let mut x_order: Vec<String> = Vec::new(); // category labels (Category) in first-seen order
     let mut x_num: Vec<f64> = Vec::new(); // numeric / time / row X per point (unaggregated or aggregated)
@@ -276,10 +346,19 @@ pub fn chart_data(rs: &ResultSet, spec: &ChartSpec, fmt: &CellFormatter) -> Char
             (XKind::Category, Some(i)) => Some(fmt.format_column(batch.column(i), &cols[i])),
             _ => None,
         };
+        let split_col = split.as_ref().map(|(i, _)| fmt.format_column(batch.column(*i), &cols[*i]));
         for r in 0..n {
             total_rows += 1;
             let vr = visible_row;
             visible_row += 1;
+            // the first of the row's series
+            let first = match (&split, &split_col) {
+                (Some((_, at)), Some(c)) => match c.get(r).and_then(|l| at.get(l)) {
+                    Some(k) => k * per,
+                    None => continue,
+                },
+                _ => 0,
+            };
             // the point this row belongs to
             let p = match x_kind {
                 XKind::Bin => {
@@ -331,11 +410,12 @@ pub fn chart_data(rs: &ResultSet, spec: &ChartSpec, fmt: &CellFormatter) -> Char
                 rows[p].push(vr);
             }
             if y_idx.is_empty() {
-                counts[0][p] += 1;
+                counts[first][p] += 1;
                 continue;
             }
             for (s, y) in ys.iter().enumerate() {
                 let Some(y) = y else { continue };
+                let s = first + s;
                 if y.is_null(r) {
                     continue;
                 }
@@ -361,7 +441,7 @@ pub fn chart_data(rs: &ResultSet, spec: &ChartSpec, fmt: &CellFormatter) -> Char
     let distinct_x = points;
     let value_of = |s: usize, p: usize| -> f64 {
         if y_idx.is_empty() {
-            return counts[0][p] as f64;
+            return counts[s][p] as f64;
         }
         match agg {
             Agg::None | Agg::Sum => {
@@ -441,7 +521,7 @@ pub fn chart_data(rs: &ResultSet, spec: &ChartSpec, fmt: &CellFormatter) -> Char
         Some(i) => cols[i].name.clone(),
         None => "row".to_string(),
     };
-    ChartData { x_kind, x_name, x_values, x_labels, series, rows, total_rows, distinct_x, has_other, bin_edges, bins_auto, generation, error: None }
+    ChartData { x_kind, x_name, x_values, x_labels, series, rows, total_rows, distinct_x, has_other, bin_edges, bins_auto, more_series, generation, error: None }
 }
 
 /// Bin count from the data: Freedman–Diaconis (2·IQR·n^-1/3) when the IQR is positive, else
@@ -606,6 +686,34 @@ mod tests {
         assert!(chart_data(&rs, &spec, &fmt).error.unwrap().contains("nope"));
         let spec = ChartSpec { kind: ChartKind::Bar, x: Some("region".into()), y: vec!["region".into()], ..Default::default() };
         assert!(chart_data(&rs, &spec, &fmt).error.unwrap().contains("not a numeric"));
+    }
+
+    #[test]
+    fn a_series_column_splits_the_values() {
+        let rs = sample();
+        let fmt = CellFormatter::default();
+        let spec = ChartSpec { kind: ChartKind::Line, x: Some("qty".into()), y: vec!["amount".into()], series: Some("region".into()), ..Default::default() };
+        let d = chart_data(&rs, &spec, &fmt);
+        assert_eq!(d.series.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["NULL", "east", "north", "west"]);
+        assert_eq!((d.points(), d.more_series), (7, 0));
+        assert_eq!((d.series[1].values[0], d.series[1].values[1].is_nan(), d.series[3].values[1]), (10.0, true, 20.0));
+        // counts, and two Y columns
+        let d = chart_data(&rs, &ChartSpec { x: Some("region".into()), series: Some("region".into()), agg: Agg::Count, ..Default::default() }, &fmt);
+        assert_eq!(d.series[1].values, [3.0, 0.0, 0.0, 0.0]);
+        let d = chart_data(&rs, &ChartSpec { y: vec!["amount".into(), "qty".into()], ..spec }, &fmt);
+        assert_eq!((d.series.len(), d.series[2].name.as_str()), (8, "east · amount"));
+    }
+
+    #[test]
+    fn render_finds_its_columns() {
+        let rs = sample();
+        let line = Render { kind: ChartKind::Line, over_time: true, ..Default::default() };
+        let s = render_spec(&rs, &line).unwrap();
+        assert_eq!((s.x.as_deref(), s.y.as_slice(), s.series, s.agg), (Some("region"), &["amount".to_string(), "qty".into()][..], None, Agg::None));
+        let s = render_spec(&rs, &Render { x: Some("qty".into()), ..line.clone() }).unwrap();
+        assert_eq!((s.x.as_deref(), s.y.as_slice(), s.series.as_deref(), s.agg), (Some("qty"), &["amount".to_string()][..], Some("region"), Agg::Sum));
+        let s = render_spec(&rs, &Render { kind: ChartKind::Pie, y: vec!["qty".into()], ..line }).unwrap();
+        assert_eq!((s.y.as_slice(), s.series), (&["qty".to_string()][..], None));
     }
 
     #[test]

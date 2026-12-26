@@ -98,7 +98,7 @@ pub fn items(state: &AppState, row: &Row, spark_ready: bool, spark_starting: boo
                 it("New Query", TreeAction::NewQuery { profile: *profile, database: Some(database.clone()) }),
                 it("Refresh", TreeAction::RefreshDatabase { profile: *profile, database: database.clone() }),
             ];
-            if !is_bacpac(state, *profile) && !is_kusto(state, *profile) {
+            if !is_bacpac(state, *profile) {
                 v.push(it("Import data from file…", TreeAction::ImportFile { profile: *profile, database: database.clone() }));
             }
             if features.dacpac && state.library.servers.get(profile).and_then(|n| n.engine.as_ref()).is_some_and(cobalt_workbench::dacpac::supports) {
@@ -173,6 +173,17 @@ pub(super) fn is_kusto(state: &AppState, profile: cobalt_core::ProfileId) -> boo
     state.library.profile(profile).is_some_and(|p| p.engine == EngineFamily::Kusto)
 }
 
+/// The scripts for a Kusto object.
+pub(crate) fn kusto_scripts(kind: ObjectKind) -> &'static [(ScriptKind, &'static str)] {
+    match kind {
+        // its create command alters one that exists
+        ObjectKind::TableFunction => &[(ScriptKind::Create, "CREATE OR ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Execute, "query")],
+        ObjectKind::Synonym => &[(ScriptKind::Drop, "DROP"), (ScriptKind::Select, "query")],
+        ObjectKind::View => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "query")],
+        _ => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "query")],
+    }
+}
+
 fn object(state: &AppState, profile: cobalt_core::ProfileId, obj: &cobalt_core::ObjectRef) -> Vec<Item> {
     let p = state.library.profile(profile);
     let is_file = p.map(|p| p.is_file()).unwrap_or(false);
@@ -203,11 +214,7 @@ fn object(state: &AppState, profile: cobalt_core::ProfileId, obj: &cobalt_core::
     let kinds: &[(ScriptKind, &str)] = match k {
         ObjectKind::Table if bacpac => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Select, "SELECT")],
         _ if bacpac => &[(ScriptKind::Create, "CREATE")],
-        // its create command alters one that exists
-        ObjectKind::TableFunction if kusto => &[(ScriptKind::Create, "CREATE OR ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Execute, "query")],
-        ObjectKind::Synonym if kusto => &[(ScriptKind::Drop, "DROP"), (ScriptKind::Select, "query")],
-        ObjectKind::Table if kusto => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "query")],
-        ObjectKind::View if kusto => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "query")],
+        k if kusto => kusto_scripts(k),
         ObjectKind::Table => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
         ObjectKind::View => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Select, "SELECT")],
         ObjectKind::Procedure | ObjectKind::ScalarFunction | ObjectKind::TableFunction | ObjectKind::AggregateFunction => &[(ScriptKind::Create, "CREATE"), (ScriptKind::Alter, "ALTER"), (ScriptKind::Drop, "DROP"), (ScriptKind::Execute, "EXECUTE")],

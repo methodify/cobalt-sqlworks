@@ -226,7 +226,101 @@ pub struct KustoConnection {
     schema: Option<(String, Instant, Arc<DbSchema>)>,
 }
 
+/// How much text one ingest command carries.
+const INGEST_BYTES: usize = 4 * 1024 * 1024;
+
+/// An ingest command up to its data. The mapping puts each value in its column by name, whatever the
+/// table's order.
+fn ingest_head(table: &str, columns: &[ColumnInfo]) -> String {
+    let mapping: Vec<_> = columns.iter().enumerate().map(|(i, c)| json!({ "Column": c.name, "Properties": { "Ordinal": i.to_string() } })).collect();
+    format!(".ingest inline into table {table} with (format='csv', ingestionMapping={}) <|\n", kql::quote_text(&serde_json::Value::from(mapping).to_string()))
+}
+
+/// Add a row to `out` as CSV. A null is an empty field.
+fn csv_row(batch: &RecordBatch, row: usize, out: &mut String) -> Result<()> {
+    use arrow::array::{Array, AsArray};
+    use arrow::datatypes::DataType;
+    use std::fmt::Write;
+    for (i, a) in batch.columns().iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        if a.is_null(row) {
+            // a line with nothing on it isn't a row
+            if batch.num_columns() == 1 {
+                out.push_str("\"\"");
+            }
+            continue;
+        }
+        let bytes = match a.data_type() {
+            DataType::Binary => Some(a.as_binary::<i32>().value(row)),
+            DataType::LargeBinary => Some(a.as_binary::<i64>().value(row)),
+            DataType::BinaryView => Some(a.as_binary_view().value(row)),
+            _ => None,
+        };
+        out.push('"');
+        if let Some(bytes) = bytes {
+            out.push_str("0x");
+            for b in bytes {
+                let _ = write!(out, "{b:02X}");
+            }
+        } else {
+            let text = arrow::util::display::array_value_to_string(a, row).map_err(|e| DriverError::Other(e.to_string()))?;
+            out.push_str(&text.replace('"', "\"\""));
+        }
+        out.push('"');
+    }
+    out.push('\n');
+    Ok(())
+}
+
 impl KustoConnection {
+    /// Send every batch in parts, and count the rows that are in.
+    async fn load(&self, head: &str, columns: &[ColumnInfo], rx: std::sync::mpsc::Receiver<std::result::Result<RecordBatch, String>>, loaded: &mut u64, progress: &mut (dyn FnMut(u64) -> bool + Send)) -> Result<()> {
+        let (mut part, mut pending) = (String::new(), 0u64);
+        if !progress(0) {
+            return Err(DriverError::Cancelled);
+        }
+        while let Ok(batch) = rx.recv() {
+            let batch = cast_batch(&batch.map_err(DriverError::Other)?, columns, true)?;
+            for r in 0..batch.num_rows() {
+                csv_row(&batch, r, &mut part)?;
+                pending += 1;
+                if part.len() >= INGEST_BYTES {
+                    self.ingest(head, &mut part).await?;
+                    *loaded += std::mem::take(&mut pending);
+                    if !progress(*loaded) {
+                        return Err(DriverError::Cancelled);
+                    }
+                }
+            }
+            if !progress(*loaded) {
+                return Err(DriverError::Cancelled);
+            }
+        }
+        // the sender stops early when the load is cancelled
+        if !progress(*loaded) {
+            return Err(DriverError::Cancelled);
+        }
+        if pending > 0 {
+            self.ingest(head, &mut part).await?;
+            *loaded += pending;
+        }
+        Ok(())
+    }
+
+    /// Send the rows in `part`, and empty it.
+    async fn ingest(&self, head: &str, part: &mut String) -> Result<()> {
+        let csl = format!("{head}{part}");
+        part.clear();
+        let answer = self.client.command(Some(&self.database), &csl).await?;
+        let v: V1 = serde_json::from_str(&answer).map_err(not_understood)?;
+        match v.failure() {
+            Some(m) => Err(DriverError::Server(error(m))),
+            None => Ok(()),
+        }
+    }
+
     async fn open(profile: &ConnectionProfile, creds: &ResolvedCredentials, role: ConnectionRole) -> Result<Self> {
         let address = Address::parse(&profile.server)?;
         let (token, expires_at) = match creds {
@@ -787,6 +881,24 @@ impl Connection for KustoConnection {
         };
         tokio::spawn(run.drive());
         Ok(Box::pin(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|i| (i, rx)) })))
+    }
+
+    /// The rows go in as text, a part at a time. Kusto has no transactions: a part that is in stays
+    /// in, so a load that stops says how many rows it left.
+    async fn bulk_insert(&mut self, table: &str, columns: &[ColumnInfo], rx: std::sync::mpsc::Receiver<std::result::Result<RecordBatch, String>>, progress: &mut (dyn FnMut(u64) -> bool + Send)) -> Result<u64> {
+        if self.client.read_only {
+            return Err(DriverError::Other("This connection is read-only.".into()));
+        }
+        let mut loaded = 0u64;
+        let outcome = self.load(&ingest_head(table, columns), columns, rx, &mut loaded, progress).await;
+        match outcome {
+            Ok(()) => Ok(loaded),
+            Err(e) if loaded == 0 => Err(e),
+            Err(e) => {
+                let why = if matches!(e, DriverError::Cancelled) { "Cancelled.".into() } else { e.to_string() };
+                Err(DriverError::Other(format!("{why} The table keeps the {loaded} rows that were loaded before that.")))
+            }
+        }
     }
 
     fn cancel_handle(&self) -> CancelHandle {

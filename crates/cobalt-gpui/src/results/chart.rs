@@ -328,7 +328,19 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
             row = row.child(choice(("chart-top-n", set), n.to_string(), "chart top n", opts, move |v, k| edit_spec(v, host, |s| s.top_n = Some(k)), cx)).child(div().id(("chart-other", set)).text_color(theme.muted_foreground).child("+ other").tooltip(|w, cx| crate::kit::tip("The N largest X values by the first series. The rest fold into one \"other\" point (sum and count only).", w, cx)));
         }
     }
-    if matches!(spec.kind, ChartKind::Bar | ChartKind::Area) && spec.y.len() > 1 {
+    // a column that splits the values into series
+    if !spec.kind.is_round() {
+        let mut opts: Vec<(String, Option<String>, bool)> = vec![("none".into(), None, spec.series.is_none())];
+        opts.extend(columns.iter().map(|(n, _)| (n.clone(), Some(n.clone()), spec.series.as_deref() == Some(n.as_str()))));
+        row = row.child(div().text_color(theme.muted_foreground).child("Series")).child(choice(("chart-series", set), spec.series.clone().unwrap_or_else(|| "none".into()), "chart series", opts, move |v, x| edit_spec(v, host, |s| {
+            // one point per X for each series
+            if x.is_some() && s.agg == Agg::None && s.kind != ChartKind::Scatter {
+                s.agg = Agg::Sum;
+            }
+            s.series = x;
+        }), cx));
+    }
+    if matches!(spec.kind, ChartKind::Bar | ChartKind::Area) && (spec.y.len() > 1 || spec.series.is_some()) {
         row = row.child(Checkbox::new(("chart-stacked", set)).label("Stacked").accessibility_label("chart stacked").checked(spec.stacked).on_click(cx.listener(move |v, on: &bool, _, cx| {
             let on = *on;
             edit_spec(v, host, |s| s.stacked = on);
@@ -348,6 +360,9 @@ fn strip_row(host: ChartHost, vw: &ResultSetView, cx: &mut Context<CobaltView>) 
             let mut s = format!("{} point{} · {} rows", count(d.points() as u64), if d.points() == 1 { "" } else { "s" }, count(d.total_rows as u64));
             if d.has_other {
                 s.push_str(&format!(" · top {} of {} + other", d.points() - 1, d.distinct_x));
+            }
+            if d.more_series > 0 {
+                s.push_str(&format!(" · {} of {} series", d.series.len(), d.series.len() + d.more_series));
             }
             if d.x_kind == XKind::Bin {
                 s.push_str(&format!(" · {} bins{}", d.points(), if d.bins_auto { " (auto)" } else { "" }));
@@ -1535,7 +1550,7 @@ mod tests {
             distinct_x: n,
             has_other: false,
             bin_edges: Vec::new(),
-            bins_auto: false,
+            bins_auto: false, more_series: 0,
             generation: 1,
             error: None,
         }

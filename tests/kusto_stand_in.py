@@ -35,6 +35,8 @@ def rows_of(csl):
     """Columns, how many rows, and the row for a number."""
     if "people" in csl:
         return COLUMNS["people"], 2, lambda i: [["Ada", 36], ["Grace", None]][i]
+    if "sales" in csl:  # not in the schema: a day, a region, and a number
+        return [("day", "datetime"), ("region", "string"), ("n", "long")], 4, lambda i: [f"2026-12-{24 + i // 2}T00:00:00Z", ["east", "west"][i % 2], i + 1]
     n = int((re.search(r"take (\d+)", csl) or [0, 3])[1])
     return COLUMNS["orders"], n, lambda i: [9007199254740993 + i, "2026-12-24T12:34:56.1234567Z", "12.3400", {"note": f"n{i}", "tags": ["a", None]}]
 
@@ -103,6 +105,8 @@ class Cluster(http.server.BaseHTTPRequestHandler):
             return self.reply(200, v1([], []))
         if csl.startswith(".show tables"):
             return self.reply(200, v1(text("TableName"), [[t] for t in COLUMNS]))
+        if csl.startswith(".ingest"):
+            return self.reply(200, v1(text("ExtentId"), [["e"]]))
         if csl.startswith(".create"):
             return self.reply(200, v1(text("TableName"), [["made"]]))
         self.reply(400, {"error": {"code": "BadRequest", "message": "no", "@message": "Syntax error: A recognition error occurred."}})

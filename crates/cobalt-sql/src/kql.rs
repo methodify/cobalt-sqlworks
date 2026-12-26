@@ -11,6 +11,7 @@
 use crate::completion::{CompletionItem, CompletionKind, Completions};
 use crate::lexer::{LineState, Token, TokenKind};
 use crate::snippets::{Snippet, UserSnippet};
+use cobalt_core::chart::{ChartKind, Render};
 use cobalt_core::{DatabaseCatalog, ObjectKind, SqlType};
 use once_cell::sync::Lazy;
 use std::collections::HashSet;
@@ -626,6 +627,92 @@ pub fn block_at(text: &str, cursor: usize) -> Option<KqlBlock> {
     }
 }
 
+/// Something in a script that returns rows: a command, or a tabular statement of a query.
+pub(crate) struct KqlResult {
+    /// Where it starts, the `let` and `set` statements before it included.
+    pub start: usize,
+    /// Where the statement itself starts.
+    pub query: usize,
+    pub end: usize,
+    /// Its `render`, and where that is.
+    pub render: Option<(Render, (usize, usize))>,
+}
+
+/// What a script returns, in order.
+pub(crate) fn results(text: &str) -> Vec<KqlResult> {
+    let all: Vec<Token> = lex(text, LineState::INITIAL).0.into_iter().filter(|t| !t.kind.is_trivia()).collect();
+    let mut out = vec![];
+    for b in blocks(text) {
+        let toks: Vec<Token> = all.iter().copied().filter(|t| t.start >= b.start && t.end <= b.end).collect();
+        let t = Toks { src: text, t: &toks };
+        if t.s(0).starts_with('.') {
+            // `.set-or-append T <| … | render` stores its rows
+            out.push(KqlResult { start: b.start, query: b.start, end: b.end, render: None });
+            continue;
+        }
+        let mut start = None;
+        for s in t.parts(";").into_iter().filter(|s| s.len() > 0) {
+            let from = *start.get_or_insert(s.t[0].start);
+            if matches!(s.s(0), "let" | "set" | "declare" | "alias" | "restrict") {
+                continue;
+            }
+            start = None;
+            let last = s.parts("|").pop().filter(|p| p.s(0) == "render");
+            let end = s.t[s.len() - 1].end;
+            out.push(KqlResult { start: from, query: s.t[0].start, end, render: last.and_then(|p| Some((render(p)?, (p.t[0].start, end)))) });
+        }
+    }
+    out
+}
+
+/// `render timechart with (xcolumn=T, ycolumns=a, b, series=c, kind=stacked)`; `None` for what isn't
+/// a chart here (`table`, `card`).
+fn render(t: Toks) -> Option<Render> {
+    let mut r = Render::default();
+    match t.s(1) {
+        "timechart" | "anomalychart" => (r.kind, r.over_time) = (ChartKind::Line, true),
+        "linechart" => r.kind = ChartKind::Line,
+        "areachart" => r.kind = ChartKind::Area,
+        "stackedareachart" => (r.kind, r.stacked) = (ChartKind::Area, true),
+        "barchart" => (r.kind, r.horizontal) = (ChartKind::Bar, true),
+        "columnchart" => r.kind = ChartKind::Bar,
+        "piechart" => r.kind = ChartKind::Pie,
+        "scatterchart" => r.kind = ChartKind::Scatter,
+        _ => return None,
+    }
+    // the properties: in `with (…)`, or, as older queries have them, after the chart
+    let props = if t.s(2) == "with" && t.s(3) == "(" { t.sub(4, t.close(3).saturating_sub(1).max(4)) } else { t.sub(2, t.len()) };
+    let mut key = "";
+    for i in 0..props.len() {
+        if props.s(i + 1) == "=" {
+            key = props.s(i);
+            continue;
+        }
+        let word = props.s(i);
+        if matches!(word, "=" | ",") {
+            continue;
+        }
+        let name = || props.name(i).or_else(|| (props.t[i].kind == TokenKind::String).then(|| props.t[i].text(props.src).trim_matches(['\'', '"']).to_string()));
+        match key {
+            "kind" => r.stacked |= matches!(word, "stacked" | "stacked100"),
+            "xcolumn" => r.x = name(),
+            "ycolumns" => r.y.extend(name()),
+            "series" if r.series.is_none() => r.series = name(),
+            _ => {}
+        }
+    }
+    Some(r)
+}
+
+/// The columns of the first query at or after `from`: what a `// cobalt` comment above it can name.
+fn columns_after(req: &KqlCompletionRequest, from: usize) -> Vec<String> {
+    let Some(r) = results(req.text).into_iter().find(|r| r.query >= from) else { return vec![] };
+    let toks: Vec<Token> = lex(req.text, LineState::INITIAL).0.into_iter().filter(|t| !t.kind.is_trivia() && t.start >= r.start && t.end <= r.end).collect();
+    let parts = Toks { src: req.text, t: &toks }.parts(";");
+    let (query, before) = parts.split_last().expect("a result has a statement");
+    pipeline(*query, &lets(before, req.catalog), 0).into_iter().map(|c| c.name).collect()
+}
+
 // ---------------------------------------------------------------------------------------------
 // What writes
 // ---------------------------------------------------------------------------------------------
@@ -703,15 +790,40 @@ pub fn object_source(obj: &cobalt_core::ObjectRef) -> String {
 pub fn type_name(t: &SqlType) -> String {
     match t {
         SqlType::Bit => "bool".into(),
-        SqlType::Int => "int".into(),
+        SqlType::TinyInt | SqlType::SmallInt | SqlType::Int => "int".into(),
         SqlType::BigInt => "long".into(),
-        SqlType::Float => "real".into(),
-        SqlType::DateTime2 { .. } => "datetime".into(),
+        SqlType::Float | SqlType::Real => "real".into(),
+        SqlType::Decimal { .. } | SqlType::Numeric { .. } | SqlType::Money | SqlType::SmallMoney => "decimal".into(),
+        SqlType::Date | SqlType::DateTime | SqlType::SmallDateTime | SqlType::DateTime2 { .. } | SqlType::DateTimeOffset { .. } => "datetime".into(),
+        SqlType::Time { .. } => "timespan".into(),
         SqlType::UniqueIdentifier => "guid".into(),
         SqlType::Json => "dynamic".into(),
-        t if t.is_string() => "string".into(),
-        t => t.to_string(),
+        // what Kusto itself reports: decimal and timespan
+        SqlType::Other { name } => name.clone(),
+        _ => "string".into(),
     }
+}
+
+/// The type a Kusto type's name stands for.
+pub fn parse_type(name: &str) -> Option<SqlType> {
+    Some(match name.trim().to_ascii_lowercase().as_str() {
+        "bool" | "boolean" => SqlType::Bit,
+        "int" => SqlType::Int,
+        "long" => SqlType::BigInt,
+        "real" | "double" => SqlType::Float,
+        "datetime" | "date" => SqlType::DateTime2 { scale: 7 },
+        "guid" => SqlType::UniqueIdentifier,
+        "dynamic" => SqlType::Json,
+        "string" => SqlType::NVarChar { len: None },
+        t @ ("decimal" | "timespan") => SqlType::Other { name: t.into() },
+        _ => return None,
+    })
+}
+
+/// A command that makes a table.
+pub fn create_table(name: &str, columns: &[(String, SqlType, bool)]) -> String {
+    let cols: Vec<String> = columns.iter().map(|(n, t, _)| format!("{}: {}", quote_name(n), type_name(t))).collect();
+    format!(".create table {} ({})", quote_name(name), cols.join(", "))
 }
 
 /// What the names of a script can stand for.
@@ -1114,6 +1226,13 @@ pub fn complete_kql(req: &KqlCompletionRequest) -> Completions {
         cursor -= 1;
     }
     let none = Completions { items: vec![], replace_start: cursor, replace_end: cursor, value_column: None };
+    // in a comment: a `// cobalt` directive's words, or nothing
+    if let Some(c) = lex(text, LineState::INITIAL).0.iter().find(|t| t.kind == TokenKind::LineComment && t.start < cursor && cursor <= t.end) {
+        let Some((at, words)) = crate::directives::complete(&text[c.start..cursor], &columns_after(req, c.end)) else { return none };
+        let end = text[cursor..].find(char::is_whitespace).map_or(text.len(), |p| cursor + p);
+        let items = words.into_iter().enumerate().map(|(i, (label, insert, detail))| item(label, insert, CompletionKind::Directive, Some(detail.into()), 1000 - i as i32));
+        return Completions { items: items.collect(), replace_start: c.start + at, replace_end: end, value_column: None };
+    }
     // the block, up to the cursor; a caret on the blank lines after one starts another
     let block = blocks(text).into_iter().find(|b| b.start <= cursor && cursor <= b.end).or_else(|| {
         let b = block_at(text, cursor).filter(|b| b.end < cursor)?;
@@ -1173,17 +1292,7 @@ pub fn complete_kql(req: &KqlCompletionRequest) -> Completions {
         return finish(tables, prefix, start, end, req.max_items);
     }
     let (statement, inner) = scope(t);
-    let mut env = Env { catalog: req.catalog, lets: vec![] };
-    for s in statement {
-        if s.s(0) == "let" && s.s(2) == "=" {
-            if let Some(n) = s.name(1) {
-                let body = s.sub(3, s.len());
-                let tabular = body.find("|").is_some() || matches!(body.s(0), "datatable" | "materialize" | "union" | "print" | "range" | "externaldata" | "view") || (body.len() == 1 && body.name(0).is_some_and(|n| env.is_table(&n)));
-                let cols = tabular.then(|| pipeline(body, &env, 0));
-                env.lets.push((n, cols));
-            }
-        }
-    }
+    let env = lets(&statement, req.catalog);
     let parts = inner.parts("|");
     let last = parts[parts.len() - 1];
     let place = place(t, inner, last, parts.len() > 1);
@@ -1244,6 +1353,22 @@ pub fn complete_kql(req: &KqlCompletionRequest) -> Completions {
         }
     }
     finish(items, prefix, start, end, req.max_items)
+}
+
+/// The `let` names that statements define.
+fn lets<'a>(statements: &[Toks], catalog: Option<&'a DatabaseCatalog>) -> Env<'a> {
+    let mut env = Env { catalog, lets: vec![] };
+    for s in statements {
+        if s.s(0) == "let" && s.s(2) == "=" {
+            if let Some(n) = s.name(1) {
+                let body = s.sub(3, s.len());
+                let tabular = body.find("|").is_some() || matches!(body.s(0), "datatable" | "materialize" | "union" | "print" | "range" | "externaldata" | "view") || (body.len() == 1 && body.name(0).is_some_and(|n| env.is_table(&n)));
+                let cols = tabular.then(|| pipeline(body, &env, 0));
+                env.lets.push((n, cols));
+            }
+        }
+    }
+    env
 }
 
 /// Whether the text being typed is the name in `database('…`.

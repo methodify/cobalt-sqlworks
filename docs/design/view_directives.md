@@ -16,6 +16,10 @@ when the file runs again, on another machine, or for a colleague you send the fi
 tools see ordinary comments and ignore them. The syntax decision (comments in the SQL, not a
 sidecar file) is settled in D014.
 
+- KQL scripts have them too (2026-12-25, w-3170), written `// cobalt …`. A line belongs to the query
+  below it, and can stand above its `let` statements. A query's own `render` draws a chart when no
+  line asks for a chart or pivot; see [Kusto connections](kusto.md).
+
 ## 1. What it looks like
 
 ```sql
@@ -39,7 +43,7 @@ Cobalt's directives don't break an older one.
 
 | Verb | Words |
 |---|---|
-| `chart` | kind (`bar`, `line`, `area`, `scatter`, `pie`, `donut`, `histogram`), `x=`, `y=` list, `agg=` (`none`, `sum`, `count`, `avg`, `min`, `max`, `count_distinct`), `top=`, `bins=`, flags `stacked`, `horizontal` |
+| `chart` | kind (`bar`, `line`, `area`, `scatter`, `pie`, `donut`, `histogram`), `x=`, `y=` list, `agg=` (`none`, `sum`, `count`, `avg`, `min`, `max`, `count_distinct`), `top=`, `bins=`, `series=` (a column: each of its values becomes a series), flags `stacked`, `horizontal` |
 | `pivot` | `rows=` list, `cols=` list, `values=` list, `agg=` (default `sum`) |
 | `format` | `<column>=<item>+<item>…`. An item is a number format (`number2`, `currency0`, `percent1`, `compact`) or a conditional rule: `bars[:color]`, `scale[:low:high]`, `when:<op>:<value>[:<value2>]:fill=<color>` or `…:text=<color>`. Colors are names (`red`, `green`, `yellow`, `blue`, `orange`, `white`) or `#rrggbb`. |
 | `layout` | `stacked` (the default), `tabs`, or `canvas` with `columns=N` (default 2) |
@@ -117,6 +121,7 @@ as well as arrange Explore's already-summarized ones.
 |---|---|---|
 | `editor.view_directives_apply` | on | Directives are left alone on run; results open as plain grids |
 | `editor.view_directives_write` | on | View changes are never written into the SQL |
+| `editor.kql_render` | on | KQL's `render` shows rows only |
 
 ## 10. Slices
 
