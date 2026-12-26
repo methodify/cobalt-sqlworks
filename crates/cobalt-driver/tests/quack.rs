@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const TOKEN: &str = "a-test-token's";
+/// Slow for each row, so that rows arrive for several seconds. A join without end isn't safe here: a
+/// DuckDB 2.0.1 server can take all of the computer's memory before it sends a row of one.
+const MANY_ROWS: &str = "SELECT n, list_sum(list_transform(range(60), lambda x: x * n)) AS s FROM big";
 
 fn root() -> Option<PathBuf> {
     let Some(from) = std::env::var_os("COBALT_TEST_DUCKDB").map(PathBuf::from) else {
@@ -33,6 +36,8 @@ fn serve(root: &Path, foreign_key: bool) -> (cobalt_duckdb::Connection, u16) {
     let c = cobalt_duckdb::Connection::new(&cobalt_duckdb::open_memory(root).unwrap()).unwrap();
     cobalt_duckdb::ensure_extension(&c, root, "quack").unwrap();
     for sql in [
+        "SET memory_limit = '2GB'",
+        "SET GLOBAL quack_target_batch_bytes = 1000000",
         "CREATE SCHEMA shop",
         "CREATE TABLE shop.customers(id INTEGER PRIMARY KEY, name VARCHAR NOT NULL)",
         "INSERT INTO shop.customers VALUES (1, 'Ann'), (2, 'Bob')",
@@ -121,10 +126,17 @@ async fn browse_and_query() {
         let r = run(c.as_mut(), "SELECT * FROM shop.customers WHERE id = 1", PlanMode::Actual).await;
         assert!(r.messages.iter().any(|m| m.procedure.as_deref() == Some("plan:duckdb") && m.message.starts_with("SELECT * FROM shop.customers")), "{r:?}");
 
-        // a session where the server can be attached, and a refusal where it can't
+        // one session, with a foreign key or without
         let r = run(c.as_mut(), "BEGIN; DELETE FROM shop.customers WHERE id = 2; ROLLBACK; CREATE TEMP TABLE t AS SELECT 1 AS a; SELECT * FROM t", PlanMode::None).await;
-        assert_eq!((c.engine().capabilities.transactions, r.error.is_some(), r.sets.len()), (!fk, fk, usize::from(!fk)), "{r:?}");
+        assert!(c.engine().capabilities.transactions && r.error.is_none(), "{r:?}");
+        assert_eq!((r.changed.first(), r.sets.len()), (Some(&1), 1), "{r:?}");
         assert_eq!(m.table_stats(&customers).await.unwrap().rows, 2, "nothing was deleted");
+        // and it lasts from one script to the next
+        run(c.as_mut(), "BEGIN; DELETE FROM shop.customers WHERE id = 2", PlanMode::None).await;
+        assert_eq!(m.table_stats(&customers).await.unwrap().rows, 2, "another session doesn't see it");
+        run(c.as_mut(), "COMMIT", PlanMode::None).await;
+        assert_eq!(m.table_stats(&customers).await.unwrap().rows, 1);
+        assert_eq!(run(c.as_mut(), "FROM t", PlanMode::None).await.sets, [(vec!["a".to_string()], 1)]);
     }
 }
 
@@ -150,10 +162,12 @@ async fn refusals() {
 async fn cancel() {
     let Some(root) = root() else { return };
     for fk in [false, true] {
-        let (_server, port) = serve(&root, fk);
+        let (server, port) = serve(&root, fk);
+        server.execute("CREATE TABLE big AS SELECT range::INT AS n FROM range(60000000)").unwrap();
         let mut c = connect(&root, port, TOKEN, ConnectionRole::Query).await.unwrap();
-        // no row for a few seconds, then many rows
-        for (sql, waits) in [("SELECT count(*) FROM range(25000) a, range(25000) b WHERE (a.range * b.range) % 7 = 3", true), ("SELECT range FROM range(3000000000)", false)] {
+        run(c.as_mut(), "CREATE TEMP TABLE kept AS SELECT 1 AS a", PlanMode::None).await;
+        // no row for a minute, then rows for several seconds
+        for sql in ["SELECT count(*) FROM range(200000) a, range(200000) b WHERE (a.range * b.range) % 7 = 3", MANY_ROWS] {
             let h = c.cancel_handle();
             h.reset();
             let started = Instant::now();
@@ -163,11 +177,87 @@ async fn cancel() {
             });
             let r = run(c.as_mut(), sql, PlanMode::None).await;
             assert!(r.cancelled && started.elapsed() < Duration::from_secs(5), "{sql}: {:?} {:?}", started.elapsed(), r.messages);
-            assert_eq!(r.messages.iter().any(|m| m.message.contains("The server may go on")), waits, "{sql}: {:?}", r.messages);
-            // the connection still works
+            assert!(!r.messages.iter().any(|m| m.message.contains("The server may go on")), "{sql}: {:?}", r.messages);
+            eprintln!("cancelled {:?} after the start: {sql}", started.elapsed());
+            // the session is still there
             c.cancel_handle().reset();
-            let r = run(c.as_mut(), "SELECT 1", PlanMode::None).await;
+            let r = run(c.as_mut(), "FROM kept", PlanMode::None).await;
             assert!(r.error.is_none() && r.sets.len() == 1, "{r:?}");
         }
     }
+}
+
+/// A server on another computer, over TLS, whose certificate is its own. `COBALT_TEST_QUACK_SERVER`
+/// is its address, with `COBALT_TEST_QUACK_TOKEN` and `COBALT_TEST_QUACK_FINGERPRINT`.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_computer() {
+    let (Some(root), Ok(address)) = (root(), std::env::var("COBALT_TEST_QUACK_SERVER")) else { return };
+    let var = |n: &str| std::env::var(n).unwrap();
+    let driver = DuckDbDriver { root };
+    let creds = ResolvedCredentials::SqlLogin { user: "token".into(), password: Secret::new(var("COBALT_TEST_QUACK_TOKEN")) };
+    let mut p = profile(9494);
+    p.server = address;
+    let e = driver.connect(&p, &creds, ConnectionRole::Query).await.err().unwrap().to_string();
+    assert!(e.contains("enter its fingerprint"), "{e}");
+    p.options.certificate_fingerprint = Some("0".repeat(64));
+    let e = driver.connect(&p, &creds, ConnectionRole::Query).await.err().unwrap().to_string();
+    assert!(e.contains("may not be the one"), "{e}");
+    p.options.certificate_fingerprint = Some(var("COBALT_TEST_QUACK_FINGERPRINT"));
+    let mut m = driver.connect(&p, &creds, ConnectionRole::Metadata).await.unwrap();
+    let db = m.current_database().to_string();
+    m.load_catalog(&db, true).await.unwrap();
+    let mut c = driver.connect(&p, &creds, ConnectionRole::Query).await.unwrap();
+    let r = run(c.as_mut(), "BEGIN; CREATE TABLE cobalt_check(a INT); INSERT INTO cobalt_check VALUES (1), (2); FROM cobalt_check; ROLLBACK", PlanMode::None).await;
+    assert!(r.error.is_none() && r.sets.len() == 1 && r.sets[0].1 == 2, "{r:?}");
+    let h = c.cancel_handle();
+    h.reset();
+    let started = Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        h.cancel();
+    });
+    let r = run(c.as_mut(), "SELECT count(*) FROM range(200000) a, range(200000) b WHERE (a.range * b.range) % 7 = 3", PlanMode::None).await;
+    assert!(r.cancelled && started.elapsed() < Duration::from_secs(5), "{:?} {:?}", started.elapsed(), r.messages);
+}
+
+/// A cancel reaches the query it was meant for, and never the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_spares_the_next_query() {
+    let Some(root) = root() else { return };
+    let (server, port) = serve(&root, true);
+    server.execute("CREATE TABLE big AS SELECT range::INT AS n FROM range(60000000)").unwrap();
+    let mut c = connect(&root, port, TOKEN, ConnectionRole::Query).await.unwrap();
+    run(c.as_mut(), "CREATE TEMP TABLE kept AS SELECT range AS n FROM range(20000000)", PlanMode::None).await;
+    let mut wrong = Vec::new();
+    for i in 0..60u64 {
+        let sql = ["SELECT count(*) FROM range(200000) a, range(200000) b WHERE (a.range * b.range) % 7 = 3", MANY_ROWS, "SELECT count(*) FROM big"][i as usize % 3];
+        let h = c.cancel_handle();
+        h.reset();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(i % 20 * 5)).await;
+            h.cancel();
+        });
+        run(c.as_mut(), sql, PlanMode::None).await;
+        // let the cancel of a query that ended early go out before the next one starts
+        tokio::time::sleep(Duration::from_millis(100 * u64::from(i % 3 == 2))).await;
+        c.cancel_handle().reset();
+        let r = run(c.as_mut(), "SELECT count(*) FROM kept WHERE n % 3 = 1", PlanMode::None).await;
+        if r.error.is_some() || r.cancelled || r.sets.len() != 1 {
+            wrong.push(format!("{i} {sql}: {:?}", r.error.map(|e| e.message)));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 60: {wrong:#?}", wrong.len());
+}
+
+/// The first connection on a computer, which downloads the extensions, works as the later ones do.
+#[tokio::test(flavor = "multi_thread")]
+async fn first_connection() {
+    let Some(root) = root() else { return };
+    let (_server, port) = serve(&root, false);
+    let new = root.join("first");
+    let _ = std::fs::remove_dir_all(&new);
+    let lib = cobalt_duckdb::lib_path(&new);
+    std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
+    std::fs::copy(cobalt_duckdb::lib_path(&root), &lib).unwrap();
+    connect(&new, port, TOKEN, ConnectionRole::Query).await.unwrap();
 }

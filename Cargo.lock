@@ -1715,12 +1715,14 @@ version = "0.19.4"
 dependencies = [
  "arrow",
  "cobalt-core",
+ "flate2",
  "libloading",
  "parking_lot",
  "reqwest 0.12.28",
+ "sha2 0.10.9",
+ "tar",
  "tempfile",
  "tracing",
- "zip",
 ]
 
 [[package]]

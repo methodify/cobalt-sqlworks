@@ -174,7 +174,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let adv_in = d.show_advanced.then(|| {
         let o = &mut d.profile.options;
         (
-            ui.opt_text("host-in-cert", &mut o.host_name_in_certificate, "", window, cx),
+            if quack { ui.opt_text("cert-fingerprint", &mut o.certificate_fingerprint, "", window, cx) } else { ui.opt_text("host-in-cert", &mut o.host_name_in_certificate, "", window, cx) },
             ui.text("app-name", &mut o.application_name, "", false, window, cx),
             ui.number("connect-timeout", &mut o.connect_timeout_secs, 1..=600, window, cx),
             ui.number("command-timeout", &mut o.command_timeout_secs, 0..=86400, window, cx),
@@ -444,13 +444,16 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                 cx.notify();
             })),
     );
-    if let Some((host_in, app_in, ct_in, cmd_in)) = &adv_in {
+    if let Some((cert_in, app_in, ct_in, cmd_in)) = &adv_in {
         let o = &d.profile.options;
         let enc_label = ENCRYPT.iter().find(|(e, _)| *e == o.encrypt).map(|(_, l)| *l).unwrap_or("Mandatory");
         let int_label = INTENT.iter().find(|(e, _)| *e == o.application_intent).map(|(_, l)| *l).unwrap_or("ReadWrite");
         let timeouts = [("Application name", input(app_in, "Application name", 250.)), ("Connect timeout (s)", input(ct_in, "Connect timeout (s)", 80.)), ("Command timeout (s, 0 = none)", input(cmd_in, "Command timeout (s, 0 = none)", 80.))];
         let adv = if quack {
-            v_flex().pl_4().gap_1().child(row(
+            v_flex().pl_4().gap_1()
+            .child(row("Certificate fingerprint", input(cert_in, "Certificate fingerprint", 250.)))
+            .child(row("", muted("If the server made its own certificate, enter the SHA-256 fingerprint that quack_generate_keys shows there.", cx).max_w(px(300.))))
+            .child(row(
                 "",
                 check("conn-quack-plain", "Connect without TLS", o.encrypt == Encrypt::Optional, true, |dl, c| {
                     if let Dialog::Connection(d) = dl {
@@ -483,7 +486,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
                     }
                 }, cx),
             ))
-            .child(row("Host name in certificate", input(host_in, "Host name in certificate", 250.)))
+            .child(row("Host name in certificate", input(cert_in, "Host name in certificate", 250.)))
             .children(timeouts.into_iter().map(|(label, el)| row(label, el)))
             .child(row(
                 "Application intent",
@@ -541,8 +544,8 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         }
     }
     match &d.test_result {
-        Some(Ok(m)) => footer = footer.child(h_flex().id("conn-test-result").role(Role::Status).aria_label(m.clone()).test_support().gap_1().text_sm().text_color(theme.success).child(kit::icon(ph::CHECK_CIRCLE)).child(m.clone())),
-        Some(Err(e)) => footer = footer.child(h_flex().id("conn-test-result").role(Role::Status).aria_label(e.clone()).test_support().gap_1().text_sm().text_color(theme.danger).child(kit::icon(ph::X_CIRCLE)).child(e.clone())),
+        Some(Ok(m)) => footer = footer.child(h_flex().id("conn-test-result").role(Role::Status).aria_label(m.clone()).test_support().gap_1().text_sm().text_color(theme.success).child(kit::icon(ph::CHECK_CIRCLE)).child(div().flex_1().min_w_0().child(m.clone()))),
+        Some(Err(e)) => footer = footer.child(h_flex().id("conn-test-result").role(Role::Status).aria_label(e.clone()).test_support().gap_1().text_sm().text_color(theme.danger).child(kit::icon(ph::X_CIRCLE)).child(div().flex_1().min_w_0().child(e.clone()))),
         None => {}
     }
     let testing = d.testing;

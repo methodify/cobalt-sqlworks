@@ -80,6 +80,11 @@ extern "system" fn each(h: Hwnd, lparam: isize) -> i32 {
     1
 }
 
+/// The same windows by handle.
+pub fn handles_of(pid: u32) -> Vec<isize> {
+    windows_of(pid).into_iter().map(|(h, _)| h as isize).collect()
+}
+
 /// The process's visible top-level windows, front to back.
 fn windows_of(pid: u32) -> Vec<(Hwnd, Rect)> {
     let mut s = Search { pid, found: Vec::new() };

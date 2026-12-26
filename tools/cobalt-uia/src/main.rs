@@ -178,8 +178,14 @@ mod win {
 
     impl Driver {
         fn window(&self) -> Result<UIElement, String> {
-            let root = self.ua.get_root_element().map_err(|e| e.to_string())?;
-            let all = root.find_all(TreeScope::Children, &self.ua.create_true_condition().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let all = match self.target.pid {
+                // asking for every window on the desktop waits on any program that hangs
+                Some(p) => crate::capture::handles_of(p).into_iter().filter_map(|h| self.ua.element_from_handle(h.into()).ok()).collect(),
+                None => {
+                    let root = self.ua.get_root_element().map_err(|e| e.to_string())?;
+                    root.find_all(TreeScope::Children, &self.ua.create_true_condition().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+                }
+            };
             // AccessKit windows first, so a console titled "…cobalt.exe" never wins over the app
             let mut all = all;
             all.sort_by_key(|w| w.get_framework_id().unwrap_or_default() != "AccessKit");
@@ -187,6 +193,7 @@ mod win {
                 let pid_ok = self.target.pid.is_none_or(|p| w.get_process_id().ok() == Some(p));
                 let title_ok = self.target.title.as_deref().is_none_or(|t| w.get_name().unwrap_or_default().to_lowercase().contains(&t.to_lowercase()));
                 if pid_ok && title_ok {
+                    self.wait_for_tree(&w)?;
                     return Ok(w);
                 }
             }
@@ -195,6 +202,23 @@ mod win {
                 (_, Some(t)) => format!("no window titled like {t:?}"),
                 _ => "no window".into(),
             })
+        }
+
+        /// AccessKit builds a window's tree when something first asks for it, and until then the
+        /// window has only its title bar.
+        fn wait_for_tree(&self, w: &UIElement) -> Result<(), String> {
+            if w.get_framework_id().unwrap_or_default() != "AccessKit" {
+                return Ok(());
+            }
+            let cond = self.ua.create_true_condition().map_err(|e| e.to_string())?;
+            for _ in 0..40 {
+                let kids = w.find_all(TreeScope::Children, &cond).unwrap_or_default();
+                if kids.iter().any(|k| k.get_framework_id().unwrap_or_default() == "AccessKit") {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Ok(())
         }
 
         /// Keyboard and mouse input go to the foreground window, so bring the app forward first

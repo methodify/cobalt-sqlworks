@@ -1,12 +1,11 @@
 //! A DuckDB server, over DuckDB's own Quack protocol (docs/design/duckdb_server.md). The client is
 //! the same library the files use, with an in-memory database per connection and the `quack`
-//! extension. Every statement goes to the server as text: in DuckDB 1.5 an attached server lists
-//! no tables, can't update or delete, and can't read outside the `main` schema.
+//! extension. Every statement goes to the server as text.
 //!
 //! `quack_query_by_name` keeps one session on the server, but needs the server attached, and
-//! attaching fails when the server has a foreign key. `quack_query` always works, with a new
-//! session for each statement. So a connection tries the first and falls back to the second,
-//! where it refuses the statements that only make sense in a session.
+//! `quack_cancel` stops what runs in that session. `quack_query` works without attaching, with a
+//! new session for each statement: browsing uses it, and so does a tab whose server can't be
+//! attached. Such a tab refuses the statements that only make sense in a session.
 
 use super::{cell, info, lit, run_items, server_error, text_rows};
 use crate::*;
@@ -60,12 +59,58 @@ impl Address {
     }
 }
 
-/// How statements reach the server.
-#[derive(Clone, Debug)]
-pub struct Remote {
+/// The way to a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
     pub address: Address,
     /// Plain HTTP to a server on another computer.
     pub no_tls: bool,
+    /// The certificate to accept, for a server whose certificate this computer doesn't trust.
+    pub fingerprint: Option<String>,
+}
+
+impl Target {
+    /// The options after `TYPE quack`, or after `quack_query`'s statement, with `sep` between a
+    /// name and its value.
+    fn options(&self, sep: &str) -> String {
+        let mut o = String::new();
+        if self.no_tls {
+            o.push_str(&format!(", disable_ssl{sep}true"));
+        } else if let Some(f) = &self.fingerprint {
+            o.push_str(&format!(", ssl_fingerprint{sep}{}", lit(f)));
+        }
+        o
+    }
+}
+
+/// A certificate's SHA-256 fingerprint as DuckDB writes it, from what someone pastes: with or
+/// without colons, in either case.
+pub fn fingerprint(typed: &str) -> std::result::Result<Option<String>, String> {
+    let s = typed.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let s = if s.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("sha256:")) { &s[7..] } else { s };
+    let hex: String = s.chars().filter(|c| !matches!(c, ':' | ' ')).collect::<String>().to_lowercase();
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("The certificate fingerprint has to be a SHA-256 fingerprint: 64 hexadecimal digits.".into());
+    }
+    Ok(Some(hex))
+}
+
+/// The cancels sent to a session.
+#[derive(Default)]
+pub struct Stops {
+    /// One was sent since the session last settled.
+    pub asked: std::sync::atomic::AtomicBool,
+    /// How many are on their way.
+    pub running: std::sync::atomic::AtomicUsize,
+}
+
+/// How statements reach the server.
+#[derive(Clone, Debug)]
+pub struct Remote {
+    pub target: Target,
     /// One session for the whole connection.
     pub session: bool,
 }
@@ -74,34 +119,61 @@ impl Remote {
     /// The local statement that runs `sql` on the server.
     pub fn wrap(&self, sql: &str) -> String {
         if self.session {
-            format!("SELECT * FROM quack_query_by_name({}, {})", lit(NAME), lit(sql))
+            // without its own transaction around each statement, so that a script can have one
+            format!("SELECT * FROM quack_query_by_name({}, {}, use_transaction = false)", lit(NAME), lit(sql))
         } else {
-            format!("SELECT * FROM quack_query({}, {}{})", lit(&self.address.uri()), lit(sql), if self.no_tls { ", disable_ssl = true" } else { "" })
+            format!("SELECT * FROM quack_query({}, {}{})", lit(&self.target.address.uri()), lit(sql), self.target.options(" = "))
+        }
+    }
+
+    /// Stop what the session runs. `c` is another connection of the same client.
+    pub fn cancel(c: &cobalt_duckdb::Connection) -> std::result::Result<(), String> {
+        c.query(&format!("SELECT * FROM quack_cancel({0}, quack_connection_id({0}))", lit(NAME))).map(|_| ())
+    }
+
+    /// Clear a cancel that came too late for its query. DuckDB's server can keep it for the next
+    /// statement of the session, so a statement of no importance takes it.
+    pub fn settle(&self, c: &cobalt_duckdb::Connection, stops: &Stops) {
+        use std::sync::atomic::Ordering;
+        while self.session && stops.asked.swap(false, Ordering::SeqCst) {
+            let started = std::time::Instant::now();
+            while stops.running.load(Ordering::SeqCst) > 0 && started.elapsed() < std::time::Duration::from_secs(5) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            for _ in 0..3 {
+                if !c.query(&self.wrap("SELECT 1")).is_err_and(|e| e.contains("INTERRUPT")) {
+                    break;
+                }
+            }
         }
     }
 
     /// An in-memory client connected to the server.
-    pub fn open(root: &Path, address: &Address, no_tls: bool, token: &str, want_session: bool) -> std::result::Result<(cobalt_duckdb::Connection, Self), String> {
+    pub fn open(root: &Path, target: &Target, token: &str, want_session: bool) -> std::result::Result<(cobalt_duckdb::Connection, Self), String> {
+        let address = &target.address;
         let db = cobalt_duckdb::open_memory(root)?;
         let conn = cobalt_duckdb::Connection::new(&db)?;
+        // first: downloading an extension uses the secret manager, and its settings are fixed after that
+        conn.execute("SET allow_persistent_secrets = false")?;
         // quack loads httpfs by itself, and two connections that download it together collide
         for name in ["httpfs", "quack"] {
             cobalt_duckdb::ensure_extension(&conn, root, name)?;
         }
         let uri = address.uri();
+        // With its usual many requests at once, DuckDB 2.0.1 overflows a stack of its own, and takes
+        // the process with it, when a query is cancelled while its rows arrive.
+        conn.execute("SET quack_fetch_read_ahead = 1")?;
         // the secret keeps the token out of the statements, whose text errors repeat
-        conn.execute("SET allow_persistent_secrets = false")?;
         conn.query(&format!("CREATE SECRET cobalt (TYPE quack, TOKEN {}, SCOPE {})", lit(token), lit(&uri))).map_err(|_| "DuckDB didn't take the token.".to_string())?;
-        let mut remote = Self { address: address.clone(), no_tls, session: false };
+        let mut remote = Self { target: target.clone(), session: false };
         if want_session {
-            let attach = format!("ATTACH {} AS {NAME} (TYPE quack{})", lit(&uri), if no_tls { ", DISABLE_SSL true" } else { "" });
-            match conn.execute(&attach) {
+            match conn.execute(&format!("ATTACH {} AS {NAME} (TYPE quack{})", lit(&uri), target.options(" "))) {
                 Ok(_) => remote.session = true,
-                Err(e) if unreachable(&e) => return Err(connect_error(&e, address)),
+                Err(e) if unreachable(&e) => return Err(connect_error(&e, target)),
                 Err(e) => tracing::info!(error = %e, "the DuckDB server can't be attached; each statement gets its own session"),
             }
         }
-        conn.query(&remote.wrap("SELECT 1")).map_err(|e| connect_error(&e, address))?;
+        conn.query(&remote.wrap("SELECT 1")).map_err(|e| connect_error(&e, target))?;
         Ok((conn, remote))
     }
 }
@@ -111,7 +183,8 @@ fn unreachable(e: &str) -> bool {
     e.contains("Authentication failed") || e.starts_with("IO Error") || e.starts_with("HTTP Error")
 }
 
-fn connect_error(e: &str, address: &Address) -> String {
+fn connect_error(e: &str, target: &Target) -> String {
+    let address = &target.address;
     if e.contains("Authentication failed") {
         return "The server refused the token.".into();
     }
@@ -119,8 +192,16 @@ fn connect_error(e: &str, address: &Address) -> String {
     if e.contains("Could not connect") {
         return format!("No DuckDB server answers at {}:{}. Check that quack_serve runs there.", address.host, address.port);
     }
+    // DuckDB 1.5 speaks an older Quack, and answers this one so
+    if e.contains("HTTP 500") || e.contains("Serialization Error") {
+        return format!("The server at {}:{} doesn't understand DuckDB {}. It probably runs DuckDB 1.5: update it to 2.0 or later.", address.host, address.port, cobalt_duckdb::VERSION);
+    }
     if !address.is_local() && (e.contains("SSL") || e.contains("certificate")) {
-        return format!("{e}\nA DuckDB server makes its own certificate unless it is given one, and Cobalt can't check that kind. Put the server behind a proxy with a certificate, or turn off TLS under Advanced on a network you trust.");
+        return if target.fingerprint.is_some() {
+            format!("{e}\nThe server's certificate may not be the one whose fingerprint is under Advanced.")
+        } else {
+            format!("{e}\nA DuckDB server makes its own certificate unless it is given one. To accept it, enter its fingerprint under Advanced.")
+        };
     }
     e
 }
@@ -158,8 +239,8 @@ fn answers_with_a_count(sql: &str, columns: &[ColumnInfo]) -> bool {
 }
 
 /// Run a script on the server, statement by statement.
-pub fn run_script(c: &mut cobalt_duckdb::Connection, remote: &Remote, sql: &str, plan: PlanMode, text_plans: bool, tx: &tokio::sync::mpsc::Sender<StreamItem>, cancel: &CancelHandle, rows_arrive: &std::sync::atomic::AtomicBool) {
-    use std::sync::atomic::Ordering;
+pub fn run_script(c: &mut cobalt_duckdb::Connection, remote: &Remote, sql: &str, plan: PlanMode, text_plans: bool, tx: &tokio::sync::mpsc::Sender<StreamItem>, cancel: &CancelHandle, stops: &Stops) {
+    remote.settle(c, stops);
     let send = |item: StreamItem| tx.blocking_send(item).is_ok();
     let mut error: Option<ServerMessage> = None;
     let mut cancelled = false;
@@ -177,7 +258,7 @@ pub fn run_script(c: &mut cobalt_duckdb::Connection, remote: &Remote, sql: &str,
             let m = ServerMessage {
                 line,
                 ..server_error(
-                    &format!("Cobalt didn't run {what}: on this server, each statement runs in a session of its own, so it wouldn't apply to the next one. DuckDB {} can't keep a session with a server that has foreign keys.", cobalt_duckdb::VERSION),
+                    &format!("Cobalt didn't run {what}: on this server, each statement runs in a session of its own, so it wouldn't apply to the next one. DuckDB can't attach this server's catalog."),
                     false,
                 )
             };
@@ -189,10 +270,8 @@ pub fn run_script(c: &mut cobalt_duckdb::Connection, remote: &Remote, sql: &str,
         let wrapped = remote.wrap(&format!("{prefix}{text}"));
         let mut counting = false;
         let mut count: Option<u64> = None;
-        rows_arrive.store(false, Ordering::SeqCst);
         let r = run_items(c, &wrapped, plan, text_plans, &[one_line(text)], &mut |item| match item {
             StreamItem::ResultSetStart { columns } => {
-                rows_arrive.store(true, Ordering::SeqCst);
                 counting = answers_with_a_count(text, &columns);
                 counting || send(StreamItem::ResultSetStart { columns })
             }
@@ -204,18 +283,21 @@ pub fn run_script(c: &mut cobalt_duckdb::Connection, remote: &Remote, sql: &str,
             StreamItem::Message(m) if m.is_error => true,
             item => send(item),
         });
-        rows_arrive.store(false, Ordering::SeqCst);
         if let Some(mut m) = r.error {
-            if !r.cancelled {
+            let stopped = r.cancelled || cancel.is_cancelled();
+            if stopped {
+                m = server_error("", true);
+            } else {
                 m = server_error(&tidy(&m.message), false);
                 m.line = line + m.line.saturating_sub(1);
             }
             send(StreamItem::Message(m.clone()));
-            cancelled |= r.cancelled;
+            cancelled |= stopped;
             error = Some(m);
             break;
         }
     }
+    remote.settle(c, stops);
     send(StreamItem::Done { error, cancelled: cancelled || cancel.is_cancelled() });
 }
 
@@ -226,8 +308,7 @@ fn one_line(s: &str) -> String {
 /// What a tab says when Cobalt stops waiting for a query it can't stop.
 pub fn gave_up(session: bool) -> ServerMessage {
     info(format!(
-        "Cobalt stopped waiting. The server may go on with the query: DuckDB {} can't stop one before its first rows arrive.{}",
-        cobalt_duckdb::VERSION,
+        "Cobalt stopped waiting. The server may go on with the query.{}",
         if session { " This tab has a new session, so its temporary tables and any open transaction are gone." } else { "" }
     ))
 }
@@ -263,6 +344,23 @@ mod tests {
     #[test]
     fn errors_lose_the_wrapper() {
         assert_eq!(tidy("Invalid Input Error: syntax error at or near \"SELEC\"\n\nLINE 1: SELEC 1\n        ^\n\nLINE 1: SELECT * FROM quack_query_by_name('r', 'SELEC 1')\n                      ^"), "syntax error at or near \"SELEC\"\n\nLINE 1: SELEC 1\n        ^");
-        assert_eq!(connect_error("Invalid Input Error: Authentication failed", &Address::parse("localhost", None).unwrap()), "The server refused the token.");
+        let there = |fingerprint: Option<&str>| Target { address: Address::parse("duck.example.com", None).unwrap(), no_tls: false, fingerprint: fingerprint.map(str::to_string) };
+        assert_eq!(connect_error("Invalid Input Error: Authentication failed", &there(None)), "The server refused the token.");
+        assert!(connect_error("IO Error: Failed to send message: HTTP Error: Request returned HTTP 500 for HTTP POST to 'x'", &there(None)).contains("update it to 2.0"));
+        assert!(connect_error("IO Error: SSL server verification failed", &there(None)).contains("enter its fingerprint"));
+        assert!(connect_error("IO Error: SSL server verification failed", &there(Some("ab"))).contains("may not be the one"));
+    }
+
+    #[test]
+    fn fingerprints() {
+        let f = "AB".repeat(32);
+        let with_colons = vec!["AB"; 32].join(":");
+        for typed in [f.clone(), with_colons.clone(), format!(" SHA256:{with_colons} ")] {
+            assert_eq!(fingerprint(&typed).unwrap(), Some("ab".repeat(32)), "{typed}");
+        }
+        assert_eq!(fingerprint("  ").unwrap(), None);
+        for bad in ["abcd", "sha1:ab", "é2345678"] {
+            assert!(fingerprint(bad).is_err(), "{bad}");
+        }
     }
 }

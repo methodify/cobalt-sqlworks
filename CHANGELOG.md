@@ -28,10 +28,16 @@
   line or bars.
 - **Connect to a DuckDB server.** Choose **DuckDB server (Quack)** as the engine of a new connection, and
   enter the server and its token. You browse and query a DuckDB that runs `quack_serve` as you do a
-  DuckDB file. The first connection downloads DuckDB and two of its extensions. If a table on the
-  server has a foreign key, transactions and temporary tables don't work, because DuckDB 1.5.6 can't
-  attach such a server. Edit Data and file import don't work on a server yet. To hide the engine, turn
+  DuckDB file. The tab keeps one session, so transactions and temporary tables work, and **Cancel**
+  stops the query on the server too. If the server made its own certificate, enter its fingerprint
+  under **Advanced**. The server needs DuckDB 2.0 or later. The first connection downloads DuckDB and
+  two of its extensions. Edit Data and file import don't work on a server yet. To hide the engine, turn
   off **Settings > Advanced > Features > DuckDB server connections**.
+- **DuckDB 2.0.1 replaces 1.5.6.** Cobalt downloads it the next time you open a DuckDB file (20 to
+  40 MB), checks the download, and removes the older version. Your files keep their format, and
+  DuckDB 1.5 still opens the ones that Cobalt creates. DuckDB 2.0 changes some SQL: write
+  `lambda x: x + 1` instead of `x -> x + 1`, `//` and `%` by zero are errors instead of `NULL`, and an
+  error inside a transaction means that you have to roll it back.
 - **Put the results, a plan, the cell viewer, or a dashboard in its own window.** Choose **Pop out** in
   the tools under the results, in the toolbar of a plan or a dashboard, or in the cell viewer, and move
   the window to another monitor while you edit the query. A dashboard goes on refreshing there. The

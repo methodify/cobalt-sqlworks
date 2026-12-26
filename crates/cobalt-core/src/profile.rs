@@ -421,6 +421,9 @@ pub struct ConnectionOptions {
     pub encrypt: Encrypt,
     pub trust_server_certificate: bool,
     pub host_name_in_certificate: Option<String>,
+    /// DuckDB servers: the SHA-256 fingerprint of a certificate to accept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate_fingerprint: Option<String>,
     pub application_name: String,
     pub connect_timeout_secs: u32,
     /// 0 = no timeout.
@@ -500,6 +503,7 @@ impl Default for ConnectionOptions {
             encrypt: Encrypt::Mandatory,
             trust_server_certificate: false,
             host_name_in_certificate: None,
+            certificate_fingerprint: None,
             application_name: "Cobalt SQL Works".into(),
             connect_timeout_secs: 30,
             command_timeout_secs: 0,

@@ -63,11 +63,12 @@ pub fn statements(sql: &str) -> Vec<StatementSpan> {
     Splitter::new(sql, &tokens).run()
 }
 
-/// [`statements`] lexed in `dialect` (PostgreSQL's `$$ … $$` bodies hold semicolons).
+/// [`statements`] lexed in `dialect` (PostgreSQL's `$$ … $$` bodies hold semicolons). In PostgreSQL
+/// and DuckDB, `BEGIN` starts a transaction, not a block.
 pub fn statements_dialect(sql: &str, dialect: Dialect) -> Vec<StatementSpan> {
     let tokens = tokenize_dialect(sql, dialect);
     let mut sp = Splitter::new(sql, &tokens);
-    sp.postgres = dialect == Dialect::Postgres;
+    sp.no_blocks = matches!(dialect, Dialect::Postgres | Dialect::DuckDb);
     sp.run()
 }
 
@@ -138,9 +139,9 @@ struct Splitter<'a> {
     set_seen: bool,
     /// Inside a `CREATE PROCEDURE/FUNCTION/TRIGGER` — nothing splits until the end.
     module_body: bool,
-    /// PostgreSQL: `BEGIN` is a transaction statement and module bodies are dollar-quoted
-    /// strings, so neither opens a block.
-    postgres: bool,
+    /// PostgreSQL and DuckDB: `BEGIN` is a transaction statement and module bodies are
+    /// dollar-quoted strings, so neither opens a block.
+    no_blocks: bool,
 }
 
 impl<'a> Splitter<'a> {
@@ -160,7 +161,7 @@ impl<'a> Splitter<'a> {
             in_merge: false,
             set_seen: false,
             module_body: false,
-            postgres: false,
+            no_blocks: false,
         }
     }
 
@@ -305,7 +306,7 @@ impl<'a> Splitter<'a> {
                     match upper.as_str() {
                         "BEGIN" => {
                             let next = self.next_sig(i).map(|j| self.upper(j)).unwrap_or_default();
-                            if !self.postgres && !matches!(next.as_str(), "TRAN" | "TRANSACTION" | "DISTRIBUTED" | "DIALOG" | "CONVERSATION") {
+                            if !self.no_blocks && !matches!(next.as_str(), "TRAN" | "TRANSACTION" | "DISTRIBUTED" | "DIALOG" | "CONVERSATION") {
                                 self.blocks.push(Block::Begin);
                             }
                             self.expect_body = false;
@@ -318,13 +319,13 @@ impl<'a> Splitter<'a> {
                             }
                         }
                         "IF" | "WHILE" => {
-                            if self.paren_depth == 0 && !self.postgres {
+                            if self.paren_depth == 0 && !self.no_blocks {
                                 self.expect_body = true;
                             }
                         }
                         "ELSE" => {
                             // `CASE … ELSE …` is an expression, not flow control.
-                            if self.paren_depth == 0 && !self.postgres && self.blocks.last() != Some(&Block::Case) {
+                            if self.paren_depth == 0 && !self.no_blocks && self.blocks.last() != Some(&Block::Case) {
                                 self.expect_body = true;
                             }
                         }
@@ -335,7 +336,7 @@ impl<'a> Splitter<'a> {
                             }
                         }
                         "CREATE" | "ALTER" if self.cur_start == Some(i) => {
-                            if !self.postgres && self.creates_module(i) {
+                            if !self.no_blocks && self.creates_module(i) {
                                 self.module_body = true;
                             }
                         }
@@ -556,5 +557,18 @@ COMMIT;";
         assert_eq!(statements_dialect(sql, Dialect::Postgres).len(), 3);
         assert_eq!(statements_dialect("CREATE TABLE t (id int);
 SELECT 1;", Dialect::Postgres).len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod duckdb_tests {
+    use super::*;
+
+    #[test]
+    fn begin_is_a_transaction() {
+        let sql = "BEGIN; DELETE FROM t; ROLLBACK; SELECT CASE WHEN a THEN 1 END FROM t; COMMIT";
+        let of = |d| statements_dialect(sql, d).iter().map(|s| sql[s.start..s.end].to_string()).collect::<Vec<_>>();
+        assert_eq!(of(Dialect::DuckDb), ["BEGIN;", "DELETE FROM t;", "ROLLBACK;", "SELECT CASE WHEN a THEN 1 END FROM t;", "COMMIT"]);
+        assert_eq!(of(Dialect::DuckDb), of(Dialect::Postgres));
     }
 }

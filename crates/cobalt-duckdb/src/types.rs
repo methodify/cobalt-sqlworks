@@ -213,33 +213,32 @@ pub fn write_table(root: &Path, path: &Path, table: &str, mode: WriteMode, colum
         }),
         schema,
     );
-    let view = "__cobalt_write";
     if !progress(0) {
         return Err("cancelled".into());
     }
-    conn.register_arrow_view(view, Box::new(reader))?;
+    let view = conn.register_arrow_view(Box::new(reader))?;
     let target = qualified(table);
     let result = (|| -> std::result::Result<(), String> {
         conn.execute("BEGIN")?;
         if mode == WriteMode::Replace && exists {
             conn.execute(&format!("DROP TABLE {target}"))?;
         }
-        let sql = if mode == WriteMode::Append { format!("INSERT INTO {target} BY NAME SELECT * FROM {}", quote(view)) } else { format!("CREATE TABLE {target} AS SELECT * FROM {}", quote(view)) };
+        let sql = if mode == WriteMode::Append { format!("INSERT INTO {target} BY NAME SELECT * FROM {view}") } else { format!("CREATE TABLE {target} AS SELECT * FROM {view}") };
         conn.execute(&sql)?;
         conn.execute("COMMIT")?;
         Ok(())
     })();
-    conn.drop_arrow_view(view);
+    if result.is_err() {
+        let _ = conn.execute("ROLLBACK");
+    }
+    conn.drop_arrow_view(&view);
     match result {
         Ok(()) => {
             let rows = counter.load(std::sync::atomic::Ordering::Relaxed);
             progress(rows);
             Ok(rows)
         }
-        Err(e) => {
-            let _ = conn.execute("ROLLBACK");
-            Err(e)
-        }
+        Err(e) => Err(e),
     }
 }
 

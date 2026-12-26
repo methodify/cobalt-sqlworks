@@ -1,0 +1,239 @@
+{
+    "io": {
+        "total_bytes_read": 0,
+        "total_bytes_written": 0,
+        "total_read_operations": 0,
+        "total_read_time": 0.0,
+        "total_write_operations": 0,
+        "total_write_time": 0.0
+    },
+    "operator": [
+        {
+            "extra_info": {},
+            "intermediate_rows": 0,
+            "intermediate_size_bytes": 0,
+            "name": "RESULT_COLLECTOR",
+            "timing": 0.0,
+            "type": "RESULT_COLLECTOR",
+            "children": [
+                {
+                    "extra_info": {},
+                    "intermediate_rows": 0,
+                    "intermediate_size_bytes": 0,
+                    "name": "EXPLAIN_ANALYZE",
+                    "timing": 1e-7,
+                    "type": "EXPLAIN_ANALYZE",
+                    "children": [
+                        {
+                            "extra_info": {
+                                "Top": "10",
+                                "Order By": "total DESC",
+                                "Estimated Cardinality": "10"
+                            },
+                            "intermediate_rows": 10,
+                            "intermediate_size_bytes": 240,
+                            "name": "TOP_N",
+                            "timing": 0.0021748,
+                            "type": "TOP_N",
+                            "children": [
+                                {
+                                    "extra_info": {
+                                        "Projections": [
+                                            "__internal_decompress_string(#0)",
+                                            "#1"
+                                        ],
+                                        "Estimated Cardinality": "20"
+                                    },
+                                    "intermediate_rows": 60,
+                                    "intermediate_size_bytes": 1440,
+                                    "name": "PROJECTION",
+                                    "timing": 0.0000281,
+                                    "type": "PROJECTION",
+                                    "children": [
+                                        {
+                                            "extra_info": {
+                                                "Groups": "#0",
+                                                "Aggregates": "sum(#1)",
+                                                "Estimated Cardinality": "20"
+                                            },
+                                            "intermediate_rows": 60,
+                                            "intermediate_size_bytes": 1440,
+                                            "name": "HASH_GROUP_BY",
+                                            "timing": 0.0017031000000000001,
+                                            "type": "HASH_GROUP_BY",
+                                            "children": [
+                                                {
+                                                    "extra_info": {
+                                                        "Projections": [
+                                                            "name",
+                                                            "amount"
+                                                        ],
+                                                        "Estimated Cardinality": "2040"
+                                                    },
+                                                    "intermediate_rows": 23950,
+                                                    "intermediate_size_bytes": 581200,
+                                                    "name": "PROJECTION",
+                                                    "timing": 0.0000022999999999999987,
+                                                    "type": "PROJECTION",
+                                                    "children": [
+                                                        {
+                                                            "extra_info": {
+                                                                "Projections": [
+                                                                    "#0",
+                                                                    "__internal_compress_string_uhugeint(#1)"
+                                                                ],
+                                                                "Estimated Cardinality": "2040"
+                                                            },
+                                                            "intermediate_rows": 23950,
+                                                            "intermediate_size_bytes": 581200,
+                                                            "name": "PROJECTION",
+                                                            "timing": 0.00016610000000000013,
+                                                            "type": "PROJECTION",
+                                                            "children": [
+                                                                {
+                                                                    "extra_info": {
+                                                                        "Join Type": "INNER",
+                                                                        "Conditions": "customer_id = id",
+                                                                        "Estimated Cardinality": "2040"
+                                                                    },
+                                                                    "intermediate_rows": 23950,
+                                                                    "intermediate_size_bytes": 575200,
+                                                                    "name": "HASH_JOIN",
+                                                                    "timing": 0.0007530000000000001,
+                                                                    "type": "HASH_JOIN",
+                                                                    "children": [
+                                                                        {
+                                                                            "extra_info": {
+                                                                                "Table": "memory.shop.orders",
+                                                                                "Type": "Sequential Scan",
+                                                                                "Projections": [
+                                                                                    "customer_id",
+                                                                                    "amount"
+                                                                                ],
+                                                                                "Filters": "(amount > 20.0)",
+                                                                                "Dynamic Filters": "optional: customer_id IN PRF(id)",
+                                                                                "Estimated Cardinality": "10000"
+                                                                            },
+                                                                            "intermediate_rows": 32088,
+                                                                            "intermediate_size_bytes": 513408,
+                                                                            "name": "SEQ_SCAN",
+                                                                            "row_groups_scanned": 1,
+                                                                            "rows_scanned": 50000,
+                                                                            "timing": 0.0003529,
+                                                                            "total_row_groups_to_scan": 1,
+                                                                            "type": "TABLE_SCAN"
+                                                                        },
+                                                                        {
+                                                                            "extra_info": {
+                                                                                "Table": "memory.shop.customers",
+                                                                                "Type": "Sequential Scan",
+                                                                                "Projections": [
+                                                                                    "id",
+                                                                                    "name"
+                                                                                ],
+                                                                                "Filters": "(region < 3)",
+                                                                                "Estimated Cardinality": "20"
+                                                                            },
+                                                                            "intermediate_rows": 60,
+                                                                            "intermediate_size_bytes": 1440,
+                                                                            "name": "SEQ_SCAN",
+                                                                            "row_groups_scanned": 1,
+                                                                            "rows_scanned": 100,
+                                                                            "timing": 0.000037500000000000003,
+                                                                            "total_row_groups_to_scan": 1,
+                                                                            "type": "TABLE_SCAN"
+                                                                        }
+                                                                    ]
+                                                                }
+                                                            ]
+                                                        }
+                                                    ]
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "optimizer": {
+        "aggregate_function_rewriter": 0.0000084,
+        "aggregate_reuse": 0.0006283,
+        "build_side_probe_side": 0.000215,
+        "column_lifetime": 0.0000092,
+        "common_aggregate": 0.0000018,
+        "common_subexpressions": 0.0000026,
+        "common_subplan": 0.0006687,
+        "cte_filter_pusher": 6e-7,
+        "cte_inlining": 5e-7,
+        "deliminator": 0.0000018,
+        "duplicate_groups": 0.0000078,
+        "empty_result_pullup": 0.000001,
+        "expression_rewriter": 0.0000473,
+        "filter_pullup": 0.0000034,
+        "filter_pushdown": 0.0000693,
+        "grouping_sets": 0.000001,
+        "in_clause": 5e-7,
+        "join_elimination": 0.0000079,
+        "join_filter_pushdown": 0.0005109,
+        "join_order": 0.0007659,
+        "late_materialization": 0.0000046,
+        "limit_pushdown": 8e-7,
+        "outer_join_simplification": 0.0000065,
+        "partial_aggregate_pushdown": 0.0000091,
+        "partitioned_execution": 0.0000015,
+        "projection_placement": 0.0000138,
+        "projection_pullup": 0.0000025,
+        "redundant_order_keys": 0.0000044,
+        "regex_range": 6e-7,
+        "reorder_filter": 0.0000016,
+        "row_group_pruner": 7e-7,
+        "row_number_rewriter": 9e-7,
+        "sampling_pushdown": 4e-7,
+        "scalar_fn_pushdown": 6e-7,
+        "self_join_aggregate": 0.000002,
+        "statistics_propagation": 0.0000876,
+        "top_n": 0.0000067,
+        "top_n_window_elimination": 0.0000032,
+        "total_time": 0.0033127,
+        "type_pushdown": 9e-7,
+        "unnest_rewriter": 9e-7,
+        "unused_columns": 0.0001355,
+        "window_self_join": 7e-7
+    },
+    "parser": {
+        "total_time": 0.0005387
+    },
+    "physical_planner": {
+        "column_binding": 0.0000073,
+        "create_plan": 0.0004648,
+        "resolve_types": 0.0000011,
+        "total_time": 0.0004834
+    },
+    "planner": {
+        "binding_time": 0.0047393,
+        "total_time": 0.0048273
+    },
+    "query": {
+        "cpu_time": 0.0052179,
+        "sql": " explain (analyze, format json) select c.name, sum(o.amount) total from shop.orders o join shop.customers c on c.id = o.customer_id where o.amount > 20 and c.region < 3 group by c.name order by total desc limit 10;",
+        "total_intermediate_rows": 104128,
+        "total_intermediate_size_bytes": 2255568,
+        "total_row_groups_scanned": 2,
+        "total_row_groups_to_scan": 2,
+        "total_rows_scanned": 50100,
+        "total_time": 0.0164264
+    },
+    "system": {
+        "blocked_thread_time": 0.005019999999999999,
+        "peak_buffer_memory": 23777184,
+        "peak_streaming_buffer_size": 0,
+        "peak_temp_dir_size": 0,
+        "total_bytes_spilled": 0,
+        "total_memory_allocated": 8388608
+    }
+}

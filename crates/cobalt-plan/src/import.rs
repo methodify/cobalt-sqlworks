@@ -170,7 +170,8 @@ fn pg_node(v: &Value, parent: Option<usize>, nodes: &mut Vec<Node>) -> usize {
 // ───────────────────────────────── DuckDB ─────────────────────────────────
 
 /// A DuckDB `EXPLAIN (FORMAT JSON)` (an array of operators) or `EXPLAIN (ANALYZE, FORMAT JSON)`
-/// (a profile object whose operator tree hangs under `children`).
+/// (a profile object whose operator tree hangs under `operator`, or under `children` before DuckDB
+/// 2.0, which also named most of the measures differently).
 pub fn from_duckdb_json(json: &str, statement_text: &str) -> Result<Plan, PlanError> {
     let v: Value = serde_json::from_str(json.trim()).map_err(|e| PlanError::Json(e.to_string()))?;
     let mut stmt = Statement {
@@ -180,12 +181,13 @@ pub fn from_duckdb_json(json: &str, statement_text: &str) -> Result<Plan, PlanEr
         source: PlanSource::DuckDb,
         ..Default::default()
     };
-    let analyzed = v.is_object() && v.get("latency").is_some();
+    let query = v.get("query").filter(|_| v.get("operator").is_some());
+    let analyzed = v.is_object() && (query.is_some() || v.get("latency").is_some());
     let root_val = if analyzed {
-        // profile → EXPLAIN_ANALYZE → the query's root operator
-        let mut cur = v.get("children").and_then(|c| c.get(0)).cloned();
+        // profile → RESULT_COLLECTOR (2.0) → EXPLAIN_ANALYZE → the query's root operator
+        let mut cur = v.get(if query.is_some() { "operator" } else { "children" }).and_then(|c| c.get(0)).cloned();
         while let Some(c) = &cur {
-            if c.get("operator_type").and_then(Value::as_str) == Some("EXPLAIN_ANALYZE") || c.get("operator_name").and_then(Value::as_str) == Some("EXPLAIN_ANALYZE") {
+            if ["type", "operator_type", "operator_name"].iter().any(|k| matches!(c.get(*k).and_then(Value::as_str), Some("EXPLAIN_ANALYZE" | "RESULT_COLLECTOR"))) {
                 cur = c.get("children").and_then(|k| k.get(0)).cloned();
             } else {
                 break;
@@ -213,11 +215,13 @@ pub fn from_duckdb_json(json: &str, statement_text: &str) -> Result<Plan, PlanEr
     stmt.subtree_cost = stmt.nodes[r].est_subtree_cost;
     stmt.est_rows = Some(stmt.nodes[r].est_rows);
     if analyzed {
-        let latency_ms = num(v.get("latency")).unwrap_or(0.0) * 1000.0;
-        let cpu_ms = num(v.get("cpu_time")).unwrap_or(0.0) * 1000.0;
+        let latency_ms = num(query.map_or(v.get("latency"), |q| q.get("total_time"))).unwrap_or(0.0) * 1000.0;
+        let cpu_ms = num(query.unwrap_or(&v).get("cpu_time")).unwrap_or(0.0) * 1000.0;
         stmt.query_time_ms = Some((cpu_ms.round() as u64, latency_ms.round() as u64));
-        if let Some(o) = v.as_object() {
-            stmt.properties = properties(o, &["children", "query_name"]);
+        // 2.0 groups its measures: these are the ones about the query as a whole
+        let groups = if query.is_some() { vec![query, v.get("system"), v.get("io")] } else { vec![Some(&v)] };
+        for o in groups.into_iter().flatten().filter_map(Value::as_object) {
+            stmt.properties.extend(properties(o, &["children", "query_name", "sql"]));
         }
     }
     finish_statement(&mut stmt);
@@ -275,9 +279,10 @@ fn duck_node(v: &Value, parent: Option<usize>, nodes: &mut Vec<Node>, analyzed: 
     n.predicate = ex("Filters").or_else(|| ex("Filter"));
     n.seek_predicates = ex("Conditions");
     if analyzed {
-        let rows = num(o.get("operator_cardinality")).unwrap_or(0.0) as u64;
-        let scanned = num(o.get("operator_rows_scanned")).filter(|r| *r > 0.0).map(|r| r as u64);
-        let own_ms = num(o.get("operator_timing")).unwrap_or(0.0) * 1000.0;
+        let either = |old: &str, new: &str| num(o.get(old).or_else(|| o.get(new)));
+        let rows = either("operator_cardinality", "intermediate_rows").unwrap_or(0.0) as u64;
+        let scanned = either("operator_rows_scanned", "rows_scanned").filter(|r| *r > 0.0).map(|r| r as u64);
+        let own_ms = either("operator_timing", "timing").unwrap_or(0.0) * 1000.0;
         n.actual = Some(ActualStats {
             rows,
             // a filtered scan reads more rows than it returns
@@ -285,7 +290,7 @@ fn duck_node(v: &Value, parent: Option<usize>, nodes: &mut Vec<Node>, analyzed: 
             executions: 1,
             elapsed_ms: own_ms.round() as u64,
             elapsed_exact_ms: Some(own_ms),
-            cpu_ms: (num(o.get("cpu_time")).unwrap_or(0.0) * 1000.0).round() as u64,
+            cpu_ms: (either("cpu_time", "timing").unwrap_or(0.0) * 1000.0).round() as u64,
             threads: 1,
             execution_mode: Some("Batch".into()),
             ..Default::default()
@@ -368,6 +373,22 @@ mod tests {
         let scan = s.nodes.iter().find(|n| n.physical_op == "Seq Scan" && n.predicate.is_some()).unwrap();
         assert!(scan.actual.as_ref().unwrap().rows > 0);
         assert!(s.query_time_ms.is_some());
+    }
+
+    #[test]
+    fn duckdb_2_analyzed() {
+        let p = from_duckdb_json(include_str!("../tests/fixtures/duckdb2_analyze.json"), "SELECT …").unwrap();
+        let s = &p.statements[0];
+        assert!(s.is_actual);
+        assert_eq!(s.nodes[s.root.unwrap()].physical_op, "Top N", "the wrappers are skipped");
+        let scan = s.nodes.iter().find(|n| n.object.as_ref().is_some_and(|o| o.table_name() == "shop.orders")).unwrap();
+        let a = scan.actual.as_ref().unwrap();
+        assert_eq!((a.rows, a.rows_read, scan.predicate.as_deref()), (32088, Some(50000), Some("(amount > 20.0)")));
+        assert!(a.elapsed_exact_ms.unwrap() > 0.0);
+        assert!(s.query_time_ms.is_some_and(|(cpu, all)| cpu > 0 && all >= cpu));
+        assert!(!s.properties.is_empty());
+        let total: f64 = s.nodes.iter().map(|n| n.cost_pct).sum();
+        assert!((total - 100.0).abs() < 1.0, "{total}");
     }
 
     #[test]

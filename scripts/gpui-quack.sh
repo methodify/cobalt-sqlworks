@@ -13,7 +13,8 @@ fails=0
 token="it's-a-test"
 root=target/duckdb-server-test
 lib="${COBALT_TEST_DUCKDB:-$LOCALAPPDATA/Cobalt/Cobalt SQL Works/data}/duckdb"
-[ -d "$root/duckdb" ] || { mkdir -p "$root"; cp -r "$(cygpath -u "$lib")" "$root/"; }
+version=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";/\1/p' crates/cobalt-duckdb/src/lib.rs)
+[ -d "$root/duckdb/$version" ] || { mkdir -p "$root/duckdb"; cp -r "$(cygpath -u "$lib")/$version" "$root/duckdb/" || exit 1; }
 cargo +1.100.0 build --offline -q -p cobalt-duckdb --example serve || exit 1
 # a server ends when its input closes, so both end with this script
 serve() { # port, words
@@ -48,16 +49,18 @@ dlg="print(d['dialog'])"
 sets="print([(s['rows'], [c['type'] for c in s['columns']]) for s in r.get('result_sets', [])])"
 
 # ---- the connection
-data=target/uia-home$slot/data; [ -d "$data/duckdb" ] || cp -r "$root/duckdb" "$data/"
+data=target/uia-home$slot/data; [ -d "$data/duckdb/$version" ] || { mkdir -p "$data/duckdb"; cp -r "$root/duckdb/$version" "$data/duckdb/"; }
 A command --args '{"id":"connection.new"}' >/dev/null; sleep 0.8
 click "name=Engine"; click "role=menuitem;name~=DuckDB server"
 check "The form asks for a server, a port, and a token" "$(count 'name=Server;role=edit') $(count 'name=Port;role=edit') $(count 'name=Token;role=edit') $(count 'name=Password;role=edit') $(count 'name=Database;role=edit') $(count 'name=Authentication') $(count 'name~=coding agents')" "1 1 1 0 0 0 0"
 fill Server "quack:localhost:19494"; fill Name quack-check; fill Token "wrong-token"
 click "name=Test connection"
-check "A wrong token is refused" "$(seen 'name~=token')" 1
+# the first connection downloads the extensions
+for _ in 1 2 3 4; do [ "$(seen 'name~=refused the token')" = 0 ] || break; done
+check "A wrong token is refused" "$(count 'name~=refused the token')" 1
 click "name=Token;role=edit"; key '{"key":"A","ctrl":true}'; typ "$token"
 click "name=Test connection"
-check "The right one connects" "$(seen 'name~=1.5')" 1
+check "The right one connects" "$(seen "name~=$version")" 1
 [ -n "${SHOT:-}" ] && uia shot "$SHOT" >/dev/null
 click "name=Save & Connect"; until_is "$dlg" none
 [ "$(st "$dlg")" = password ] && A password --args "{\"password\":\"$token\"}" >/dev/null
@@ -75,12 +78,16 @@ check "A transaction holds, and rolls back" "$(st "print(r['state'], [s['rows'] 
 text $'select 1;\n\nselect nope from notes'
 key '{"key":"F5"}'; ran
 check "An error is the server's, on the script's line" "$(st "print(r['state'], any('nope' in m['text'] and 'quack_query' not in m['text'] for m in r['messages'] if m['error']))")" "failed True"
-text "select a.range from range(100000000) a, range(1000) b"
+text "create temp table big as select range::int as n from range(60000000); select n, list_sum(list_transform(range(60), lambda x: x * n)) from big"
 key '{"key":"F5"}'; until_is "print(sum(s['rows'] for s in r.get('result_sets', [])) > 0)" True
 A cancel >/dev/null; ran
 check "Cancel stops a query" "$(st "print(r['state'])")" cancelled
-text "select 42"; key '{"key":"F5"}'; ran
-check "The tab works after a cancel" "$(st "print(r['state'])")" done
+text "select count(*) from range(200000) a, range(200000) b where (a.range * b.range) % 7 = 3"
+key '{"key":"F5"}'; until_is "print(r.get('state'))" running; sleep 0.5
+A cancel >/dev/null; ran
+check "Cancel stops one that has no rows yet, on the server too" "$(st "print(r['state'], any('may go on' in m['text'] for m in r['messages']))")" "cancelled False"
+text "select count(*) from big"; key '{"key":"F5"}'; ran
+check "The tab keeps its session after a cancel" "$(st "print(r['state'], len(r['result_sets']), *[m['text'] for m in r['messages'] if m['error']])")" "done 1"
 
 # ---- browse
 click "name=Collapse all"; click "name~=server: quack-check"
@@ -92,7 +99,7 @@ A pointer --args "{\"action\":\"rclick\",\"screen\":true,$(centre 'name~=able: s
 check "A table's menu has no Edit Data" "$(count 'role=menuitem;name~=Select') $(count 'role=menuitem;name~=Edit Data')" "1 0"
 key '{"key":"Escape"}'
 
-# ---- a server the client can't attach
+# ---- a server with a foreign key
 A command --args '{"id":"connection.new"}' >/dev/null; sleep 0.8
 click "name=Engine"; click "role=menuitem;name~=DuckDB server"
 fill Server localhost; fill Port 19495; fill Name quack-fk; fill Token "$token"
@@ -101,8 +108,8 @@ click "name=Save & Connect"; until_is "$dlg" none
 until_is "print(t.get('catalog_objects'))" 4
 text "select * from shop.customers"; key '{"key":"F5"}'; ran
 check "A server with a foreign key browses and runs too" "$(st "print(t.get('catalog_objects'), r['state'], [s['rows'] for s in r['result_sets']])")" "4 done [2]"
-text "begin"; key '{"key":"F5"}'; ran
-check "It refuses a transaction, and says why" "$(st "print(r['state'], [m['text'][:60] for m in r['messages'] if m['error']] != [])")" "failed True"
+text "begin; delete from shop.customers; rollback; select * from shop.customers"; key '{"key":"F5"}'; ran
+check "A transaction works there too" "$(st "print(r['state'], [s['rows'] for s in r['result_sets']])")" "done [2]"
 
 # ---- the switch
 A command --args '{"id":"connection.new"}' >/dev/null; sleep 0.8

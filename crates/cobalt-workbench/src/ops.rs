@@ -416,7 +416,7 @@ pub fn file_database_note(engine_index: usize, local_data_dir: &std::path::Path)
         let installed = cobalt_duckdb::is_installed(local_data_dir);
         format!(
             "No server, port or sign-in: the file is the database. {}",
-            if installed { format!("DuckDB {} engine installed.", cobalt_duckdb::VERSION) } else { format!("The DuckDB {} engine (about 20 MB) downloads on the first connection.", cobalt_duckdb::VERSION) }
+            if installed { format!("DuckDB {} engine installed.", cobalt_duckdb::VERSION) } else { format!("The DuckDB {} engine (20 to 40 MB) downloads on the first connection.", cobalt_duckdb::VERSION) }
         )
     } else {
         "No server, port or sign-in: the file is the database. Attached databases show in the tree.".to_string()
