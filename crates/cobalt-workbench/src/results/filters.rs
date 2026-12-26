@@ -275,9 +275,10 @@ fn wrap(cond: &str) -> String {
     if cond.contains("\n  AND ") { format!("({cond})") } else { cond.to_string() }
 }
 
-/// Open the Top values window for a column (computed now, over the visible rows).
-pub fn open_top_values(view: &mut ResultSetView, column: usize, fmt: &CellFormatter) {
-    let values = view.rs.top_values(column, fmt, 200, 2_000_000);
+/// Open the Top values window for a column (computed now, over the visible rows). The values are the
+/// text that a filter compares, without the column's number format.
+pub fn open_top_values(view: &mut ResultSetView, column: usize) {
+    let values = view.rs.top_values(column, &CellFormatter::default(), 200, 2_000_000);
     view.grid.top_values = Some(TopValuesView { column, values });
 }
 

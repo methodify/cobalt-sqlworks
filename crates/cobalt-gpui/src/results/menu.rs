@@ -3,7 +3,7 @@
 //! referenced row, conditional formatting, Edit Data's transforms, the filter builder, totals,
 //! profile, save as table, Excel, filter to / exclude the selection, clear, maximize.
 
-use super::{tab_index, view, view_fmt, view_mut};
+use super::{tab_index, view, view_mut};
 use crate::app::CobaltView;
 use crate::grid::Grid;
 use cobalt_core::TabId;
@@ -106,7 +106,8 @@ pub(crate) fn build(mut menu: PopupMenu, host: WeakEntity<CobaltView>, table: We
     let info = {
         let v = hv.read(cx);
         let Some(idx) = tab_index(v, tab) else { return menu };
-        let fmt = view_fmt(v, idx, set);
+        // what a filter compares: the value's text without its number format
+        let fmt = CellFormatter::default();
         let Some(vw) = view(v, idx, set) else { return menu };
         let g = &vw.grid;
         let rows = vw.rs.visible_count();
@@ -227,9 +228,8 @@ pub(crate) fn build(mut menu: PopupMenu, host: WeakEntity<CobaltView>, table: We
     }
     if let Some((c, name)) = info.anchor_col_name.clone() {
         menu = menu.item(item(format!("Top values of {name}…"), h, tab, move |v, idx, _| {
-            let fmt = v.wb.state.formatter.clone();
             if let Some(view) = view_mut(v, idx, set) {
-                cobalt_workbench::results::filters::open_top_values(view, c, &fmt);
+                cobalt_workbench::results::filters::open_top_values(view, c);
             }
         }));
     }

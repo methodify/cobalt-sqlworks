@@ -8,6 +8,9 @@ use crate::ops::{self, Ctx};
 use crate::state::*;
 use cobalt_core::*;
 
+/// The user guide (site/docs).
+const DOCS_URL: &str = "https://cobaltsql.org/docs/";
+
 /// What [`dispatch`] did with a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dispatched {
@@ -605,6 +608,11 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         Command::ZoomOut => state.settings_patch.push(SettingsPatch::UiScale((cx.settings.appearance.ui_scale - 0.1).max(0.6))),
         Command::ZoomReset => state.settings_patch.push(SettingsPatch::UiScale(1.0)),
         Command::About => state.about_open = true,
+        Command::Documentation => {
+            if let Err(e) = open::that(DOCS_URL) {
+                cx.toast(ToastKind::Error, format!("Could not open {DOCS_URL}: {e}"));
+            }
+        }
         Command::Changelog => {
             state.changelog.open = true;
             crate::update::fetch_changelog(state, cx);

@@ -10,5 +10,10 @@ target-vendor/
 /BACKLOG.md
 SIGNING.md
 
+# made from docs/guide by scripts/docs/build.py
+/site/docs/
+/site/index.html
+/site/sitemap.xml
+
 # python bytecode (the runtime worker is checked in as source)
 __pycache__/

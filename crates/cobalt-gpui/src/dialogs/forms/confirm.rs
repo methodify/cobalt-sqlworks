@@ -193,7 +193,7 @@ pub fn write(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElement
                 .gap_2()
                 .items_start()
                 .child(crate::kit::icon(crate::kit::ph::SHIELD_WARNING).text_xl().text_color(theme.warning))
-                .child(div().text_sm().child("This connection is marked read-only and the script contains a statement that may modify data:")),
+                .child(div().flex_1().min_w_0().text_sm().child("This connection is marked read-only and the script contains a statement that may modify data:")),
         )
         .child(div().text_sm().font_family(theme.mono_font_family.clone()).text_color(theme.warning).child(preview.clone()).id("guard-preview").role(Role::Status).aria_label(format!("statement: {preview}")).test_support())
         .child(

@@ -42,7 +42,7 @@ pub(crate) async fn bulk_insert(
             outcome = Err(DriverError::Other(format!("the file batch has {} columns but {} were mapped", batch.num_columns(), columns.len())));
             break;
         }
-        let casted = match crate::cast_batch(&batch, columns, false) {
+        let casted = match crate::cast_batch(&batch, columns) {
             Ok(c) => c,
             Err(e) => {
                 outcome = Err(e);

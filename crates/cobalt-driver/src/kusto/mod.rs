@@ -282,7 +282,7 @@ impl KustoConnection {
             return Err(DriverError::Cancelled);
         }
         while let Ok(batch) = rx.recv() {
-            let batch = cast_batch(&batch.map_err(DriverError::Other)?, columns, true)?;
+            let batch = cast_batch(&batch.map_err(DriverError::Other)?, columns)?;
             for r in 0..batch.num_rows() {
                 csv_row(&batch, r, &mut part)?;
                 pending += 1;

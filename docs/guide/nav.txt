@@ -1,0 +1,42 @@
+# The user guide's order. A section, then its pages (docs/guide/<name>.md).
+Get started
+  start
+  install
+  azure-data-studio
+Connect
+  connections
+  sign-in
+  servers
+  other-databases
+Write and run
+  editor
+  completion
+  running
+  history
+Read results
+  results
+  charts
+  view-directives
+  export
+  edit-data
+Tune
+  plans
+  query-store
+Microsoft Fabric
+  fabric
+  lakehouses
+  semantic-models
+  eventhouse
+Beyond a query
+  notebooks
+  spark
+  dashboards
+  local-queries
+  dacpac-bacpac
+  agents
+Reference
+  settings
+  shortcuts
+  command-line
+  privacy
+  troubleshooting

@@ -193,7 +193,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         ));
     }
     if let Some(t) = &table_in {
-        let mut target = h_flex().gap_1();
+        let mut target = h_flex().flex_wrap().gap_1();
         if let Some(s) = &schema_in {
             target = target.child(input_if(s, "import schema", 90., !running)).child(div().child("."));
         }

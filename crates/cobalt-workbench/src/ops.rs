@@ -69,6 +69,20 @@ pub struct LaunchArgs {
 }
 
 impl LaunchArgs {
+    /// The arguments with each file as a full path, for a Cobalt that runs in another folder.
+    pub fn absolute(args: Vec<String>) -> Vec<String> {
+        let mut value = false;
+        args.into_iter()
+            .map(|a| {
+                let is_value = std::mem::replace(&mut value, matches!(a.as_str(), "-S" | "--server" | "-d" | "-D" | "--database"));
+                if is_value || a.starts_with('-') || a.starts_with("file://") {
+                    return a;
+                }
+                std::path::absolute(&a).map(|p| p.to_string_lossy().into_owned()).unwrap_or(a)
+            })
+            .collect()
+    }
+
     /// `None` when nothing was asked for.
     pub fn parse(args: impl Iterator<Item = String>) -> Option<Self> {
         let mut out = LaunchArgs::default();
@@ -122,7 +136,7 @@ pub fn apply_launch(state: &mut AppState, cx: &Ctx, launch: LaunchArgs) {
                 crate::notebook::open_path(state, cx, path.clone());
             }
             _ => {
-                if let (Some(idx), true) = (opened_tab.take(), state.tabs.get(opened_tab.unwrap_or(usize::MAX)).map(|t| t.text.trim().is_empty()).unwrap_or(false)) {
+                if let Some(idx) = opened_tab.take().filter(|&i| state.tabs.get(i).is_some_and(|t| t.text.trim().is_empty())) {
                     // put the first file into the tab that -S just opened
                     match std::fs::read_to_string(path) {
                         Ok(text) => {
@@ -2130,10 +2144,9 @@ pub fn top_value_filter(state: &mut AppState, cx: &Ctx, idx: usize, set: usize, 
     spec.filters.push(cobalt_results::ColumnFilter { column, op: if exclude { cobalt_results::FilterOp::NotEquals(value) } else { cobalt_results::FilterOp::Equals(value) } });
     results_action(state, cx, idx, crate::actions::ResultsAction::ApplyView { set, spec });
     // the counts follow the new view
-    let fmt = state.formatter.clone();
     if let Some(v) = state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) {
         if v.grid.top_values.is_some() {
-            crate::results::filters::open_top_values(v, column, &fmt);
+            crate::results::filters::open_top_values(v, column);
         }
     }
 }
@@ -3030,6 +3043,8 @@ pub fn start_import_export(state: &mut AppState, cx: &Ctx) {
             if tx.send(SinkMsg::SetStart { index: 0, columns: columns.clone(), schema: out_schema.clone() }).is_err() {
                 return;
             }
+            // a value that doesn't fit its column stops the import; it never becomes NULL on its own
+            let strict = arrow::compute::CastOptions { safe: false, ..Default::default() };
             let mut failed: Option<String> = None;
             for b in iter {
                 if cancel.load(Ordering::Relaxed) {
@@ -3039,7 +3054,7 @@ pub fn start_import_export(state: &mut AppState, cx: &Ctx) {
                 let batch = b.and_then(|b| cobalt_import::project(&b, &indexes)).map_err(|e| e.to_string()).and_then(|b| {
                     let mut arrays = Vec::with_capacity(targets.len());
                     for ((col, target), src) in columns.iter().zip(&targets).zip(b.columns()) {
-                        let arr = if src.data_type() == target { src.clone() } else { arrow::compute::cast(src, target).map_err(|e| format!("column {}: cannot convert {:?} to {}: {e}", col.name, src.data_type(), col.sql_type))? };
+                        let arr = if src.data_type() == target { src.clone() } else { arrow::compute::cast_with_options(src, target, &strict).map_err(|e| format!("column {}: cannot convert {:?} to {}: {e}", col.name, src.data_type(), col.sql_type))? };
                         arrays.push(arr);
                     }
                     arrow::array::RecordBatch::try_new(out_schema.clone(), arrays).map_err(|e| e.to_string())
@@ -4393,6 +4408,15 @@ mod launch_tests {
         assert_eq!(l.files.len(), 2);
         assert_eq!(l.server.as_deref(), Some("local"));
         assert_eq!(l.database.as_deref(), Some("cobalt_test"));
+    }
+
+    #[test]
+    fn launch_files_become_full_paths() {
+        let args = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let here = std::env::current_dir().unwrap();
+        let out = LaunchArgs::absolute(args("a.sql -S sales-dev -d shop --other"));
+        assert_eq!(out[0], here.join("a.sql").to_string_lossy());
+        assert_eq!(out[1..], args("-S sales-dev -d shop --other")[..]);
     }
 
     #[test]

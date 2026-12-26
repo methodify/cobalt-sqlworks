@@ -1,11 +1,16 @@
 # Cobalt SQL Works
 
 A free, open-source, cross-platform desktop SQL client for SQL Server, Azure SQL, and Microsoft
-Fabric — the spiritual successor to Azure Data Studio. Pure Rust, GPUI.
+Fabric, and the spiritual successor to Azure Data Studio. It also connects to PostgreSQL, SQLite, DuckDB, and Kusto.
 
-**Status:** v0.1.0 released. Downloads and news at [cobaltsql.org](https://cobaltsql.org); installers on the
-[releases page](https://github.com/methodify/cobalt-sqlworks/releases). See `docs/product_design.md` for what it is,
-`docs/architecture.md` for how it's built, and `docs/alpha_notes.md` for what to try first.
+![A query with its results in Cobalt SQL Works](site/img/overview.webp)
+
+- **[Download](https://cobaltsql.org/#download)** for Windows, Linux, or macOS.
+- **[User guide](https://cobaltsql.org/docs/)**, from your first query to query plans and Fabric.
+- **[Changelog](CHANGELOG.md)**, with what each version brings.
+
+It is written in Rust with GPUI. `docs/product_design.md` says what it is for, and `docs/architecture.md` how it is built.
+The guide's pages are in `docs/guide`.
 
 ## Build
 

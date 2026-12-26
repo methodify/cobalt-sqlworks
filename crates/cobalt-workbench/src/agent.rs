@@ -6,6 +6,7 @@
 //! - `state` → tabs, connections, run states
 //! - `views {layout?: stacked|tabs|canvas, columns?, active?: <set>, set?, format?: {col: key|null}}` → the active tab's run: layout, and per result set its `-- cobalt` binding, chart, pivot and formats
 //! - `lineage_sample {rows}`: open a Fabric lineage report with these rows, without signing in (the check scripts)
+//! - `fabric_sample {account?, workspaces: [{name, sku?, region?, open?, items: [{name, type, folder?, pinned?}]}]}`: fill the Fabric panel with invented items, without signing in (the screenshots of the user guide)
 //! - `azure_stand_in {base, token}`: read Azure's subscriptions and servers from another address, without signing in (the check scripts)
 //! - `bacpac {action: export|import|start|stop|hide|show|state, profile?, database?, path?}`: export to a file or import one, without the file dialog; an import waits for `start`; `state` tells how far it is
 //! - `dacpac {action: extract|publish|state, profile?, database?, path?}`: open either dialog on a file, without the file dialog; `state` tells what the open one shows
@@ -103,6 +104,57 @@ pub trait Front {
     fn font_packs(&self) -> Vec<&'static str> {
         Vec::new()
     }
+}
+
+/// Fill the Fabric panel as a sign-in would, with what the caller made up.
+fn fabric_sample(f: &mut crate::fabric::FabricState, account: String, list: &[Value]) {
+    use cobalt_fabric::{Capacity, FabricItem, Folder, SqlItem, SqlItemKind, Workspace, WorkspaceKind};
+    let text = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+    *f = Default::default();
+    f.status = Some(crate::fabric::FabricStatus::Ready);
+    f.account = Some(cobalt_auth::EntraAccount { username: account, name: None, tenant_id: None, home_account_id: None });
+    f.loaded_once = true;
+    f.last_refresh = Some(std::time::Instant::now());
+    let mut workspaces = Vec::new();
+    for (n, w) in list.iter().enumerate() {
+        let (id, name) = (format!("ws-{n}"), text(w, "name").unwrap_or_default());
+        let capacity_id = text(w, "sku").map(|sku| {
+            let c = format!("cap-{n}");
+            f.capacities.insert(c.clone(), Capacity { id: c.clone(), display_name: format!("{name} capacity"), sku, region: text(w, "region").unwrap_or_default(), state: "Active".into() });
+            c
+        });
+        let (mut sql, mut notebooks, mut models, mut folders) = (Vec::new(), Vec::new(), Vec::new(), Vec::<Folder>::new());
+        for (i, item) in w.get("items").and_then(|i| i.as_array()).into_iter().flatten().enumerate() {
+            let (item_id, item_name, kind) = (format!("ws-{n}-{i}"), text(item, "name").unwrap_or_default(), text(item, "type").unwrap_or_default());
+            let folder_id = text(item, "folder").map(|folder| match folders.iter().find(|x| x.display_name == folder) {
+                Some(x) => x.id.clone(),
+                None => {
+                    let x = format!("ws-{n}-folder-{}", folders.len());
+                    f.expanded_folders.insert(x.clone());
+                    folders.push(Folder { id: x.clone(), display_name: folder, workspace_id: id.clone(), parent_folder_id: None });
+                    x
+                }
+            });
+            if item.get("pinned").and_then(|p| p.as_bool()).unwrap_or(false) {
+                f.pins.push(cobalt_store::FabricPin { workspace_id: id.clone(), item_id: item_id.clone(), item_kind: kind.clone(), display_name: item_name.clone(), workspace_name: name.clone(), position: f.pins.len() as i64 });
+            }
+            if let Some(kind) = SqlItemKind::parse(&kind) {
+                sql.push(SqlItem { id: item_id, workspace_id: id.clone(), display_name: item_name, description: String::new(), kind, folder_id });
+            } else {
+                let to = if kind == "SemanticModel" { &mut models } else { &mut notebooks };
+                to.push(FabricItem { id: item_id, workspace_id: id.clone(), display_name: item_name, description: String::new(), item_type: kind, folder_id });
+            }
+        }
+        f.items.insert(id.clone(), Loadable::Loaded(sql));
+        f.notebooks.insert(id.clone(), Loadable::Loaded(notebooks));
+        f.semantic_models.insert(id.clone(), Loadable::Loaded(models));
+        f.folders.insert(id.clone(), folders);
+        if w.get("open").and_then(|o| o.as_bool()).unwrap_or(false) {
+            f.expanded.insert(id.clone());
+        }
+        workspaces.push(Workspace { id, display_name: name, description: String::new(), kind: WorkspaceKind::Workspace, capacity_id, capacity_region: text(w, "region"), api_endpoint: None });
+    }
+    f.workspaces = Loadable::Loaded(workspaces);
 }
 
 /// Everything `state` (and the snapshot) reports: tabs, runs, layout, profiles, dialog, kernel.
@@ -504,6 +556,11 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
         }
         "azure_stand_in" => {
             wb.state.azure.stand_in = arg_str(args, "base").map(|b| (b, arg_str(args, "token").unwrap_or_default()));
+            ActionResult::ok()
+        }
+        "fabric_sample" => {
+            let Some(list) = args.and_then(|a| a.get("workspaces")).and_then(|w| w.as_array()) else { return ActionResult::BadArgs("workspaces: a list".into()) };
+            fabric_sample(&mut wb.state.fabric, arg_str(args, "account").unwrap_or_else(|| "alex@contoso.com".into()), list);
             ActionResult::ok()
         }
         "lineage_sample" => {
@@ -1585,9 +1642,8 @@ pub fn dispatch(wb: &mut Workbench, front: &mut dyn Front, verb: &str, args: Opt
                 // {action: top_values, col} → open the window, return the values
                 "top_values" => {
                     let col = arg_usize(args, "col").unwrap_or(0);
-                    let fmt = wb.state.formatter.clone();
                     let Some(v) = wb.state.tabs.get_mut(i).and_then(|t| t.run.as_mut()).and_then(|r| r.result_sets.get_mut(set)) else { return ActionResult::BadArgs("no result set".into()) };
-                    crate::results::filters::open_top_values(v, col, &fmt);
+                    crate::results::filters::open_top_values(v, col);
                     let tv = v.grid.top_values.as_ref().map(|t| json!({"values": t.values.values.iter().take(20).map(|(v, n)| json!([v, n])).collect::<Vec<_>>(), "distinct": t.values.distinct, "nulls": t.values.nulls, "scanned": t.values.scanned}));
                     wb.host.request_repaint();
                     ActionResult::with(&json!({"top_values": tv}))

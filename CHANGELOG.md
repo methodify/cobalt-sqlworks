@@ -1,13 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 — 2026-12-26
 
-- **Export and import bacpacs.** Right-click a database on SQL Server, Azure SQL, or SQL database in
-  Fabric, and choose **Export bacpac** for one file with its schema and its rows. To make a database
-  from such a file, right-click the server and choose **Import bacpac**. Microsoft's
-  SqlPackage imports Cobalt's files, and Cobalt imports SqlPackage's. You can hide the dialog and go on
-  working: the status bar shows how far it is. Cobalt says what a file leaves out, and what the server
-  refused. To hide the menu items, turn off **Settings > Advanced > Features > Bacpac export and import**.
+This release exports and imports bacpacs, connects to Azure Data Explorer, Fabric Eventhouses, and
+DuckDB servers, and lets a coding agent query the connections you allow. It finds the queries that cost
+the most, puts results and plans in windows of their own, and has a new
+[user guide](https://cobaltsql.org/docs/).
+
+### Coding agents
+
 - **Let a coding agent query through Cobalt.** An agent such as Claude Code can look at the tables of
   the connections you allow, run queries that only read, and get a plan with Cobalt's findings. It
   never sees a password, and can't open a sign-in prompt. This is off until you turn it on in
@@ -18,6 +19,26 @@
     runs only if you choose **Run**. The agent learns the rows affected or the error.
   - **See and stop it.** While an agent is connected, the status bar shows **Agent connected**. Click
     it for what the agent did, and for **Stop**. Its queries are in your history, under its name.
+
+### Bacpac and dacpac files
+
+- **Export and import bacpacs.** Right-click a database on SQL Server, Azure SQL, or SQL database in
+  Fabric, and choose **Export bacpac** for one file with its schema and its rows. To make a database
+  from such a file, right-click the server and choose **Import bacpac**. Microsoft's
+  SqlPackage imports Cobalt's files, and Cobalt imports SqlPackage's. You can hide the dialog and go on
+  working: the status bar shows how far it is. Cobalt says what a file leaves out, and what the server
+  refused. To hide the menu items, turn off **Settings > Advanced > Features > Bacpac export and import**.
+- **Large bacpac files open with far fewer reads.** Cobalt read a file with 40,000 parts in 160,000
+  small pieces, which could take minutes on a network drive or a scanned one. It now takes about 30.
+  While a file opens, the tab shows the step and the time so far, and **Stop connecting** gives up
+  the wait for any connection.
+- **Fixed: dacpacs from a database whose default filegroup is not `PRIMARY`.** Cobalt read their
+  tables and indexes as being on `PRIMARY`, so a publish could plan moves that weren't needed. A
+  package that Cobalt extracts now also says when an index is on `PRIMARY` and its table is not.
+  Publishing to such a database puts on `PRIMARY` what the package has there.
+
+### Connections
+
 - **Connect to Azure Data Explorer and Fabric Eventhouse, and write KQL.** Choose **Kusto** as the
   engine of a new connection and enter the cluster's address. For an Eventhouse, that is its **Query
   URI**. You browse tables, materialized views, external tables, and functions, and the editor colours
@@ -30,8 +51,6 @@
   - **Import data from file** loads a small file into a new or an existing table.
 
   To hide the engine, turn off **Settings > Advanced > Features > Kusto connections**.
-- **Split a chart by a column.** Choose a column under **Series**, and each of its values gets its own
-  line or bars.
 - **Connect to a DuckDB server.** Choose **DuckDB server (Quack)** as the engine of a new connection, and
   enter the server and its token. You browse and query a DuckDB that runs `quack_serve` as you do a
   DuckDB file. The tab keeps one session, so transactions and temporary tables work, and **Cancel**
@@ -44,15 +63,22 @@
   DuckDB 1.5 still opens the ones that Cobalt creates. DuckDB 2.0 changes some SQL: write
   `lambda x: x + 1` instead of `x -> x + 1`, `//` and `%` by zero are errors instead of `NULL`, and an
   error inside a transaction means that you have to roll it back.
-- **Put the results, a plan, the cell viewer, or a dashboard in its own window.** Choose **Pop out** in
-  the tools under the results, in the toolbar of a plan or a dashboard, or in the cell viewer, and move
-  the window to another monitor while you edit the query. A dashboard goes on refreshing there. The
-  results keep their chart, pivot, graph, filters, and find bar. A new run shows in the same window, and
-  the cell viewer follows the cell you select. Close the window, and the view is back where it was.
-  Cobalt remembers each window's place. To hide the buttons, turn off **Settings > Advanced > Features > Pop-out windows**.
-- **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and
-  opens a new issue in your browser with your note filled in. Paste the picture, then submit. Nothing
-  is public until you do. You need a GitHub account.
+- **Fixed: on Azure SQL, databases other than the one you connected to.** If a connection opened on one
+  database, such as `master`, then completion, the lists in the tree, and Query Store's **Open plan**
+  failed for the others, because Azure SQL doesn't reach from one database to another. Cobalt now
+  opens a session on the database that you use. The same goes for SQL database in Fabric.
+- **Fixed: LocalDB connects.** In 0.19.4, connecting to LocalDB failed with "No process is on the
+  other end of the pipe". LocalDB doesn't support encryption, and Cobalt now connects without it.
+  The connection stays on your computer.
+- **Fixed: the read-only guard's question was cut off.** The dialog now shows the whole sentence.
+- **Fixed: a failed import on PostgreSQL or DuckDB no longer blocks the tab.** The import's transaction
+  stayed open, so the tab's next queries failed.
+- **Fixed: an import no longer drops values that don't fit.** On SQL Server and DuckDB, and in an import
+  to a file or lakehouse, a value such as `ten` in an `int` column became NULL with no message. The import
+  now stops, names the column and the value, and leaves no rows. **Save as table** does the same.
+
+### Query Store and Fabric
+
 - **Find the queries that cost the most, and the ones that got slower.** In a database's menu, choose
   **Query Store**, then **Top queries** or **Regressed queries**. Each opens as a query you can edit.
   Right-click a row for **Open plan**, or **Compare plans** to see the plan from before beside the one
@@ -63,29 +89,46 @@
   workspace, how full the capacity was, and the 50 items that used the most. The figures come from
   the Fabric Capacity Metrics app, so you need access to it. If there is nothing to show, the tab
   says why. Microsoft doesn't support reading the app's data, so an update to the app can break this.
+
+### Results, charts, and dashboards
+
+- **Put the results, a plan, the cell viewer, or a dashboard in its own window.** Choose **Pop out** in
+  the tools under the results, in the toolbar of a plan or a dashboard, or in the cell viewer, and move
+  the window to another monitor while you edit the query. A dashboard goes on refreshing there. The
+  results keep their chart, pivot, graph, filters, and find bar. A new run shows in the same window, and
+  the cell viewer follows the cell you select. Close the window, and the view is back where it was.
+  Cobalt remembers each window's place. To hide the buttons, turn off **Settings > Advanced > Features > Pop-out windows**.
+- **Split a chart by a column.** Choose a column under **Series**, and each of its values gets its own
+  line or bars.
+- **Fixed: F5 on a dashboard refreshes its tiles.** It asked for a connection instead. The shortcuts also
+  work on a dashboard or Explore tab before you click in it.
+- **Fixed: assigning a variable no longer counts as a row affected.** On SQL Server, `SET @i += 1` and
+  `SELECT @i = 5` added "(1 row affected)" to **Messages** and to the total in the status bar.
+- **Fixed: filters on a column with a number format.** On a column shown as currency, for example, the
+  funnel, **Filter to this value**, and **Top values** matched no rows. They now list and compare the
+  values themselves.
+- **Edit Data says no on a Fabric warehouse.** A warehouse doesn't enforce its keys, so one change could
+  have reached more than one row.
+
+### Help
+
+- **A user guide, with pictures.** [cobaltsql.org/docs](https://cobaltsql.org/docs/) explains what Cobalt
+  does and how to use it, from your first query to query plans, Fabric, and Spark. You can search it.
+  Choose **Help > Documentation** to open it. The website has a new look too.
 - **Collect diagnostics that you can share.** When something is slow or fails, choose **Help >
   Collect Diagnostics**, then **Start**, and do the slow thing. The report says which step took the
   time. It has counts, sizes, times, and error numbers, and no names, paths, queries, values, or
   accounts. Cobalt doesn't send it anywhere: you save or copy it.
-- **Large bacpac files open with far fewer reads.** Cobalt read a file with 40,000 parts in 160,000
-  small pieces, which could take minutes on a network drive or a scanned one. It now takes about 30.
-  While a file opens, the tab shows the step and the time so far, and **Stop connecting** gives up
-  the wait for any connection.
-- **Fixed: F5 on a dashboard refreshes its tiles.** It asked for a connection instead. The shortcuts also
-  work on a dashboard or Explore tab before you click in it.
-- **Fixed: on Azure SQL, databases other than the one you connected to.** If a connection opened on one
-  database, such as `master`, then completion, the lists in the tree, and Query Store's **Open plan**
-  failed for the others, because Azure SQL doesn't reach from one database to another. Cobalt now
-  opens a session on the database that you use. The same goes for SQL database in Fabric.
-- **Fixed: LocalDB connects.** In 0.19.4, connecting to LocalDB failed with "No process is on the
-  other end of the pipe". LocalDB doesn't support encryption, and Cobalt now connects without it.
-  The connection stays on your computer.
-- **Fixed: assigning a variable no longer counts as a row affected.** On SQL Server, `SET @i += 1` and
-  `SELECT @i = 5` added "(1 row affected)" to **Messages** and to the total in the status bar.
-- **Fixed: dacpacs from a database whose default filegroup is not `PRIMARY`.** Cobalt read their
-  tables and indexes as being on `PRIMARY`, so a publish could plan moves that weren't needed. A
-  package that Cobalt extracts now also says when an index is on `PRIMARY` and its table is not.
-  Publishing to such a database puts on `PRIMARY` what the package has there.
+- **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and
+  opens a new issue in your browser with your note filled in. Paste the picture, then submit. Nothing
+  is public until you do. You need a GitHub account.
+- **Fixed: labels that were wrong or cut off.** **New Notebook** showed **Ctrl+Shift+N**, which opens a new
+  connection; it has no shortcut unless you give it one. **Cancel** showed **Alt+Break** and is **Alt+C**.
+  In the command palette, plan commands no longer say "Plan" twice. In the import dialog, **Append to
+  existing table** is no longer cut off.
+- **Fixed: opening files from the command line.** `cobalt report.sql -S sales-dev` opens the file on that
+  connection; it opened in a tab without one. A file without its full path now opens when Cobalt is
+  already running.
 
 ## 0.19.4 — 2026-12-23
 

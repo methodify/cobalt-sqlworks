@@ -1425,7 +1425,7 @@ impl CobaltView {
             .gap_2()
             .text_color(theme.muted_foreground)
             .child(div().text_lg().child(cobalt_core::APP_NAME))
-            .child(div().text_sm().child("Ctrl+N new query · Ctrl+Shift+N new notebook · Ctrl+Shift+P commands"))
+            .child(div().text_sm().child("Ctrl+N new query · Ctrl+Shift+N new connection · Ctrl+Shift+P commands"))
             .child(Button::new("welcome-new").small().primary().label("New query").on_click(cx.listener(|v, _, window, cx| v.command(Command::NewQuery, window, cx))))
             .into_any_element()
     }
@@ -1614,7 +1614,7 @@ impl CobaltView {
         let mut bar = h_flex().id("editor-toolbar").relative().flex_wrap().gap_1().px_2().py_0p5().min_h(px(34.)).border_b_1().border_color(theme.border);
         bar = bar
             .child(self.tool("run", ph::PLAY, "Run", format!("Run (F5) · current statement: {}", key(Command::RunCurrentStatement)), !running, Command::RunQuery, cx))
-            .child(self.tool("cancel", ph::STOP, "Cancel", "Cancel (Alt+Break)", running, Command::CancelQuery, cx))
+            .child(self.tool("cancel", ph::STOP, "Cancel", format!("Cancel ({})", key(Command::CancelQuery)), running, Command::CancelQuery, cx))
             .child(self.tool("run-to-file", ph::EXPORT, "Run to file", format!("Run the query straight into a file or lakehouse, without filling the grid ({})", key(Command::RunToFile)), !running, Command::RunToFile, cx))
             .child(div().w(px(1.)).h(px(18.)).bg(theme.border));
         if matches!(self.wb.state.tabs[i].conn, ConnState::Connecting) {

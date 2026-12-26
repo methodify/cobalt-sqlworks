@@ -226,10 +226,10 @@ pub trait Connection: Send {
 }
 
 /// Cast every column to the Arrow type the target SQL type expects. A value that doesn't fit its
-/// type is an error when `strict`, and NULL otherwise.
-pub(crate) fn cast_batch(batch: &RecordBatch, columns: &[ColumnInfo], strict: bool) -> Result<RecordBatch> {
+/// type is an error, never a silent NULL.
+pub(crate) fn cast_batch(batch: &RecordBatch, columns: &[ColumnInfo]) -> Result<RecordBatch> {
     use arrow::datatypes::DataType;
-    let options = arrow::compute::CastOptions { safe: !strict, ..Default::default() };
+    let options = arrow::compute::CastOptions { safe: false, ..Default::default() };
     let mut arrays = Vec::with_capacity(columns.len());
     for (i, col) in columns.iter().enumerate() {
         let src = batch.column(i);
@@ -305,6 +305,17 @@ pub fn is_showplan_result(columns: &[ColumnInfo]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn values_that_do_not_fit_are_errors() {
+        use arrow::array::{Array, ArrayRef, Int32Array, StringArray};
+        let batch = |v: Vec<Option<&str>>| RecordBatch::try_from_iter_with_nullable([("qty", std::sync::Arc::new(StringArray::from(v)) as ArrayRef, true)]).unwrap();
+        let cols = [ColumnInfo::new("qty", cobalt_core::SqlType::Int, true, 0)];
+        let ok = cast_batch(&batch(vec![Some("10"), None]), &cols).unwrap();
+        let qty = ok.column(0).as_any().downcast_ref::<Int32Array>().unwrap();
+        assert!(qty.value(0) == 10 && qty.is_null(1));
+        let e = cast_batch(&batch(vec![Some("10"), Some("ten")]), &cols).unwrap_err().to_string();
+        assert!(e.contains("qty") && e.contains("ten"), "{e}");
+    }
     #[test]
     fn go_splitting() {
         let b = split_batches("select 1\nGO\nselect 2\ngo 2\n\nselect 3");

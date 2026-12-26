@@ -1,0 +1,100 @@
+<main id="main">
+<section class="hero">
+<div>
+<h1>Everyday SQL work, in one fast app</h1>
+<p class="big">Cobalt SQL Works is a desktop client for SQL Server, Azure SQL, and Microsoft Fabric. It opens fast, stays out of your way, and does the work you used Azure Data Studio for.</p>
+<a class="get" id="dl-main" href="https://github.com/methodify/cobalt-sqlworks/releases/latest">Download Cobalt</a> <a href="/docs/start/">Read the guide</a>
+<p class="after" id="dl-version">Free and open source, for Windows and Linux.</p>
+</div>
+<ul class="wall" role="list">
+<li><a href="/docs/connections/">{tile:connect}<span>Connections</span></a></li>
+<li><a href="/docs/editor/">{tile:query}<span>Editor</span></a></li>
+<li><a href="/docs/results/">{tile:grid}<span>Results</span></a></li>
+<li><a href="/docs/charts/">{tile:chart}<span>Charts</span></a></li>
+<li><a href="/docs/sign-in/">{tile:key}<span>Signing in</span></a></li>
+<li><a href="/docs/export/">{tile:export}<span>Export</span></a></li>
+<li><a href="/docs/plans/">{tile:plan}<span>Query plans</span></a></li>
+<li><a href="/docs/start/">{tile:start}<span>First query</span></a></li>
+<li><a href="/docs/history/">{tile:history}<span>History</span></a></li>
+<li><a href="/docs/fabric/">{tile:fabric}<span>Fabric</span></a></li>
+<li><a href="/docs/local-queries/">{tile:local}<span>Local files</span></a></li>
+<li><a href="/docs/notebooks/">{tile:notebook}<span>Notebooks</span></a></li>
+<li><a href="/docs/spark/">{tile:spark}<span>Spark</span></a></li>
+<li><a href="/docs/dashboards/">{tile:dial}<span>Dashboards</span></a></li>
+<li><a href="/docs/agents/">{tile:agent}<span>Coding agents</span></a></li>
+<li><a href="/docs/dacpac-bacpac/">{tile:package}<span>Dacpac, bacpac</span></a></li>
+<li><a href="/docs/other-databases/">{tile:world}<span>Other databases</span></a></li>
+<li><a href="/docs/edit-data/">{tile:edit}<span>Edit data</span></a></li>
+<li><a href="/docs/troubleshooting/">{tile:help}<span>Help</span></a></li>
+<li><a href="/docs/settings/">{tile:settings}<span>Settings</span></a></li>
+</ul>
+</section>
+
+<section class="band first" aria-label="Cobalt SQL Works">
+<div class="day">{img:home-light.webp|The Cobalt window: servers in colored groups on the left, a query with six joins, and its result as a bar chart of sales and margin by territory|Your servers, a query, and its result as a chart. The first line of the query is what brings the chart back on every run.}</div>
+<div class="night">{img:home-dark.webp|The same window in the Cobalt Dark theme|Your servers, a query, and its result as a chart, in the dark theme.}</div>
+</section>
+
+<section class="band">
+<h2>A query that remembers how you look at it</h2>
+<p>One comment above a statement turns its result into a chart, a pivot, or a formatted table, and Cobalt updates the comment when you change the view. Run the file next month, or send it to a colleague, and it opens the same way. Every other tool sees a comment. <a href="/docs/view-directives/">How view directives work</a></p>
+{img:view-directives.webp|A script with four statements, each with a comment that names its view, beside a canvas with a line chart, a donut, a histogram, and a table|Four statements, four views, and one line that puts them on a canvas.}
+</section>
+
+<section class="band pair">
+<div class="words">
+<h2>See why a query is slow</h2>
+<p>An execution plan opens with its findings first: the scan that reads too much, the estimate that is wrong, the index that is missing. Put two plans side by side, and the differences are in a list.</p>
+<ul>
+<li><a href="/docs/plans/">Plans, findings, and comparison</a></li>
+<li><a href="/docs/query-store/">Top and regressed queries from Query Store</a></li>
+</ul>
+</div>
+{img:plan-compare.webp|Two execution plans side by side, over a table that compares their cost, rows, time, and memory}
+</section>
+
+<section class="band pair flip">
+{img:complete-join.webp|A list of joins offered after the word JOIN, each with its ON clause}
+<div class="words">
+<h2>Joins, written for you</h2>
+<p>After <code>JOIN</code>, Cobalt offers the tables that a foreign key connects, with the <code>ON</code> clause filled in. It suggests columns by the tables in the statement, and values from the column you compare with.</p>
+<ul>
+<li><a href="/docs/completion/">Completion and snippets</a></li>
+<li><a href="/docs/editor/">Many cursors, splits, and tabs</a></li>
+</ul>
+</div>
+</section>
+
+<section class="band">
+<h2>One window for the databases you meet</h2>
+<div class="scroll"><table>
+<thead><tr><th>Database</th><th>What you can do</th></tr></thead>
+<tbody>
+<tr><th scope="row">SQL Server and Azure SQL</th><td>Query, browse, edit rows, read plans, bulk load, and publish a <a href="/docs/dacpac-bacpac/">dacpac or bacpac</a></td></tr>
+<tr><th scope="row">Microsoft Fabric</th><td>Browse <a href="/docs/fabric/">workspaces</a>, query warehouses and lakehouses, open notebooks, and see what depends on what</td></tr>
+<tr><th scope="row">Eventhouse and Azure Data Explorer</th><td>Write <a href="/docs/eventhouse/">KQL</a> with completion, and draw what <code>render</code> asks for</td></tr>
+<tr><th scope="row">Power BI and Analysis Services</th><td>Run DAX, or build a pivot over a <a href="/docs/semantic-models/">semantic model</a></td></tr>
+<tr><th scope="row">PostgreSQL, SQLite, and DuckDB</th><td><a href="/docs/other-databases/">Connect</a> to a server, or open a file</td></tr>
+<tr><th scope="row">CSV, Parquet, JSON, and Delta</th><td><a href="/docs/local-queries/">Query files</a> where they are, and join them with a result you already have</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="solid"><div class="band">
+{tile:shield}
+<div>
+<h2>Your queries stay with you</h2>
+<p>Cobalt has no telemetry and no account of its own. Passwords go to your operating system's keychain, if it has one. When it starts, it asks GitHub whether a newer version exists, and you can turn that off. <a href="/docs/privacy/">What Cobalt stores, and where</a></p>
+</div>
+</div></section>
+
+<section class="band" id="download">
+<h2>Download</h2>
+<p id="dl-note">Installers and archives are on the releases page.</p>
+<div class="scroll"><table id="downloads"><tbody>
+<tr><th scope="row">Windows</th><td><a href="https://github.com/methodify/cobalt-sqlworks/releases/latest">Installer or portable zip</a></td><td></td></tr>
+<tr><th scope="row">Linux</th><td><a href="https://github.com/methodify/cobalt-sqlworks/releases/latest">Debian package, AppImage, or tarball</a></td><td></td></tr>
+<tr><th scope="row">macOS</th><td><a href="https://github.com/methodify/cobalt-sqlworks/releases/latest">Disk image for Apple silicon, not notarized</a></td><td></td></tr>
+</tbody></table></div>
+<p>The Windows installer needs no administrator rights. To see how to start Cobalt the first time on each system, read <a href="/docs/install/">Install and update</a>. If you used Azure Data Studio, <a href="/docs/azure-data-studio/">bring your connections along</a>.</p>
+</section>
+</main>

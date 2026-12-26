@@ -60,7 +60,7 @@ pub fn claim(args: Vec<String>) -> Claim {
     };
     // a running instance answers: hand the command line over
     if let Ok(mut s) = Stream::connect(name.clone()) {
-        let line = serde_json::to_string(&args).unwrap_or_else(|_| "[]".into());
+        let line = serde_json::to_string(&crate::ops::LaunchArgs::absolute(args.clone())).unwrap_or_else(|_| "[]".into());
         if s.write_all(line.as_bytes()).and_then(|_| s.write_all(b"\n")).and_then(|_| s.flush()).is_ok() {
             let mut ack = String::new();
             let _ = BufReader::new(s).read_line(&mut ack);

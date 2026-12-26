@@ -501,7 +501,7 @@ impl Connection for DuckDbConnection {
             std::iter::from_fn(move || rx.recv().ok()).map(move |b| {
                 let b = b.map_err(|e| arrow::error::ArrowError::ExternalError(e.into()))?;
                 c2.fetch_add(b.num_rows() as u64, std::sync::atomic::Ordering::Relaxed);
-                cobalt_duckdb::conform(b, &s2).map_err(|e| arrow::error::ArrowError::ExternalError(e.into()))
+                cobalt_duckdb::conform_strict(b, &s2).map_err(|e| arrow::error::ArrowError::ExternalError(e.into()))
             }),
             schema,
         );

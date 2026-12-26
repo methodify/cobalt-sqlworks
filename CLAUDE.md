@@ -13,7 +13,7 @@ and light — not SSMS, not a VS Code extension.
 Fabric Warehouse and SQL database in Fabric (Entra sign-in, routing redirects, TRACEID — see
 `vendor/tiberius-ng/COBALT-PATCH.md`), and builds for Linux in Docker. Design corpus in `docs/` — start with `docs/reading_guide.md`; the spec is
 `docs/product_design.md`, the build shape is `docs/architecture.md`, decisions in `docs/decisions/`,
-founder-facing test notes in `docs/alpha_notes.md`.
+the user guide in `docs/guide/` (cobaltsql.org/docs).
 
 ## Workspace map
 
@@ -39,9 +39,11 @@ vendor/egui-phosphor    egui-phosphor 0.14 (D012); no crate depends on it any mo
 vendor/gpui_platform_web gpui's web platform crate with its unicode-properties pin relaxed (COBALT-PATCH.md)
 assets/world.bin        outlines under the map view (scripts/make-world.py, from Natural Earth)
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)
-site/                   GitHub Pages homepage (static; lists the latest release via the GitHub API)
+site/                   cobaltsql.org: styles, script, fonts, pictures; index.html and docs/ are built, not checked in
+docs/guide/             the user guide (Markdown, one page per topic; nav.txt has the order; _home.html is the homepage)
+scripts/docs/           build.py builds the site and stops on a broken link, picture, or shortcut; demo.py and shots.py take the pictures
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)
-scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/dacpac/bacpac/transfer/agents/kusto/quack/querystore/popout/popresults/popdash.sh (checks on a test copy)
+scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/imports/dacpac/bacpac/transfer/agents/kusto/quack/querystore/popout/popresults/popdash.sh (checks on a test copy)
 tests/seed.sql          test database for the Docker SQL Server
 tests/seed_postgres.sql test database for the Docker PostgreSQL
 ```
@@ -86,6 +88,9 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
 - Linux: `docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target-linux rust:1.100-bookworm
   bash -c "apt-get update && apt-get install -y pkg-config libssl-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
   libx11-dev libxcb1-dev libgl1-mesa-dev libfontconfig1-dev libdbus-1-dev cmake clang && cargo build --release -p cobalt-gpui"`.
+- User guide: `pip install markdown pygments pillow`, then `python scripts/docs/build.py --serve`. After a change to the interface,
+  change the page too; `scripts/docs/demo.py` makes the demo databases and `scripts/docs/shots.py <set>` retakes its pictures
+  (`demo.py remove` cleans up). Only demo data in pictures. Pages follow the house writing style.
 - Windows rendering: GPUI draws with Direct3D 11, so no Mesa software-rendering DLL ships any more.
 - Lockfile pin: `buoyant_kernel_derive` must stay at 1.1.0 (1.2.0 breaks the delta kernel build). Never run
   `cargo generate-lockfile`; after any `cargo update`, re-pin with

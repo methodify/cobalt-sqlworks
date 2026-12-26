@@ -1,12 +1,12 @@
 name: Pages
 
-# Publishes the static site in `site/` to GitHub Pages.
+# Builds cobaltsql.org from `docs/guide` and `site/` (scripts/docs/build.py) and publishes it to GitHub Pages.
 # Repo settings → Pages → "Build and deployment" source must be "GitHub Actions".
 
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "docs/guide/**", "scripts/docs/**", "crates/cobalt-workbench/src/commands.rs", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,13 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build the guide
+        run: |
+          pip install markdown==3.11.5 pygments==2.21.1 pillow==13.0.0
+          python scripts/docs/build.py
       - uses: actions/configure-pages@v5
         with:
           enablement: true

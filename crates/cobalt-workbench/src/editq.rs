@@ -129,6 +129,10 @@ pub fn begin(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) -> Result<(
     if p.engine == cobalt_core::EngineFamily::Quack {
         return Err("Edit Data doesn't work on a DuckDB server yet. Write an UPDATE instead.".into());
     }
+    // their keys aren't enforced, so a save could change more rows than the one in the grid
+    if matches!(&t.conn, crate::state::ConnState::Connected { engine, .. } if matches!(engine.kind, cobalt_core::EngineKind::FabricWarehouse | cobalt_core::EngineKind::SynapseDedicated)) {
+        return Err("A warehouse doesn't enforce its keys, so Cobalt can't be sure to change only the row you edit. Write an UPDATE instead.".into());
+    }
     let path = std::path::PathBuf::from(&p.server);
     let Some(run) = t.run.as_ref() else { return Err("Run a SELECT over one table first.".into()) };
     if run.is_live() {

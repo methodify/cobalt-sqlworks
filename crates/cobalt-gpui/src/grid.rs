@@ -621,9 +621,8 @@ pub fn apply(v: &mut CobaltView, idx: usize, set: usize, cmds: Vec<GridCmd>, _se
                 ResultsAction::OpenViewer { set, row, col }
             }
             GridCmd::Funnel { col } => {
-                let fmt = results::view_fmt(v, idx, set);
                 let Some(view) = results::view_mut(v, idx, set) else { return };
-                open_filter_popup(view, col, &fmt);
+                open_filter_popup(view, col);
                 cx.notify();
                 continue;
             }
@@ -634,8 +633,9 @@ pub fn apply(v: &mut CobaltView, idx: usize, set: usize, cmds: Vec<GridCmd>, _se
 
 /// The funnel's popup: the column's distinct values (checked unless an `In` filter leaves them out).
 // TODO(shared): the egui grid builds the popup the same way in `grid::show`.
-fn open_filter_popup(view: &mut cobalt_workbench::state::ResultSetView, col: usize, fmt: &CellFormatter) {
-    let (values, truncated) = view.rs.distinct_values(col, 2000, fmt);
+/// The values are the text that a filter compares, without the column's number format.
+fn open_filter_popup(view: &mut cobalt_workbench::state::ResultSetView, col: usize) {
+    let (values, truncated) = view.rs.distinct_values(col, 2000, &CellFormatter::default());
     let checked = match view.grid.view.filters.iter().find(|f| f.column == col) {
         Some(ColumnFilter { op: FilterOp::In(set), .. }) => values.iter().filter(|(v, _)| set.contains(&**v)).map(|(v, _)| v.clone()).collect(),
         _ => values.iter().map(|(v, _)| v.clone()).collect(),

@@ -209,7 +209,7 @@ pub fn write_table(root: &Path, path: &Path, table: &str, mode: WriteMode, colum
         batches.map(move |b| {
             let b = b.map_err(|e| ArrowError::ExternalError(e.into()))?;
             c2.fetch_add(b.num_rows() as u64, std::sync::atomic::Ordering::Relaxed);
-            conform(b, &s2).map_err(|e| ArrowError::ExternalError(e.into()))
+            conform_strict(b, &s2).map_err(|e| ArrowError::ExternalError(e.into()))
         }),
         schema,
     );
@@ -243,7 +243,18 @@ pub fn write_table(root: &Path, path: &Path, table: &str, mode: WriteMode, colum
 }
 
 /// A batch with the columns renamed and cast to `schema`'s types (what the Arrow view declares).
+/// A value that doesn't fit its type becomes NULL.
 pub fn conform(batch: RecordBatch, schema: &SchemaRef) -> std::result::Result<RecordBatch, String> {
+    conform_with(batch, schema, true)
+}
+
+/// [`conform`] for rows on their way into a table: a value that doesn't fit its type is an error.
+pub fn conform_strict(batch: RecordBatch, schema: &SchemaRef) -> std::result::Result<RecordBatch, String> {
+    conform_with(batch, schema, false)
+}
+
+fn conform_with(batch: RecordBatch, schema: &SchemaRef, safe: bool) -> std::result::Result<RecordBatch, String> {
+    let options = arrow::compute::CastOptions { safe, ..Default::default() };
     let cols: std::result::Result<Vec<_>, String> = batch
         .columns()
         .iter()
@@ -252,7 +263,7 @@ pub fn conform(batch: RecordBatch, schema: &SchemaRef) -> std::result::Result<Re
             if c.data_type() == f.data_type() {
                 Ok(Arc::clone(c))
             } else {
-                match arrow::compute::cast(c, f.data_type()) {
+                match arrow::compute::cast_with_options(c, f.data_type(), &options) {
                     Ok(a) => Ok(a),
                     Err(_) if matches!(f.data_type(), DataType::Utf8 | DataType::LargeUtf8) => Ok(to_text(c, f.data_type())),
                     Err(e) => Err(format!("{}: {e}", f.name())),
