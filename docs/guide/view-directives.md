@@ -18,7 +18,9 @@ Run the script, and the result opens as that chart. Send the file to a colleague
 
 ## Let Cobalt write them
 
-Cobalt doesn't add comments to a script that has none. To start, type one line yourself, such as `-- cobalt chart bar`, and run the script. From then on, when you change a chart, pivot, or format with the mouse, Cobalt writes the change above the statement. This goes for every statement in the script. If you don't want a change, press **Ctrl+Z**.
+Run a query, and turn on a chart or a pivot, or change a format. Cobalt adds the comment above the statement, and keeps it up to date as you change the view. If you close the chart, its line goes away. To take a change out of the script, press **Ctrl+Z**.
+
+To have Cobalt change only scripts that already have such a line, turn off **Settings > Editor > Also in a script that has no -- cobalt lines yet**. You can then start a script by typing `-- cobalt chart bar` above a statement and running it.
 
 If you changed the text since the last run, Cobalt waits for the next run before it writes.
 
@@ -71,6 +73,6 @@ In [KQL](eventhouse), the lines start with `// cobalt`.
 
 ## Turn them off
 
-**Settings > Editor** has two switches: **Apply -- cobalt view directives when a script runs**, and **Write view changes back into the script**.
+**Settings > Editor** has three switches: **Apply -- cobalt view directives when a script runs**, **Write view changes back into the script**, and **Also in a script that has no -- cobalt lines yet**.
 
 Cobalt reads these lines in query tabs on a connection. It doesn't read them in local query, notebook, DAX, and Spark tabs.

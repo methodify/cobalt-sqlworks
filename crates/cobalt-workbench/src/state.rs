@@ -828,6 +828,9 @@ pub struct EditorState {
     /// The full cursor set (multi-cursor) and the undo stack; owned by the editor widget.
     pub cursors: crate::editor_core::Cursors,
     pub undo: crate::editor_core::UndoStack,
+    /// The text changed from outside the editor, and the change is one undo step there (a view
+    /// written into the script). Without it, a new text replaces the undo history.
+    pub undoable: bool,
     /// An expanded snippet whose placeholders Tab cycles through.
     pub snippet: Option<crate::editor_core::SnippetSession>,
     /// Tab stops (absolute byte ranges in the text after the pending Replace) of a snippet just accepted.

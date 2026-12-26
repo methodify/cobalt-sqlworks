@@ -2438,7 +2438,9 @@ fn run_views(t: &EditorTab, mode: RunMode, editor: &cobalt_core::settings::Edito
     let comments = editor.view_directives_apply;
     let render = t.syntax() == Syntax::Kql && editor.kql_render && t.text.contains("render");
     // a chart that `render` drew can be changed, and the change is written as a comment
-    if t.syntax() == Syntax::Dax || !((comments && t.text.contains("cobalt")) || render) {
+    // with no line in the script yet, the first view change adds one
+    let add = editor.view_directives_write && editor.view_directives_add && t.text.len() <= VIEWS_ADD_MAX;
+    if t.syntax() == Syntax::Dax || t.explore.is_some() || !((comments && (add || t.text.contains("cobalt"))) || render) {
         return None;
     }
     let (start, end) = run_range(t, mode)?;
@@ -2447,6 +2449,9 @@ fn run_views(t: &EditorTab, mode: RunMode, editor: &cobalt_core::settings::Edito
     views.retain(comments, render);
     Some((Arc::new(views), base, end))
 }
+
+/// A longer script is a data load more than a query: it gets no first `-- cobalt` line.
+const VIEWS_ADD_MAX: usize = 1 << 20;
 
 /// How long a view change waits before it is written into the script.
 const VIEWS_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -2460,7 +2465,7 @@ pub fn write_views(state: &mut AppState, cx: &Ctx) {
         return;
     }
     let Some(t) = state.active_tab.and_then(|i| state.tabs.get_mut(i)) else { return };
-    if t.notebook.is_some() || t.spark.is_some() || t.tabular.is_some() || t.local.is_some() {
+    if t.notebook.is_some() || t.spark.is_some() || t.tabular.is_some() || t.local.is_some() || t.explore.is_some() {
         return;
     }
     let dialect = t.syntax().dialect();
@@ -2507,13 +2512,36 @@ pub fn write_views(state: &mut AppState, cx: &Ctx) {
         }
         None => r.layout_written = r.layout,
     }
-    let Some(edit) = edit else { return };
+    let Some(mut edit) = edit else { return };
+    let has_lines = |v: &cobalt_sql::directives::ScriptViews| v.layout.is_some() || v.statements.iter().flat_map(|s| &s.directives).any(|d| !matches!(d.verb, cobalt_sql::directives::Verb::Render(_)));
+    let whole_script = scan(&t.text, dialect);
+    if let Some((_, _, stmt, _, _)) = &change {
+        let s = &views.statements[*stmt];
+        // a selected part of a statement (a subquery) has no place for a line that a run would read
+        if s.directives.is_empty() && whole_script.statement_at(base + s.range.0).is_none() {
+            return;
+        }
+    }
+    // a selection that starts within a line: the comment gets a line of its own
+    let line_start = t.text[..base].rfind('\n').map_or(0, |p| p + 1);
+    if edit.range == (0, 0) && !t.text[line_start..base].trim().is_empty() {
+        edit.text.insert(0, '\n');
+    }
+    if !has_lines(&whole_script) {
+        // the first time Cobalt ever does this, say what the new line is
+        const KV_TOLD: &str = "told.view_line";
+        if cx.store.get_kv::<bool>(KV_TOLD).ok().flatten() != Some(true) {
+            let _ = cx.store.set_kv(KV_TOLD, &true);
+            let undo = if cfg!(target_os = "macos") { "Cmd+Z" } else { "Ctrl+Z" };
+            cx.toast(ToastKind::Info, format!("Cobalt added a comment to the script, so this view comes back when you run it. {undo} removes it. To stop this, go to Settings > Editor."));
+        }
+    }
     let (start, stop) = (base + edit.range.0, base + edit.range.1);
     let delta = edit.text.len() as isize - (stop - start) as isize;
     // the caret stays on the same text
     let caret = char_to_byte(&t.text, t.editor.cursors.primary().head);
     let caret = if caret >= stop { (caret as isize + delta) as usize } else if caret > start { start } else { caret };
-    t.editor.undo.record(crate::editor_core::EditKind::Other, &t.text, &t.editor.cursors);
+    t.editor.undoable = true;
     t.text.replace_range(start..stop, &edit.text);
     let c = crate::editor_text::byte_to_char(&t.text, caret);
     t.editor.cursors.set_single(crate::editor_core::Sel::cursor(c));

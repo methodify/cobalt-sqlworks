@@ -722,6 +722,7 @@ impl P<'_, '_> {
         let indent = self.num("format-indent", "indent", 50., |s| &mut s.editor.format_indent);
         let blanks = self.num("format-blank-lines", "blank lines between statements", 50., |s| &mut s.editor.format_blank_lines);
         let apply = self.d.editor.view_directives_apply;
+        let write = apply && self.d.editor.view_directives_write;
         let values = self.d.editor.completion_values;
         v_flex()
             .gap_2()
@@ -740,6 +741,7 @@ impl P<'_, '_> {
             .child(self.check("parameter-strip", "Ask for parameter values before running", |s| &mut s.editor.parameter_strip).tooltip("When the script uses @name (T-SQL, not declared in its batch), :name or ? placeholders, a strip above the editor takes a value for each. On run, T-SQL gets a DECLARE on the batch's first line; other engines get the value in place. Empty means NULL."))
             .child(self.check("directives-apply", "Apply -- cobalt view directives when a script runs", |s| &mut s.editor.view_directives_apply).tooltip("A comment such as -- cobalt chart bar x=Region y=Sales above a statement charts its result; pivot, format and layout lines work the same way."))
             .child(div().pl_4().child(self.check("directives-write", "Write view changes back into the script", |s| &mut s.editor.view_directives_write).disabled(!apply).tooltip("When you change a result's chart, pivot, formats or the layout, the -- cobalt lines above the statement are rewritten (Ctrl+Z undoes it). Never in notebooks, dashboards, DAX or Spark tabs.")))
+            .child(div().pl_8().child(self.check("directives-add", "Also in a script that has no -- cobalt lines yet", |s| &mut s.editor.view_directives_add).disabled(!write).tooltip("Your first chart, pivot, format or layout change adds a comment above the statement, so the view comes back when you run the script again. Off: Cobalt changes only scripts that have a -- cobalt line.")))
             .child(self.check("kql-render", "Draw the chart that KQL's render asks for", |s| &mut s.editor.kql_render).tooltip("A Kusto query that ends in render timechart, barchart and so on opens as that chart. Close the chart to see the rows."))
             .child(self.row("Format document:").child(self.check("format-upper", "Uppercase keywords", |s| &mut s.editor.format_uppercase_keywords)).child(div().child("indent")).child(indent).child(div().child("blank lines between statements")).child(blanks))
             .child(self.muted("Your own snippets: edit snippets.toml next to settings.toml (see the template there); it is reloaded automatically. Tab walks the placeholders."))

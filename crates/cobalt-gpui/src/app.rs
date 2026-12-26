@@ -120,13 +120,18 @@ fn selections_of(text: &str, c: &cobalt_workbench::editor_core::Cursors) -> Vec<
 /// Turn an editor's text from `old` into `text` as one undoable replacement of the span that
 /// changed, and set its cursors.
 pub(crate) fn put_edit(e: &mut EditorState, old: &str, text: &str, cursors: &cobalt_workbench::editor_core::Cursors, window: &mut Window, cx: &mut Context<EditorState>) {
+    change_text(e, old, text, cursors, window, cx);
+    e.focus(window, cx);
+}
+
+/// [`put_edit`] for a change that didn't start in the editor: the focus stays where it is.
+fn change_text(e: &mut EditorState, old: &str, text: &str, cursors: &cobalt_workbench::editor_core::Cursors, window: &mut Window, cx: &mut Context<EditorState>) {
     if text != old {
         let (pre, suf) = changed_span(old, text);
         e.set_selected_range(pre..old.len() - suf, cx);
         e.replace(text[pre..text.len() - suf].to_string(), window, cx);
     }
     e.set_selections(selections_of(text, cursors), cx);
-    e.focus(window, cx);
 }
 
 /// The bytes `old` and `new` share at the start and at the end (on char boundaries, not
@@ -532,7 +537,8 @@ impl CobaltView {
         let fmt = self.wb.state.formatter.clone();
         let editor_settings = self.wb.settings.editor.clone();
         let mut fresh: Vec<TabId> = Vec::new();
-        for t in self.wb.state.tabs.iter() {
+        for t in self.wb.state.tabs.iter_mut() {
+            let undoable = std::mem::take(&mut t.editor.undoable);
             let ui = self.tabs.entry(t.id).or_insert_with(|| {
                 fresh.push(t.id);
                 let text = t.text.clone();
@@ -546,7 +552,15 @@ impl CobaltView {
             if t.text != ui.synced {
                 ui.synced = t.text.clone();
                 let text = t.text.clone();
-                ui.editor.update(cx, |e, cx| e.set_value(text, window, cx));
+                let cursors = &t.editor.cursors;
+                ui.editor.update(cx, |e, cx| {
+                    if undoable {
+                        let old = e.value().to_string();
+                        change_text(e, &old, &text, cursors, window, cx);
+                    } else {
+                        e.set_value(text, window, cx);
+                    }
+                });
             }
             ui.shown = t.run.as_ref().and_then(shown_set);
             let set = t.run.as_ref().zip(ui.shown).map(|(r, i)| &r.result_sets[i]);

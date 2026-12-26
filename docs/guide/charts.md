@@ -4,7 +4,7 @@ summary: Turn a result into a chart, a pivot table, a map, or a graph, without a
 
 ---
 
-The tools under a result change how you see it. Each follows the grid's sort and filter. To go back to the rows, choose the tool again. After a new run you see rows again, unless the script [keeps the view](view-directives).
+The tools under a result change how you see it. Each follows the grid's sort and filter. To go back to the rows, choose the tool again. On a database connection, Cobalt [keeps a chart or pivot in the script](view-directives) as a comment, so it comes back at the next run.
 
 ## Charts
 

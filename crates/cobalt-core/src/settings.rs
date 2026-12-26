@@ -239,6 +239,8 @@ pub struct EditorSettings {
     /// Write view changes made in the results (chart, pivot, formats, layout) back into the
     /// script as `-- cobalt` lines.
     pub view_directives_write: bool,
+    /// Also write into a script that has no `-- cobalt` line yet.
+    pub view_directives_add: bool,
     /// Draw the chart that a KQL query's `render` asks for.
     pub kql_render: bool,
     /// SQL keywords, functions and types from the suggestions go in as upper case; off = lower.
@@ -267,6 +269,7 @@ impl Default for EditorSettings {
             parameter_strip: true,
             view_directives_apply: true,
             view_directives_write: true,
+            view_directives_add: true,
             kql_render: true,
             uppercase_keywords_on_complete: true,
             format_uppercase_keywords: true,

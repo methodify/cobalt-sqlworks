@@ -100,6 +100,31 @@ print(r.tag == ns + "svg", len(r.findall(".//" + ns + "polygon")), "8" in [t.tex
 PY
 )" "True 3 True True"
 
+# ---- a script without a line gets its first one
+one="select v, n from (values ('apple', 1), ('pear', 2)) t(v, n)"
+lines() { val '" / ".join(l[:21] for l in t["text"].splitlines())'; }
+query "$one"
+click "name=chart toggle"; sleep 1.2
+check "A chart adds the script's first line" "$(lines)" "-- cobalt chart bar x / select v, n from (val"
+A set_query --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$one")" >/dev/null; sleep 1.2
+check "Once the text changes, nothing is written" "$(lines)" "select v, n from (val"
+query "$one"; click "name=chart toggle"; sleep 1.2; click "name=chart toggle"; sleep 1.2
+check "Closing the chart takes the line out" "$(lines)" "select v, n from (val"
+query "$one"; click "name=chart toggle"; sleep 1.2; first=$(lines)
+click "name=editor;role=edit"; key '{"key":"Z","ctrl":true}'; sleep 1.2
+check "Ctrl+Z takes it out, and it stays out" "$first | $(lines)" "-- cobalt chart bar x / select v, n from (val | select v, n from (val"
+sub="$(printf 'select v from (\nselect v, n from (values (1, 2)) x(v, n)\n) t')"
+query "$sub"; key '{"key":"Home","ctrl":true}'; key '{"key":"Down"}'; key '{"key":"End","shift":true}'
+A run --args '{"mode":"selection"}' >/dev/null; sleep 1.2; click "name=chart toggle"; sleep 1.2
+check "A selected subquery gets no line" "$(val 'len(t["run"]["result_sets"][0]["columns"])') $(lines)" "2 select v from ( / select v, n from (val / ) t"
+query "select 1 as a; $one"
+A grid --args '{"action":"format","set":1,"column":"n","format":"currency0"}' >/dev/null; sleep 1.2
+check "The second statement on a line gets its own" "$(lines)" "select 1 as a;  / -- cobalt format n=cu / select v, n from (val"
+A settings --args '{"set":{"editor.view_directives_add":false}}' >/dev/null; sleep 0.4
+query "$one"; click "name=chart toggle"; sleep 1.2
+check "With the setting off, the script stays as it is" "$(lines)" "select v, n from (val"
+A settings --args '{"set":{"editor.view_directives_add":true}}' >/dev/null; sleep 0.4
+
 # ---- a result as a graph
 graph() { A views | python -c 'import json,sys
 g = json.load(sys.stdin)["invoked"]["result"]["sets"][0]["graph"]; print(eval(sys.argv[1]))' "$1" | tr -d '\r'; }

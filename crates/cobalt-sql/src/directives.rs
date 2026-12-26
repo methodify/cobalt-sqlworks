@@ -728,6 +728,8 @@ pub fn rewrite_block(text: &str, views: &ScriptViews, stmt: usize, verb: &str, s
     let indent: String = text[stmt_line_start..s.range.0].chars().take_while(|c| c.is_whitespace()).collect();
     match (old.first(), line) {
         (None, None) => None,
+        // after another statement on the same line: above that line it would be the other one's
+        (None, Some(l)) if !text[stmt_line_start..s.range.0].trim().is_empty() => Some(Edit { range: (s.range.0, s.range.0), text: format!("\n{l}\n") }),
         (None, Some(l)) => Some(Edit { range: (stmt_line_start, stmt_line_start), text: format!("{indent}{l}\n") }),
         (Some(_), _) => {
             // replace the first old line, drop the others (each with its line break)
@@ -975,6 +977,13 @@ mod tests {
         let e = rewrite_block(SCRIPT, &v, 2, "chart", 1, Some("-- cobalt chart bar")).unwrap();
         let t = apply(SCRIPT, &e);
         assert!(t.contains("UPDATE t SET a = 1;\n-- cobalt chart bar\nSELECT 1 AS one;"), "{t}");
+        // two statements on a line: the comment is the second one's
+        let two = "SELECT 1; SELECT 2;";
+        let e = rewrite_block(two, &scan(two, Dialect::TSql), 1, "chart", 1, Some("-- cobalt chart bar")).unwrap();
+        let t = apply(two, &e);
+        assert_eq!(t, "SELECT 1; \n-- cobalt chart bar\nSELECT 2;");
+        let again = scan(&t, Dialect::TSql);
+        assert!(again.statements[0].directives.is_empty() && again.statements[1].directives.len() == 1);
         // same line: no edit
         assert!(rewrite_block(SCRIPT, &v, 0, "chart", 1, Some("-- cobalt chart bar x=Region y=Sales")).is_none());
         // layout

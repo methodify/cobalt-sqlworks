@@ -85,6 +85,9 @@ layout, Cobalt rewrites that statement's `-- cobalt` lines (or the `layout` line
 - Turning a chart or pivot off removes its line. Clearing all formats removes the `format` line.
 - The write is an ordinary edit: Ctrl+Z undoes it. It waits until the view has been still for
   half a second, so dragging through chart options makes one edit, not twenty.
+- A script without lines gets its first one the same way. The first time ever, a message says what the
+  comment is. A selected part of a statement, such as a subquery, gets none, and neither does a script
+  over 1 MB.
 - Nothing is written when the editor text has changed since the run in a way Cobalt can't
   follow (the statement isn't where it was), for a notebook cell, a dashboard tile, or a DAX or
   Spark tab.
@@ -121,6 +124,7 @@ as well as arrange Explore's already-summarized ones.
 |---|---|---|
 | `editor.view_directives_apply` | on | Directives are left alone on run; results open as plain grids |
 | `editor.view_directives_write` | on | View changes are never written into the SQL |
+| `editor.view_directives_add` | on | A script without `-- cobalt` lines never gets its first one (2026-12-26, the founder's choice) |
 | `editor.kql_render` | on | KQL's `render` shows rows only |
 
 ## 10. Slices

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Your charts stay with your queries.** When you chart or pivot a result, or change its formats, Cobalt
+  adds a `-- cobalt` comment above the statement, so the view comes back when you run the script again.
+  Before, it did so only in a script that already had such a line. **Ctrl+Z** takes the comment out, and
+  closing the chart removes it. To turn this off, clear **Settings > Editor > Also in a script that has
+  no -- cobalt lines yet**.
+- **Fixed: Ctrl+Z takes out a comment that Cobalt wrote.** It did nothing before, and your earlier undo
+  steps were gone.
 - **A failed import cleans up after itself.** If the import made a new table, the table goes with it.
 - **Fixed: `_` in a local query works again on the next run.** It means the latest result from another
   tab. Before, the second run said that the table didn't exist.
