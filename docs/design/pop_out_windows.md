@@ -3,7 +3,7 @@
 *Status: slice A (the plan and the cell viewer) built 2026-12-24 (w-6d60); the code is in
 `crates/cobalt-gpui/src/popout.rs`. The operator agreed to the recommendations in section 5 on
 2026-12-23. Slice B (result sets with the chart, pivot, graph, and map) built 2026-12-25 (w-ce6d).
-Slice C, dashboards (w-6acc), is next.*
+Slice C, dashboards, built 2026-12-25 (w-6acc).*
 
 You press **Pop out** on a plan, and it moves to its own window, which you can put on a second
 monitor while you edit the query. Next time, it opens where you left it.
@@ -51,8 +51,12 @@ one question and closes isn't.
   what the selected cells add up to. The window stays with its tab while you work in another one.
 - **A question or a new tab opens in the main window**, for example **Save as table**. If it is a
   question, Cobalt first shows the tab it is about.
+- **A dashboard moves as a whole**, with its toolbar, and refreshes on its timers while you work in
+  another tab. **Add tile** and **Edit tile** ask in the main window. If you pin a result to a dashboard
+  that is in its own window, you stay on the query.
 - **Keys.** The view's own shortcuts work in its window. F5 there runs the tab's query, so you can
-  rerun it without going back.
+  rerun it without going back. In a dashboard's window, F5 refreshes every tile and Ctrl+S saves the
+  dashboard.
 
 The switch is **Settings › Advanced › Features › Pop-out windows**, on by default.
 

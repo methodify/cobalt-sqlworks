@@ -127,6 +127,7 @@ pub enum Command {
     OpenCellViewer,
     PopOutCell,
     PopOutResults,
+    PopOutDashboard,
     ClearFilters,
     // plan
     OpenPlanFile,
@@ -329,6 +330,7 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::PlanZoomOut, id: "plan.zoom_out", label: "Plan: Zoom Out", category: Category::Plan, default_key: None },
     CommandInfo { cmd: Command::PlanZoomFit, id: "plan.zoom_fit", label: "Plan: Zoom to Fit", category: Category::Plan, default_key: None },
     CommandInfo { cmd: Command::PopOutPlan, id: "plan.pop_out", label: "Plan: Open in Its Own Window", category: Category::Plan, default_key: None },
+    CommandInfo { cmd: Command::PopOutDashboard, id: "view.pop_out_dashboard", label: "Open Dashboard in Its Own Window", category: Category::View, default_key: None },
     CommandInfo { cmd: Command::Palette, id: "view.palette", label: "Command Palette…", category: Category::View, default_key: Some("Ctrl+Shift+P") },
     CommandInfo { cmd: Command::ToggleSidebar, id: "view.toggle_sidebar", label: "Toggle Sidebar", category: Category::View, default_key: Some("Ctrl+B") },
     CommandInfo { cmd: Command::ShowServers, id: "view.servers", label: "Show Servers", category: Category::View, default_key: Some("Ctrl+Shift+E") },

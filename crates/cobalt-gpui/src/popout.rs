@@ -1,5 +1,5 @@
-//! Pop-out windows (docs/design/pop_out_windows.md): a tab's plan, results or cell viewer in a window
-//! of its own. The window draws the view from the app's state, so nothing is copied: closing it puts the
+//! Pop-out windows (docs/design/pop_out_windows.md): a tab's plan, results, cell viewer or dashboard in a
+//! window of its own. The window draws the view from the app's state, so nothing is copied: closing it puts the
 //! view back where it was.
 
 use crate::app::CobaltView;
@@ -22,6 +22,8 @@ pub(crate) enum Kind {
     Cell,
     /// The Results pane: every set, as a grid, chart, pivot, graph or map, with its tools.
     Results,
+    /// A whole dashboard tab, which goes on refreshing.
+    Dashboard,
 }
 
 impl Kind {
@@ -30,6 +32,7 @@ impl Kind {
             Kind::Plan => "Plan",
             Kind::Cell => "Cell value",
             Kind::Results => "Results",
+            Kind::Dashboard => "Dashboard",
         }
     }
 
@@ -39,6 +42,7 @@ impl Kind {
             Kind::Plan => "window.plan",
             Kind::Cell => "window.cell",
             Kind::Results => "window.results",
+            Kind::Dashboard => "window.dashboard",
         }
     }
 
@@ -47,6 +51,7 @@ impl Kind {
             Kind::Plan => size(px(1100.), px(720.)),
             Kind::Cell => size(px(640.), px(560.)),
             Kind::Results => size(px(1000.), px(640.)),
+            Kind::Dashboard => size(px(1200.), px(800.)),
         }
     }
 }
@@ -84,12 +89,13 @@ pub(crate) fn with_grids(v: &CobaltView) -> Vec<usize> {
     active.into_iter().chain(out).collect()
 }
 
-/// The window `name` (`plan`, `results` or `cell`), for the agent channel.
+/// The window `name` (`plan`, `results`, `dashboard` or `cell`), for the agent channel.
 #[cfg(feature = "agent")]
 pub(crate) fn handle(v: &CobaltView, name: &str) -> Option<AnyWindowHandle> {
     let kind = match name {
         "plan" => Kind::Plan,
         "results" => Kind::Results,
+        "dashboard" => Kind::Dashboard,
         _ => Kind::Cell,
     };
     v.popouts.open.iter().find(|((_, k), _)| *k == kind).and_then(|(_, h)| *h)
@@ -97,11 +103,16 @@ pub(crate) fn handle(v: &CobaltView, name: &str) -> Option<AnyWindowHandle> {
 
 /// Whether tab `tab` has something of this kind to show.
 fn has(v: &CobaltView, tab: TabId, kind: Kind) -> bool {
-    let Some(run) = v.wb.state.tabs.iter().find(|t| t.id == tab).and_then(|t| t.run.as_ref()) else { return false };
+    let Some(t) = v.wb.state.tabs.iter().find(|t| t.id == tab) else { return false };
+    if kind == Kind::Dashboard {
+        return t.is_dashboard();
+    }
+    let Some(run) = t.run.as_ref() else { return false };
     match kind {
         Kind::Plan => !run.plans.is_empty() || run.text_plan.is_some(),
         Kind::Results => run.result_sets.iter().any(|s| !s.is_plan),
         Kind::Cell => run.result_sets.iter().any(|s| s.grid.viewer.is_some() || s.grid.anchor.is_some()),
+        Kind::Dashboard => false,
     }
 }
 
@@ -125,6 +136,7 @@ pub(crate) fn open(v: &mut CobaltView, tab: TabId, kind: Kind, window: &mut Wind
                 Kind::Plan => "This tab has no plan yet. Run Est. plan, or run the query with Actual plan on.".into(),
                 Kind::Cell => "Select a cell in the results first.".into(),
                 Kind::Results => "This tab has no results yet. Run a query first.".into(),
+                Kind::Dashboard => "Open a dashboard first.".into(),
             },
         )]);
         cx.notify();
@@ -133,8 +145,8 @@ pub(crate) fn open(v: &mut CobaltView, tab: TabId, kind: Kind, window: &mut Wind
     let others = v.popouts.open.keys().filter(|(_, k)| *k == kind).count();
     v.popouts.open.insert((tab, kind), None);
     moved(v, (tab, kind));
-    if kind == Kind::Results {
-        // the grid that had the keyboard leaves this window
+    if matches!(kind, Kind::Results | Kind::Dashboard) {
+        // the grid or the text box that had the keyboard leaves this window
         v.focus_editor(window, cx);
     }
     let (bounds, maximized) = crate::saved_window(&v.wb.store, kind.key(), cx).unwrap_or_else(|| (Bounds::centered_at(window.bounds().center(), kind.size()), false));
@@ -192,7 +204,7 @@ fn closed(v: &mut CobaltView, key: (TabId, Kind), window: &Window, cx: &mut Cont
     let pane = match key.1 {
         Kind::Plan => Some(ResultsTab::Plan),
         Kind::Results => Some(ResultsTab::Results),
-        Kind::Cell => None,
+        Kind::Cell | Kind::Dashboard => None,
     };
     if let (Some(pane), Some(t)) = (pane, v.wb.state.tab_mut(key.0)) {
         t.results_tab = pane;
@@ -202,9 +214,12 @@ fn closed(v: &mut CobaltView, key: (TabId, Kind), window: &Window, cx: &mut Cont
     cx.notify();
 }
 
-/// The results went to another window: text boxes belong to the window that made them, and a
+/// The view went to another window: text boxes belong to the window that made them, and a
 /// maximized set would hide the editor of a tab that didn't ask for it.
 fn moved(v: &mut CobaltView, key: (TabId, Kind)) {
+    if key.1 == Kind::Dashboard {
+        crate::pages::dashboard_moved(v, key.0);
+    }
     if key.1 != Kind::Results {
         return;
     }
@@ -322,6 +337,16 @@ impl PopOut {
             Command::PlanZoomOut => zoom(1.0 / 1.2, cx),
             Command::PlanZoomFit => zoom(0.0, cx),
             Command::CloseTab => self.close(window, cx),
+            // a dashboard's own keys: F5 refreshes its tiles, Ctrl+S saves it
+            _ if self.kind == Kind::Dashboard => match cmd {
+                Command::RunQuery | Command::SaveFile | Command::SaveFileAs => {
+                    let app = app.clone();
+                    cx.defer(move |cx| {
+                        let _ = main.update(cx, |_, window, cx| app.update(cx, |v, cx| run_on(v, tab, cmd, window, cx)));
+                    });
+                }
+                _ => cx.propagate(),
+            },
             // these run the tab's query, which belongs to the main window
             Command::RunQuery | Command::RunCurrentStatement | Command::CancelQuery | Command::EstimatedPlan | Command::ToggleActualPlan => {
                 let app = app.clone();
@@ -449,6 +474,7 @@ impl Render for PopOut {
                 }
                 (Some(i), Kind::Results) if v.wb.state.tabs[i].run.is_some() => self.results(v, i, window, cx),
                 (Some(_), Kind::Results) => says("Run a query to see its results here.", cx),
+                (Some(i), Kind::Dashboard) => crate::pages::render_dashboard(v, i, window, cx),
                 (Some(i), Kind::Cell) => {
                     self.follow_cell(v, i);
                     match crate::grid::results::viewer::content(v, i, cx) {

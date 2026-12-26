@@ -34,6 +34,8 @@ pub struct State {
     seen: HashSet<GridKey>,
     /// The page's own focus: a notebook's command mode (no cell editor focused).
     focus: Option<FocusHandle>,
+    /// The active tab at the last frame.
+    front: Option<TabId>,
 }
 
 /// One result grid on a page: its tab, what owns it (a cell id, a tile, "explore") and the set.
@@ -58,6 +60,10 @@ pub fn render(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &mut Cont
     if !(nb || ex || dash) {
         return None;
     }
+    if dash && crate::popout::is_out(v, tab, crate::popout::Kind::Dashboard) {
+        let el = gpui_kit::component::v_flex().size_full().child(crate::popout::placeholder(tab, crate::popout::Kind::Dashboard, cx)).into_any_element();
+        return Some(keyboard(v, idx, el, cx));
+    }
     v.pages_ui.seen.clear();
     let el = if nb {
         notebook::render(v, idx, window, cx)
@@ -67,7 +73,42 @@ pub fn render(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &mut Cont
         dashboard::render(v, idx, window, cx)
     };
     prune(v, tab);
-    Some(el)
+    Some(if nb { el } else { keyboard(v, idx, el, cx) })
+}
+
+/// The page around `el` takes the keyboard, so the shortcuts work before you click in it (a
+/// notebook has its own command mode). The focus is the active tab's: a split can show two pages.
+fn keyboard(v: &mut CobaltView, idx: usize, el: AnyElement, cx: &mut Context<CobaltView>) -> AnyElement {
+    let focus = page_focus(v, cx);
+    let d = div().size_full().flex().flex_col();
+    let d = if v.wb.state.active_tab == Some(idx) { d.track_focus(&focus) } else { d };
+    d.child(el).into_any_element()
+}
+
+/// Once per frame of the app: an Explore or dashboard tab that came to the front takes the keyboard.
+pub(crate) fn follow_front(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) {
+    let now = v.wb.state.active().map(|t| t.id);
+    if std::mem::replace(&mut v.pages_ui.front, now) == now || v.wb.state.dialog.is_open() {
+        return;
+    }
+    if v.wb.state.active().is_some_and(|t| t.is_explore() || t.is_dashboard()) {
+        focus(v, window, cx);
+    }
+}
+
+/// The dashboard of tab `idx`, in the window it popped out to.
+pub(crate) fn render_dashboard(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &mut Context<CobaltView>) -> AnyElement {
+    let tab = v.wb.state.tabs[idx].id;
+    v.pages_ui.seen.clear();
+    let el = dashboard::render(v, idx, window, cx);
+    prune(v, tab);
+    el
+}
+
+/// A dashboard went to another window: its title box belongs to the one that made it, and the
+/// title is in the state.
+pub(crate) fn dashboard_moved(v: &mut CobaltView, tab: TabId) {
+    v.pages_ui.dash.remove(&tab);
 }
 
 /// Focus the page itself (a notebook's command mode). The window can call this when a page tab

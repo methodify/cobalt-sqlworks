@@ -97,7 +97,7 @@ impl CobaltView {
             "View",
             vec![
                 Some(Palette), Some(ToggleSidebar), Some(ShowServers), Some(ShowHistory), Some(ShowFiles), Some(ShowFabric), Some(ShowLakehouse), None,
-                Some(SplitRight), Some(SplitDown), Some(MaximizeGroup), Some(EqualizeGroups), Some(CloseGroup), None,
+                Some(SplitRight), Some(SplitDown), Some(MaximizeGroup), Some(EqualizeGroups), Some(CloseGroup), Some(PopOutDashboard), None,
                 Some(ToggleTheme), Some(ZoomIn), Some(ZoomOut), Some(ZoomReset), None,
                 Some(ShowSettings),
             ],

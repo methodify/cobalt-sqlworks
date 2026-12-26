@@ -193,6 +193,11 @@ pub fn pin_tile(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) -> AnyElem
 
 pub fn pin_ok(v: &mut CobaltView, window: &mut Window, cx: &mut Cx) {
     let Dialog::PinTile { tab_index, set, title, target, interval_secs, kind } = std::mem::take(&mut v.wb.state.dialog) else { return };
+    let from = v.wb.state.active_tab;
     v.op(|s, c| dashboard::pin(s, c, tab_index, set, title, target, interval_secs, kind), cx);
+    // a dashboard in its own window shows the tile there: stay on the query
+    if v.wb.state.active().is_some_and(|t| crate::popout::is_out(v, t.id, crate::popout::Kind::Dashboard)) {
+        v.wb.state.active_tab = from;
+    }
     closed(v, window, cx);
 }

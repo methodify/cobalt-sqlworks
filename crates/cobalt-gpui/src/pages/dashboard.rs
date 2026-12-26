@@ -43,12 +43,15 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &m
             ui.synced = typed.clone();
             d.file.title = typed;
             d.dirty = true;
+            // the tab's unsaved mark can be in another window
+            cx.notify();
         } else if d.file.title != ui.synced {
             ui.synced = d.file.title.clone();
             let t = d.file.title.clone();
             ui.title.update(cx, |e, cx| e.set_value(t, window, cx));
         }
     }
+    let can_pop = crate::popout::offered(v, tab, crate::popout::Kind::Dashboard);
     let title_input = v.pages_ui.dash.get(&tab).map(|u| u.title.clone()).unwrap();
     let d = v.wb.state.tabs[idx].dashboard.as_deref().unwrap();
     let columns = d.file.columns.max(1);
@@ -99,7 +102,10 @@ pub(crate) fn render(v: &mut CobaltView, idx: usize, window: &mut Window, cx: &m
                         .tooltip("Ctrl+S. A dashboard is a .cobalt-dash.json file you can share; connections are named by profile.")
                         .disabled(!dirty)
                         .on_click(cx.listener(move |v, _, _, cx| v.op(|s, c| dops::save(s, c, idx, false), cx))),
-                ),
+                )
+                .when(can_pop, |d| {
+                    d.child(icon_button("dash-pop-out", ph::ARROW_SQUARE_OUT, "Pop out: move the dashboard to its own window, where it keeps refreshing", "pop out dashboard", true).on_click(cx.listener(move |v, _, window, cx| crate::popout::open(v, tab, crate::popout::Kind::Dashboard, window, cx))))
+                }),
         )
         .child(
             h_flex()
@@ -171,6 +177,8 @@ fn edit_tile(v: &mut CobaltView, idx: usize, k: Option<usize>, cx: &mut Context<
             }
         }
     }
+    // the dialog is the main window's, also when this is a window of its own
+    v.wb.host.request_repaint();
     cx.notify();
 }
 
@@ -211,14 +219,15 @@ fn tile_card(v: &mut CobaltView, idx: usize, k: usize, height: f32, window: &mut
         })));
     }
     if has_explore {
-        tools = tools.child(icon_button("tile-explore", ph::TABLE, "Open in Explore (the pivot builder this tile came from)", format!("tile {n1} explore"), true).on_click(cx.listener(move |v, _, window, cx| {
+        tools = tools.child(icon_button("tile-explore", ph::TABLE, "Open in Explore (the pivot builder this tile came from)", format!("tile {n1} explore"), true).on_click(cx.listener(move |v, _, _, cx| {
             let spec = v.wb.state.tabs.get(idx).and_then(|t| t.dashboard.as_deref()).and_then(|d| d.tiles.get(k)).map(|t| t.spec.clone());
             if let Some(spec) = spec {
                 if let (cobalt_core::TileSource::SemanticModel { target }, Some(ex)) = (spec.source, spec.explore) {
                     v.op(|s, c| {
                         cobalt_workbench::exploreq::new_tab(s, c, target, Some(*ex), None);
                     }, cx);
-                    v.sync_tabs(window, cx);
+                    // the main window's next frame makes the tab's editor there
+                    v.wb.host.request_repaint();
                 }
             }
         })));
@@ -230,7 +239,7 @@ fn tile_card(v: &mut CobaltView, idx: usize, k: usize, height: f32, window: &mut
         .gap_2()
         .items_center()
         .child(div().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(div().id("tile-status").role(Role::Status).aria_label(format!("tile {n1} status")).test_support().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(color).child(status))
+        .child(div().id("tile-status").role(Role::Status).aria_label(format!("tile {n1} status {status}")).test_support().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(color).child(status))
         .child(tools);
 
     // ---- body ----
@@ -254,7 +263,7 @@ fn tile_card(v: &mut CobaltView, idx: usize, k: usize, height: f32, window: &mut
                             .size_full()
                             .items_center()
                             .justify_center()
-                            .child(div().id("tile-value").role(Role::Status).aria_label(format!("tile {n1} value")).test_support().text_size(px(size)).font_weight(FontWeight::BOLD).text_color(theme.primary).child(text.clone()))
+                            .child(div().id("tile-value").role(Role::Status).aria_label(format!("tile {n1} value {text}")).test_support().text_size(px(size)).font_weight(FontWeight::BOLD).text_color(theme.primary).child(text.clone()))
                             .when(!name.is_empty() && name != text, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child(name)))
                             .into_any_element()
                     }

@@ -634,7 +634,8 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
         | Command::SendFeedback
         | Command::PopOutPlan
         | Command::PopOutCell
-        | Command::PopOutResults => return Dispatched::Front(cmd),
+        | Command::PopOutResults
+        | Command::PopOutDashboard => return Dispatched::Front(cmd),
     }
     Dispatched::Done
 }

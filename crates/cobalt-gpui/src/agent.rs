@@ -208,7 +208,7 @@ impl CobaltView {
                 let _ = reply.send(Reply::Snapshot(verbs::state_json(&self.wb, &front)));
             }
             Request::Invoke { action, args, reply } => {
-                // {window: "plan" | "cell"} sends input to a pop-out window
+                // {window: "plan" | "results" | "dashboard" | "cell"} sends input to a pop-out window
                 if let Some(name) = args.as_ref().and_then(|a| a.get("window")).and_then(|w| w.as_str()).filter(|_| matches!(action.as_str(), "press" | "pointer" | "viewport")) {
                     let Some(h) = crate::popout::handle(self, name) else {
                         let _ = reply.send(Reply::from(ActionResult::BadArgs(format!("no {name} window is open"))));

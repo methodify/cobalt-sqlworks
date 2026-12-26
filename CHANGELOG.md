@@ -24,12 +24,12 @@
   server has a foreign key, transactions and temporary tables don't work, because DuckDB 1.5.6 can't
   attach such a server. Edit Data and file import don't work on a server yet. To hide the engine, turn
   off **Settings > Advanced > Features > DuckDB server connections**.
-- **Put the results, a plan, or the cell viewer in its own window.** Choose **Pop out** in the tools
-  under the results, in the plan's toolbar, or in the cell viewer, and move the window to another
-  monitor while you edit the query. The results keep their chart, pivot, graph, filters, and find bar
-  there. A new run shows in the same window, and the cell viewer follows the cell you select. Close the window, and
-  the view is back where it was. Cobalt remembers each window's place. To hide the buttons, turn off
-  **Settings > Advanced > Features > Pop-out windows**.
+- **Put the results, a plan, the cell viewer, or a dashboard in its own window.** Choose **Pop out** in
+  the tools under the results, in the toolbar of a plan or a dashboard, or in the cell viewer, and move
+  the window to another monitor while you edit the query. A dashboard goes on refreshing there. The
+  results keep their chart, pivot, graph, filters, and find bar. A new run shows in the same window, and
+  the cell viewer follows the cell you select. Close the window, and the view is back where it was.
+  Cobalt remembers each window's place. To hide the buttons, turn off **Settings > Advanced > Features > Pop-out windows**.
 - **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and
   opens a new issue in your browser with your note filled in. Paste the picture, then submit. Nothing
   is public until you do. You need a GitHub account.
@@ -51,6 +51,8 @@
   small pieces, which could take minutes on a network drive or a scanned one. It now takes about 30.
   While a file opens, the tab shows the step and the time so far, and **Stop connecting** gives up
   the wait for any connection.
+- **Fixed: F5 on a dashboard refreshes its tiles.** It asked for a connection instead. The shortcuts also
+  work on a dashboard or Explore tab before you click in it.
 - **Fixed: LocalDB connects.** In 0.19.4, connecting to LocalDB failed with "No process is on the
   other end of the pipe". LocalDB doesn't support encryption, and Cobalt now connects without it.
   The connection stays on your computer.

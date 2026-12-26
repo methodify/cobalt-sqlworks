@@ -420,6 +420,7 @@ impl CobaltView {
                 self.focus_editor(window, cx);
             }
         }
+        crate::pages::follow_front(self, window, cx);
         crate::completion::refresh(self, cx);
         crate::editkeys::watch_typing(self, cx);
         crate::dialogs::watch_alt_keys(self, window, cx);
@@ -676,6 +677,11 @@ impl CobaltView {
         let t = &self.wb.state.tabs[i];
         let connected = t.conn.is_connected();
         let has_profile = t.profile.is_some();
+        // a dashboard has no connection of its own: its tiles do
+        if t.is_dashboard() {
+            self.op(|s, c| cobalt_workbench::dashboard::refresh_all(s, c, i), cx);
+            return;
+        }
         // notebooks and Explore run through the workbench, which connects what they need
         if t.is_notebook() || t.is_explore() {
             self.op(|s, c| ops::run(s, c, i, RunMode::All), cx);
@@ -831,10 +837,11 @@ impl CobaltView {
             Command::PlanZoomIn => return crate::plan::zoom_active(self, 1.2, cx),
             Command::PlanZoomOut => return crate::plan::zoom_active(self, 1.0 / 1.2, cx),
             Command::PlanZoomFit => return crate::plan::zoom_active(self, 0.0, cx),
-            Command::PopOutPlan | Command::PopOutCell | Command::PopOutResults => {
+            Command::PopOutPlan | Command::PopOutCell | Command::PopOutResults | Command::PopOutDashboard => {
                 let kind = match cmd {
                     Command::PopOutPlan => crate::popout::Kind::Plan,
                     Command::PopOutCell => crate::popout::Kind::Cell,
+                    Command::PopOutDashboard => crate::popout::Kind::Dashboard,
                     _ => crate::popout::Kind::Results,
                 };
                 if let Some(tab) = self.wb.state.active().map(|t| t.id) {
