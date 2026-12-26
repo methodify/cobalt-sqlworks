@@ -105,7 +105,7 @@ where Cobalt should be the best tool there is.
 
 **Slate 6 — Move to GPUI.** A port of the UI layer from egui to GPUI, moved up to follow Fabric Studio on 2026-12-17; the evaluation, port estimate and revisit criteria are in `docs/research/gpui_evaluation.md`. *Spike run 2026-12-17; results and a staged plan in `docs/research/gpui_spike.md`, awaiting the founder's decision.*
 
-**Slate 7 — Reach.** Azure SQL discovery by subscription with the firewall-rule prompt. SSH tunnels. **Kusto** for Fabric Eventhouse (first of the new engines). **DuckDB over the Quack protocol** (remote DuckDB). LocalDB over named pipes and account-scoped Entra tokens (both already
+**Slate 7 — Reach** *(built 2026-12-25)*. Azure SQL discovery by subscription with the firewall-rule prompt. SSH tunnels. **Kusto** for Fabric Eventhouse (first of the new engines). **DuckDB over the Quack protocol** (remote DuckDB). LocalDB over named pipes and account-scoped Entra tokens (both already
 pending). Map view for lat/long and WKT results. More themes, including high contrast.
 
 **The MCP server** ships in this slate too, in release builds, off by default with a Settings switch: coding agents query through Cobalt, read-only by default, row caps, writes come back to the app as proposals for the user to confirm.
