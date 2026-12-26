@@ -16,9 +16,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::*;
 
-/// The inline editor's input (one for the window; it moves to whichever cell is edited).
+/// The inline editors' inputs: one for each window, which moves to whichever cell is edited there.
 #[derive(Default)]
-pub(crate) struct Editor {
+pub(crate) struct Editors {
+    map: std::collections::HashMap<WindowId, Editor>,
+}
+
+#[derive(Default)]
+struct Editor {
     input: Option<(Entity<InputState>, Subscription)>,
     /// The cell the input was last filled for: (tab, set, row, col).
     filled: Option<(TabId, usize, usize, usize)>,
@@ -26,13 +31,26 @@ pub(crate) struct Editor {
     blurred: bool,
 }
 
-impl Editor {
-    pub(crate) fn input(&self) -> Option<Entity<InputState>> {
-        self.input.as_ref().map(|(i, _)| i.clone())
+impl Editors {
+    fn of(&mut self, window: &Window) -> &mut Editor {
+        self.map.entry(window.window_handle().window_id()).or_default()
+    }
+
+    /// Fill the inputs again: the edit moved to another cell.
+    fn refill(&mut self) {
+        self.map.values_mut().for_each(|e| e.filled = None);
+    }
+
+    pub(crate) fn forget(&mut self, window: WindowId) {
+        self.map.remove(&window);
+    }
+
+    pub(crate) fn input(&self, window: &Window) -> Option<Entity<InputState>> {
+        self.map.get(&window.window_handle().window_id())?.input.as_ref().map(|(i, _)| i.clone())
     }
 
     pub(crate) fn focused(&self, window: &Window, cx: &App) -> bool {
-        self.input.as_ref().is_some_and(|(i, _)| i.read(cx).focus_handle(cx).is_focused(window))
+        self.input(window).is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window))
     }
 }
 
@@ -59,7 +77,7 @@ pub(crate) fn start(v: &mut CobaltView, idx: usize, set: usize, row: usize, col:
         view.grid.selection = Selection::Cells { r0: row, c0: col, r1: row, c1: col };
         view.grid.anchor = Some((row, col));
         view.grid.scroll_to = Some((row, col));
-        v.grid_ui.edit.filled = None;
+        v.grid_ui.edit.refill();
         cx.notify();
     }
     started
@@ -68,9 +86,9 @@ pub(crate) fn start(v: &mut CobaltView, idx: usize, set: usize, row: usize, col:
 /// End the edit in progress.
 pub(crate) fn commit(v: &mut CobaltView, idx: usize, set: usize, how: Commit, window: &mut Window, cx: &mut Context<CobaltView>) {
     let fmt = plain_fmt(&view_fmt(v, idx, set));
-    let typed = v.grid_ui.edit.input().map(|i| i.read(cx).value().to_string());
-    v.grid_ui.edit.filled = None;
-    v.grid_ui.edit.blurred = false;
+    let typed = v.grid_ui.edit.input(window).map(|i| i.read(cx).value().to_string());
+    v.grid_ui.edit.of(window).filled = None;
+    v.grid_ui.edit.of(window).blurred = false;
     let Some(view) = view_mut(v, idx, set) else { return };
     let rs = view.rs.clone();
     let rows = rs.visible_count() + view.edits.as_ref().map(|e| e.inserted.len()).unwrap_or(0);
@@ -91,7 +109,6 @@ pub(crate) fn commit(v: &mut CobaltView, idx: usize, set: usize, how: Commit, wi
             view.grid.scroll_to = Some((nr, nc));
         }
     }
-    let _ = window;
 }
 
 /// Mark rows for deletion (again to unmark); a new row is removed.
@@ -120,35 +137,35 @@ pub(crate) fn frame(v: &mut CobaltView, idx: usize, set: usize, window: &mut Win
     let Some(tab) = v.wb.state.tabs.get(idx).map(|t| t.id) else { return };
     let editing = view(v, idx, set).and_then(|vw| vw.edits.as_ref()).and_then(|e| e.editing.as_ref()).map(|ce| (ce.row, ce.col, ce.text.clone()));
     let Some((row, col, text)) = editing else {
-        v.grid_ui.edit.blurred = false;
+        v.grid_ui.edit.of(window).blurred = false;
         return;
     };
-    if v.grid_ui.edit.input.is_none() {
+    if v.grid_ui.edit.of(window).input.is_none() {
         let input = cx.new(|cx| InputState::new(window, cx));
-        let sub = cx.subscribe_in(&input, window, |v: &mut CobaltView, _, ev: &InputEvent, _, cx| {
+        let sub = cx.subscribe_in(&input, window, |v: &mut CobaltView, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::Blur) {
-                v.grid_ui.edit.blurred = true;
+                v.grid_ui.edit.of(window).blurred = true;
                 cx.notify();
             }
         });
-        v.grid_ui.edit.input = Some((input, sub));
+        v.grid_ui.edit.of(window).input = Some((input, sub));
     }
-    let Some(input) = v.grid_ui.edit.input() else { return };
+    let Some(input) = v.grid_ui.edit.input(window) else { return };
     let here = (tab, set, row, col);
-    if v.grid_ui.edit.filled != Some(here) {
-        v.grid_ui.edit.filled = Some(here);
-        v.grid_ui.edit.blurred = false;
+    if v.grid_ui.edit.of(window).filled != Some(here) {
+        v.grid_ui.edit.of(window).filled = Some(here);
+        v.grid_ui.edit.of(window).blurred = false;
         input.update(cx, |s, cx| {
             s.set_value(text, window, cx);
             s.focus(window, cx);
         });
         return;
     }
-    if v.grid_ui.edit.blurred && !v.grid_ui.edit.focused(window, cx) {
+    if v.grid_ui.edit.of(window).blurred && !v.grid_ui.edit.focused(window, cx) {
         commit(v, idx, set, Commit::Stay, window, cx);
         return;
     }
-    v.grid_ui.edit.blurred = false;
+    v.grid_ui.edit.of(window).blurred = false;
     let typed = input.read(cx).value().to_string();
     if let Some(ce) = view_mut(v, idx, set).and_then(|vw| vw.edits.as_mut()).and_then(|e| e.editing.as_mut()) {
         ce.text = typed;

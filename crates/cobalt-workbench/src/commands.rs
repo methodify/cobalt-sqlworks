@@ -126,6 +126,7 @@ pub enum Command {
     MaximizeResultSet,
     OpenCellViewer,
     PopOutCell,
+    PopOutResults,
     ClearFilters,
     // plan
     OpenPlanFile,
@@ -315,6 +316,7 @@ pub static COMMANDS: &[CommandInfo] = &[
     CommandInfo { cmd: Command::SaveResultsDelta, id: "results.save_delta", label: "Save Results as Delta Table…", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::MaximizeResultSet, id: "results.maximize", label: "Maximize / Restore Result Set", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::OpenCellViewer, id: "results.cell_viewer", label: "Open Cell in Viewer", category: Category::Results, default_key: None },
+    CommandInfo { cmd: Command::PopOutResults, id: "results.pop_out", label: "Open Results in Their Own Window", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::PopOutCell, id: "results.pop_out_cell", label: "Open Cell in Its Own Window", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::ClearFilters, id: "results.clear_filters", label: "Clear All Filters and Sorts", category: Category::Results, default_key: None },
     CommandInfo { cmd: Command::OpenPlanFile, id: "plan.open", label: "Open Execution Plan File…", category: Category::Plan, default_key: None },

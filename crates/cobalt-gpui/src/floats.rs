@@ -18,50 +18,63 @@ struct Float {
     close: Close,
 }
 
-thread_local! {
+/// The floating windows of one window of the app: the main one, or a pop-out.
+#[derive(Default)]
+pub(crate) struct Floats {
     /// The windows drawn this frame, in drawing order (the last is on top).
-    static NOW: RefCell<Vec<Float>> = const { RefCell::new(Vec::new()) };
+    now: Vec<Float>,
     /// The windows drawn last frame.
-    static LAST: RefCell<Vec<SharedString>> = const { RefCell::new(Vec::new()) };
+    last: Vec<SharedString>,
     /// A focus handle per window id, kept while the window is open.
-    static HANDLES: RefCell<HashMap<SharedString, FocusHandle>> = RefCell::new(HashMap::new());
+    handles: HashMap<SharedString, FocusHandle>,
+}
+
+thread_local! {
+    /// The ones of the window being drawn.
+    static HERE: RefCell<Floats> = RefCell::new(Floats::default());
+}
+
+/// Change places with the main window's, before a pop-out draws and again after it.
+pub(crate) fn swap(with: &mut Floats) {
+    HERE.with(|h| std::mem::swap(&mut *h.borrow_mut(), with));
 }
 
 /// The focus handle for window `id` (made the first time it is asked for).
 pub(crate) fn handle(id: &SharedString, cx: &mut Context<CobaltView>) -> FocusHandle {
-    HANDLES.with(|h| h.borrow_mut().entry(id.clone()).or_insert_with(|| cx.focus_handle()).clone())
+    HERE.with(|h| h.borrow_mut().handles.entry(id.clone()).or_insert_with(|| cx.focus_handle()).clone())
 }
 
 /// Window `id` is drawn this frame, focused by `focus` and closed by `close`.
 pub(crate) fn register(id: SharedString, focus: FocusHandle, close: Close) {
-    NOW.with(|n| n.borrow_mut().push(Float { id, focus, close }));
+    HERE.with(|h| h.borrow_mut().now.push(Float { id, focus, close }));
 }
 
 /// Start a frame: forget the windows of the last one.
 pub(crate) fn begin() {
-    let ids: Vec<SharedString> = NOW.with(|n| n.borrow_mut().drain(..).map(|f| f.id).collect());
-    LAST.with(|l| *l.borrow_mut() = ids);
+    HERE.with(|h| {
+        let h = &mut *h.borrow_mut();
+        h.last = h.now.drain(..).map(|f| f.id).collect();
+    });
 }
 
-/// End a frame: give the keyboard to a window that just appeared, back to the editor when the
-/// focused window just closed, and drop the handles of closed windows.
-pub(crate) fn end(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) {
-    let last = LAST.with(|l| l.borrow().clone());
-    let (new, ids): (Option<FocusHandle>, Vec<SharedString>) = NOW.with(|n| {
-        let n = n.borrow();
-        (n.iter().rev().find(|f| !last.contains(&f.id)).map(|f| f.focus.clone()), n.iter().map(|f| f.id.clone()).collect())
+/// End a frame: give the keyboard to a window that just appeared, and drop the handles of closed
+/// windows. True when the focused one just closed, so the keyboard needs a new place.
+pub(crate) fn end(window: &mut Window, cx: &mut Context<CobaltView>) -> bool {
+    let (new, closed) = HERE.with(|h| {
+        let Floats { now, last, handles } = &mut *h.borrow_mut();
+        handles.retain(|id, _| now.iter().any(|f| f.id == *id));
+        (now.iter().rev().find(|f| !last.contains(&f.id)).map(|f| f.focus.clone()), last.iter().any(|id| !now.iter().any(|f| f.id == *id)))
     });
     if let Some(focus) = new {
         window.focus(&focus, cx);
-    } else if last.iter().any(|id| !ids.contains(id)) && window.focused(cx).is_none() {
-        v.focus_editor(window, cx);
+        return false;
     }
-    HANDLES.with(|h| h.borrow_mut().retain(|id, _| ids.contains(id)));
+    closed && window.focused(cx).is_none()
 }
 
 /// Close the newest window drawn last frame; false when none is open.
 pub(crate) fn close_top(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) -> bool {
-    let Some(close) = NOW.with(|n| n.borrow().last().map(|f| f.close.clone())) else { return false };
+    let Some(close) = HERE.with(|h| h.borrow().now.last().map(|f| f.close.clone())) else { return false };
     close(v, window, cx);
     cx.notify();
     true

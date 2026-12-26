@@ -24,9 +24,10 @@
   server has a foreign key, transactions and temporary tables don't work, because DuckDB 1.5.6 can't
   attach such a server. Edit Data and file import don't work on a server yet. To hide the engine, turn
   off **Settings > Advanced > Features > DuckDB server connections**.
-- **Put a plan or the cell viewer in its own window.** Choose **Pop out** in the plan's toolbar or in
-  the cell viewer, and move the window to another monitor while you edit the query. A new run shows
-  its plan in the same window, and the cell viewer follows the cell you select. Close the window, and
+- **Put the results, a plan, or the cell viewer in its own window.** Choose **Pop out** in the tools
+  under the results, in the plan's toolbar, or in the cell viewer, and move the window to another
+  monitor while you edit the query. The results keep their chart, pivot, graph, filters, and find bar
+  there. A new run shows in the same window, and the cell viewer follows the cell you select. Close the window, and
   the view is back where it was. Cobalt remembers each window's place. To hide the buttons, turn off
   **Settings > Advanced > Features > Pop-out windows**.
 - **Open a GitHub issue from Send Feedback.** **Open GitHub issue** copies your marked-up picture and

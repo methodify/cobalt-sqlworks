@@ -185,6 +185,18 @@ fn tiled_sets(run: &cobalt_workbench::state::RunView) -> Option<(Vec<usize>, usi
     }
 }
 
+/// How a run stands, in a word.
+pub(crate) fn state_word(s: RunViewState) -> &'static str {
+    match s {
+        RunViewState::Running => "Running",
+        RunViewState::Paused => "Paused",
+        RunViewState::Cancelling => "Cancelling",
+        RunViewState::Done => "Completed",
+        RunViewState::Failed => "Failed",
+        RunViewState::Cancelled => "Cancelled",
+    }
+}
+
 struct Toast {
     kind: ToastKind,
     text: SharedString,
@@ -353,7 +365,9 @@ impl CobaltView {
     /// One frame of workbench logic, then the widgets follow the state.
     pub(crate) fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pull_editors(cx);
-        self.drain_grid(cx);
+        for i in crate::popout::with_grids(self) {
+            self.drain_grid(i, cx);
+        }
         let dropped = std::mem::take(&mut self.dropped);
         let tick = self.wb.tick(&dropped);
         self.add_toasts(tick.toasts);
@@ -409,7 +423,7 @@ impl CobaltView {
         crate::completion::refresh(self, cx);
         crate::editkeys::watch_typing(self, cx);
         crate::dialogs::watch_alt_keys(self, window, cx);
-        crate::popout::follow(self, cx);
+        crate::popout::follow(self, window, cx);
         if self.wb.is_live() {
             self.schedule_wake(Duration::from_millis(100), cx);
         }
@@ -623,9 +637,13 @@ impl CobaltView {
         }
     }
 
-    /// The active tab's grid requests, as results actions on the set it shows.
-    fn drain_grid(&mut self, cx: &mut Context<Self>) {
-        let Some(i) = self.active_index() else { return };
+    /// Whether tab `i`'s grids asked for something that `drain_grid` has not done yet.
+    pub(crate) fn grid_waits(&self, i: usize) -> bool {
+        self.tabs.get(&self.wb.state.tabs[i].id).is_some_and(|ui| !ui.queue.borrow().is_empty() || ui.others.values().any(|o| !o.queue.borrow().is_empty()))
+    }
+
+    /// Tab `i`'s grid requests, as results actions on the set it shows.
+    pub(crate) fn drain_grid(&mut self, i: usize, cx: &mut Context<Self>) {
         let id = self.wb.state.tabs[i].id;
         let Some(ui) = self.tabs.get(&id) else { return };
         // a table of another set was used: that set becomes the active one
@@ -813,8 +831,12 @@ impl CobaltView {
             Command::PlanZoomIn => return crate::plan::zoom_active(self, 1.2, cx),
             Command::PlanZoomOut => return crate::plan::zoom_active(self, 1.0 / 1.2, cx),
             Command::PlanZoomFit => return crate::plan::zoom_active(self, 0.0, cx),
-            Command::PopOutPlan | Command::PopOutCell => {
-                let kind = if cmd == Command::PopOutPlan { crate::popout::Kind::Plan } else { crate::popout::Kind::Cell };
+            Command::PopOutPlan | Command::PopOutCell | Command::PopOutResults => {
+                let kind = match cmd {
+                    Command::PopOutPlan => crate::popout::Kind::Plan,
+                    Command::PopOutCell => crate::popout::Kind::Cell,
+                    _ => crate::popout::Kind::Results,
+                };
                 if let Some(tab) = self.wb.state.active().map(|t| t.id) {
                     crate::popout::open(self, tab, kind, window, cx);
                 }
@@ -1315,7 +1337,7 @@ impl CobaltView {
         let t = &self.wb.state.tabs[i];
         let id = t.id;
         let results_visible = t.results_visible && t.run.is_some();
-        let maximized = results_visible && t.run.as_ref().map(|r| r.maximized.is_some()).unwrap_or(false);
+        let maximized = results_visible && !crate::popout::is_out(self, id, crate::popout::Kind::Results) && t.run.as_ref().map(|r| r.maximized.is_some()).unwrap_or(false);
         let side = results_visible && t.results_side.unwrap_or(self.wb.settings.appearance.results_side);
         let editor = self.tabs.get(&id).map(|u| u.editor.clone());
         let chips = if t.spark.is_some() { crate::tabbody::spark_chips(self, i, window, cx) } else { Vec::new() };
@@ -1784,7 +1806,7 @@ impl CobaltView {
                 .text_color(if active && n > 1 { theme.primary } else { theme.muted_foreground })
                 .child(format!("Result {}  ·  {rows}", set + 1))
                 .on_click(cx.listener(move |v, _, _, cx| {
-                    if let Some(r) = v.active_index().and_then(|i| v.wb.state.tabs.get_mut(i)).and_then(|t| t.run.as_mut()) {
+                    if let Some(r) = v.wb.state.tab_mut(id).and_then(|t| t.run.as_mut()) {
                         r.active_set = Some(set);
                     }
                     cx.notify();
@@ -1833,8 +1855,8 @@ impl CobaltView {
         let errors = run.messages.iter().filter(|m| m.is_error).count();
         let has_plan = !run.plans.is_empty() || run.text_plan.is_some();
         let pane = if t.results_tab == ResultsTab::Plan && !has_plan { ResultsTab::Results } else { t.results_tab };
-        let ui = self.tabs.get(&t.id);
-        let shown = ui.and_then(|u| u.shown);
+        let id = t.id;
+        let shown = self.tabs.get(&id).and_then(|u| u.shown);
 
         // the strip: Results, Messages, Plan, then the run's state
         let mut strip = h_flex().id("results-strip").h(px(30.)).px_2().gap_3().border_b_1().border_color(theme.border).bg(theme.sidebar).text_sm();
@@ -1896,59 +1918,8 @@ impl CobaltView {
         }
 
         let body: AnyElement = match pane {
-            ResultsTab::Results if data_sets.is_empty() => {
-                let text = if run.is_live() { "Waiting for results…" } else if run.rows_affected.is_empty() { "The query returned no result sets." } else { "Command(s) completed successfully." };
-                let message = div().flex_1().p_4().text_sm().text_color(theme.muted_foreground).child(text);
-                // the history stays, so another run is a click away
-                match crate::grid::results::tools::history_bar(self, i, cx) {
-                    Some(bar) => v_flex().flex_1().min_h_0().child(message).child(bar).into_any_element(),
-                    None => message.into_any_element(),
-                }
-            }
-            ResultsTab::Results if tiled_sets(run).is_some() => self.render_tiled(i, window, cx),
-            ResultsTab::Results => {
-                let mut col = v_flex().flex_1().min_h_0().min_w_0();
-                // one set at a time, a tab for each
-                if data_sets.len() > 1 {
-                    let active = shown.unwrap_or(data_sets[0]);
-                    col = col.child(h_flex().id("set-tabs").px_2().gap_2().h(px(26.)).text_xs().children(data_sets.iter().enumerate().map(|(n, &set)| {
-                        let rows = run.result_sets[set].rs.visible_count();
-                        let selected = set == active;
-                        div()
-                            .id(("set-tab", n))
-                            .role(Role::Tab)
-                            .aria_label(format!("result set tab {}", n + 1))
-                            .aria_selected(selected)
-                            .test_support()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_sm()
-                            .when(selected, |d| d.bg(theme.accent).text_color(theme.accent_foreground))
-                            .when(!selected, |d| d.text_color(theme.muted_foreground).hover(|s| s.bg(theme.list_hover)))
-                            .child(format!("Result {}  ·  {} rows", n + 1, fmt_count(rows as u64)))
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                if let Some(r) = v.active_index().and_then(|i| v.wb.state.tabs.get_mut(i)).and_then(|t| t.run.as_mut()) {
-                                    r.active_set = Some(set);
-                                }
-                                cx.notify();
-                            }))
-                    })));
-                }
-                let alt = shown.and_then(|set| crate::setviews::render(self, i, set, window, cx));
-                let ui = self.tabs.get(&self.wb.state.tabs[i].id);
-                match alt {
-                    Some(el) => col = col.child(div().flex_1().min_h_0().child(el)),
-                    None => {
-                        if let Some(g) = ui.map(|u| u.grid.clone()) {
-                            col = col.child(div().flex_1().min_h_0().child(crate::grid::dense(DataTable::new(&g).stripe(true))));
-                        }
-                    }
-                }
-                if let Some(set) = shown {
-                    col = col.children(crate::grid::extras(self, i, set, window, cx));
-                }
-                col.into_any_element()
-            }
+            ResultsTab::Results if crate::popout::is_out(self, id, crate::popout::Kind::Results) => crate::popout::placeholder(id, crate::popout::Kind::Results, cx),
+            ResultsTab::Results => self.render_sets(i, window, cx),
             ResultsTab::Messages => crate::messages::render(self, i, true, cx),
             ResultsTab::Plan if crate::popout::is_out(self, self.wb.state.tabs[i].id, crate::popout::Kind::Plan) => crate::popout::placeholder(self.wb.state.tabs[i].id, crate::popout::Kind::Plan, cx),
             ResultsTab::Plan => self.render_plans(i, window, cx),
@@ -1956,6 +1927,68 @@ impl CobaltView {
         // never wider than the group: a wide child (a chart's strip, a long message) scrolls or
         // clips inside instead of widening the pane
         v_flex().flex_1().min_h_0().min_w_0().size_full().overflow_hidden().child(strip).child(body).into_any_element()
+    }
+
+    /// The Results pane of tab `i`, under its strip or in a window of its own: every set the layout
+    /// shows, as a grid or as what replaces it (a chart, a pivot, a graph, a map), and the tools.
+    pub(crate) fn render_sets(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let t = &self.wb.state.tabs[i];
+        let id = t.id;
+        let Some(run) = t.run.as_ref() else { return div().into_any_element() };
+        let data_sets: Vec<usize> = run.result_sets.iter().enumerate().filter(|(_, s)| !s.is_plan).map(|(i, _)| i).collect();
+        let shown = self.tabs.get(&id).and_then(|u| u.shown);
+        if data_sets.is_empty() {
+            let text = if run.is_live() { "Waiting for results…" } else if run.rows_affected.is_empty() { "The query returned no result sets." } else { "Command(s) completed successfully." };
+            let message = div().id("no-results").role(Role::Status).aria_label(text).test_support().flex_1().p_4().text_sm().text_color(theme.muted_foreground).child(text);
+            // the history stays, so another run is a click away
+            return match crate::grid::results::tools::history_bar(self, i, cx) {
+                Some(bar) => v_flex().flex_1().min_h_0().child(message).child(bar).into_any_element(),
+                None => message.into_any_element(),
+            };
+        }
+        if tiled_sets(run).is_some() {
+            return self.render_tiled(i, window, cx);
+        }
+        let mut col = v_flex().flex_1().min_h_0().min_w_0();
+        // one set at a time, a tab for each
+        if data_sets.len() > 1 {
+            let active = shown.unwrap_or(data_sets[0]);
+            col = col.child(h_flex().id("set-tabs").px_2().gap_2().h(px(26.)).text_xs().children(data_sets.iter().enumerate().map(|(n, &set)| {
+                let rows = run.result_sets[set].rs.visible_count();
+                let selected = set == active;
+                div()
+                    .id(("set-tab", n))
+                    .role(Role::Tab)
+                    .aria_label(format!("result set tab {}", n + 1))
+                    .aria_selected(selected)
+                    .test_support()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_sm()
+                    .when(selected, |d| d.bg(theme.accent).text_color(theme.accent_foreground))
+                    .when(!selected, |d| d.text_color(theme.muted_foreground).hover(|s| s.bg(theme.list_hover)))
+                    .child(format!("Result {}  ·  {} rows", n + 1, fmt_count(rows as u64)))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        if let Some(r) = v.wb.state.tab_mut(id).and_then(|t| t.run.as_mut()) {
+                            r.active_set = Some(set);
+                        }
+                        cx.notify();
+                    }))
+            })));
+        }
+        match shown.and_then(|set| crate::setviews::render(self, i, set, window, cx)) {
+            Some(el) => col = col.child(div().flex_1().min_h_0().child(el)),
+            None => {
+                if let Some(g) = self.tabs.get(&id).map(|u| u.grid.clone()) {
+                    col = col.child(div().flex_1().min_h_0().child(crate::grid::dense(DataTable::new(&g).stripe(true))));
+                }
+            }
+        }
+        if let Some(set) = shown {
+            col = col.children(crate::grid::extras(self, i, set, window, cx));
+        }
+        col.into_any_element()
     }
 
     /// The Plan pane: the viewer on the plan in view. A Spark `EXPLAIN` shows as text.
@@ -2107,14 +2140,7 @@ impl CobaltView {
             if let Some(r) = &t.run {
                 let live = r.is_live();
                 let elapsed = if live && r.state != RunViewState::Paused { r.started.elapsed() } else { r.elapsed };
-                let state = match r.state {
-                    RunViewState::Running => "Running",
-                    RunViewState::Paused => "Paused",
-                    RunViewState::Cancelling => "Cancelling",
-                    RunViewState::Done => "Completed",
-                    RunViewState::Failed => "Failed",
-                    RunViewState::Cancelled => "Cancelled",
-                };
+                let state = state_word(r.state);
                 let rows: u64 = r.result_sets.iter().filter(|s| !s.is_plan).map(|s| s.rs.row_count() as u64).sum();
                 let affected: u64 = r.rows_affected.iter().sum();
                 let rows_text = if rows > 0 || affected == 0 { format!("{} rows", fmt_count(rows)) } else { format!("{} rows affected", fmt_count(affected)) };
@@ -2561,7 +2587,9 @@ impl Render for CobaltView {
         let dialog = self.render_dialog(window, cx);
         let mut overlays = crate::grid::overlays(self, window, cx);
         overlays.extend(crate::overlays::render(self, window, cx));
-        crate::floats::end(self, window, cx);
+        if crate::floats::end(window, cx) {
+            self.focus_editor(window, cx);
+        }
         let toasts = self.render_toasts(cx);
         let menu_bar = self.render_menu_bar(cx);
         let drop_hint = self.render_drop_hint(cx);

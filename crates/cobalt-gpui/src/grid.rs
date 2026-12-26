@@ -572,7 +572,7 @@ pub struct State {
     /// Per tab: the grid entity listened to (column widths) and the subscription.
     tables: HashMap<TabId, (EntityId, Subscription)>,
     pub(crate) find: results::find::Finds,
-    pub(crate) edit: results::edit::Editor,
+    pub(crate) edit: results::edit::Editors,
     pub(crate) viewers: results::viewer::Viewers,
 }
 
@@ -784,7 +784,7 @@ fn sync_look(v: &mut CobaltView, idx: usize, set: usize, grid: &Entity<TableStat
     let fmt = results::view_fmt(v, idx, set);
     let gutter = v.wb.settings.results.show_row_numbers;
     let host = cx.weak_entity();
-    let edit_input = v.grid_ui.edit.input();
+    let edit_input = v.grid_ui.edit.input(window);
     let t = &v.wb.state.tabs[idx];
     let tab = t.id;
     let diff = t.local.as_ref().map(|l| l.diff.is_some()).unwrap_or(false);
@@ -850,7 +850,6 @@ fn sync_look(v: &mut CobaltView, idx: usize, set: usize, grid: &Entity<TableStat
         }
         cx.notify();
     });
-    let _ = window;
 }
 
 /// The totals row: one aggregate per column.
@@ -882,8 +881,9 @@ fn totals_bar(v: &CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltVie
 pub fn overlays(v: &mut CobaltView, window: &mut Window, cx: &mut Context<CobaltView>) -> Vec<AnyElement> {
     v.grid_ui.inputs.begin();
     let out = match v.active_index() {
-        Some(idx) => results::windows::render(v, idx, window, cx),
-        None => Vec::new(),
+        // they open where the results are
+        Some(idx) if !crate::popout::is_out(v, v.wb.state.tabs[idx].id, crate::popout::Kind::Results) => results::windows::render(v, idx, window, cx),
+        _ => Vec::new(),
     };
     v.grid_ui.inputs.end();
     out

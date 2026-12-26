@@ -15,9 +15,13 @@ use crate::app::CobaltView;
 use cobalt_workbench::state::Selection;
 use gpui_kit::*;
 
-/// Handle a keystroke for the active tab's grid; `true` when it was taken.
+/// Handle a keystroke for the grid of the active tab, or of the tab whose results this window has; `true` when it was taken.
 pub(crate) fn on_key(v: &mut CobaltView, ev: &KeystrokeEvent, window: &mut Window, cx: &mut Context<CobaltView>) -> bool {
-    let Some(idx) = v.active_index() else { return false };
+    let idx = match crate::popout::results_tab(v, window) {
+        Some(tab) => super::tab_index(v, tab),
+        None => v.active_index(),
+    };
+    let Some(idx) = idx else { return false };
     let tab = v.wb.state.tabs[idx].id;
     let Some(ui) = v.tabs.get(&tab) else { return false };
     let Some(set) = ui.shown else { return false };

@@ -101,7 +101,10 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
     let data_sets = run.result_sets.iter().filter(|s| !s.is_plan).count();
     let layout = run.layout;
     let is_max = run.maximized.is_some();
-    let in_results = t.results_tab == ResultsTab::Results;
+    let tab = t.id;
+    let out = crate::popout::is_out(v, tab, crate::popout::Kind::Results);
+    let can_pop = crate::popout::offered(v, tab, crate::popout::Kind::Results);
+    let in_results = out || t.results_tab == ResultsTab::Results;
     let Some(vw) = view(v, idx, set) else { return div().into_any_element() };
     let charted = vw.chart.is_some();
     let pivoted = vw.pivot.is_some();
@@ -111,12 +114,13 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
     let editing = vw.edits.is_some();
     let filtered = !vw.rs.view_spec().is_identity();
     let mut row = h_flex().gap_0p5();
-    row = row.child(icon_button("results-side", if side { ph::ROWS } else { ph::COLUMNS }, if side { "Results under the editor" } else { "Results beside the editor" }, "results side").on_click(cx.listener(move |v, _, _, cx| {
+    // in a window of their own, the results have no side, and one set already has all the room
+    row = row.when(!out, |d| d.child(icon_button("results-side", if side { ph::ROWS } else { ph::COLUMNS }, if side { "Results under the editor" } else { "Results beside the editor" }, "results side").on_click(cx.listener(move |v, _, _, cx| {
         if let Some(t) = v.wb.state.tabs.get_mut(idx) {
             t.results_side = Some(!side);
         }
         cx.notify();
-    })));
+    }))));
     if in_results && data_sets > 1 {
         let glyph = match layout {
             Layout::Stacked => ph::ROWS,
@@ -185,12 +189,12 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
                 cx.notify();
             })))
         })
-        .child(tool("maximize", if is_max { ph::ARROWS_IN } else { ph::ARROWS_OUT }, if is_max { "Restore the editor" } else { "Maximize this result set (hides the editor)" }, if is_max { "restore results" } else { "maximize results" }.into()).on_click(cx.listener(move |v, _, _, cx| {
+        .when(!out || is_max || data_sets > 1, |d| d.child(tool("maximize", if is_max { ph::ARROWS_IN } else { ph::ARROWS_OUT }, if is_max && out { "Show every result set" } else if is_max { "Restore the editor" } else if out { "Show only this result set" } else { "Maximize this result set (hides the editor)" }, if is_max { "restore results" } else { "maximize results" }.into()).on_click(cx.listener(move |v, _, _, cx| {
             if let Some(r) = v.wb.state.tabs.get_mut(idx).and_then(|t| t.run.as_mut()) {
                 r.maximized = if r.maximized.is_some() { None } else { Some(set) };
             }
             cx.notify();
-        })))
+        }))))
         .child(tool("save-results", ph::FLOPPY_DISK, "Save results as…", "Save results as…".into()).on_click(cx.listener(move |v, _, _, cx| act(v, idx, ResultsAction::Export { set, selection_only: false }, cx))))
         .child(tool("copy-headers", ph::COPY, "Copy with headers (Ctrl+Shift+C)", "Copy with headers (Ctrl+Shift+C)".into()).on_click(cx.listener(move |v, _, _, cx| act(v, idx, ResultsAction::Copy { set, kind: CopyKind::TsvWithHeaders }, cx))))
         .child(tool("find-results", ph::MAGNIFYING_GLASS, "Find in results (Ctrl+F while the grid has focus)", "Find in results (Ctrl+F while the grid has focus)".into()).on_click(cx.listener(move |v, _, _, cx| {
@@ -218,7 +222,10 @@ fn tools(v: &mut CobaltView, idx: usize, set: usize, cx: &mut Context<CobaltView
         .child(tool("explore-locally", ph::ROWS, "Explore this result (pivot: rows, columns, values, filters; no SQL)", format!("explore locally {set}")).on_click(cx.listener(move |v, _, _, cx| act(v, idx, ResultsAction::ExploreLocally { set }, cx))))
         .child(tool("save-locally", ph::ARCHIVE, "Save as local table… (scratch.<name>, kept across sessions in the app data folder)", format!("save locally {set}")).on_click(cx.listener(move |v, _, _, cx| act(v, idx, ResultsAction::SaveLocally { set }, cx))))
         .child(tool("diff-locally", ph::ARROWS_LEFT_RIGHT, "Diff with another result… (added / removed / changed rows by key)", format!("diff locally {set}")).on_click(cx.listener(move |v, _, _, cx| act(v, idx, ResultsAction::DiffLocally { set }, cx))))
-        .child(tool("pop-out", ph::ARROW_SQUARE_OUT, "Open result set in its own tab", "Open result set in its own tab".into()).on_click(cx.listener(move |v, _, _, cx| act(v, idx, ResultsAction::PopOut { set }, cx))));
+        .child(tool("pop-out", ph::TABS, "Open result set in its own tab", "Open result set in its own tab".into()).on_click(cx.listener(move |v, _, _, cx| act(v, idx, ResultsAction::PopOut { set }, cx))));
+    if can_pop {
+        row = row.child(icon_button("results-pop-out", ph::ARROW_SQUARE_OUT, "Pop out: move the results to their own window", "pop out results").on_click(cx.listener(move |v, _, window, cx| crate::popout::open(v, tab, crate::popout::Kind::Results, window, cx))));
+    }
     if filtered {
         row = row.child(tool("clear-filters", ph::FUNNEL_X, "Clear filters and sorts", "Clear filters and sorts".into()).on_click(cx.listener(move |v, _, _, cx| act(v, idx, ResultsAction::ApplyView { set, spec: Default::default() }, cx))));
     }
@@ -280,7 +287,7 @@ fn toggle_map(v: &mut CobaltView, idx: usize, set: usize) {
 fn history(v: &mut CobaltView, idx: usize, cx: &mut Context<CobaltView>) -> AnyElement {
     let theme = cx.theme().clone();
     let t = &v.wb.state.tabs[idx];
-    if t.past_runs.is_empty() || t.results_tab != ResultsTab::Results {
+    if t.past_runs.is_empty() || (t.results_tab != ResultsTab::Results && !crate::popout::is_out(v, t.id, crate::popout::Kind::Results)) {
         return div().into_any_element();
     }
     let live = t.is_running();

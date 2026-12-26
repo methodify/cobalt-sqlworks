@@ -41,6 +41,11 @@ impl Finds {
         self.want_focus.insert((tab, set));
     }
 
+    /// The results of a tab went to another window, which needs text boxes of its own.
+    pub(crate) fn moved(&mut self, tab: TabId) {
+        self.inputs.retain(|k, _| k.0 != tab);
+    }
+
     fn forget(&mut self, key: Key) {
         self.inputs.remove(&key);
         self.scans.remove(&key);

@@ -2,7 +2,8 @@
 
 *Status: slice A (the plan and the cell viewer) built 2026-12-24 (w-6d60); the code is in
 `crates/cobalt-gpui/src/popout.rs`. The operator agreed to the recommendations in section 5 on
-2026-12-23. Slices B (w-ce6d) and C (w-6acc) wait for a decision.*
+2026-12-23. Slice B (result sets with the chart, pivot, graph, and map) built 2026-12-25 (w-ce6d).
+Slice C, dashboards (w-6acc), is next.*
 
 You press **Pop out** on a plan, and it moves to its own window, which you can put on a second
 monitor while you edit the query. Next time, it opens where you left it.
@@ -45,6 +46,11 @@ one question and closes isn't.
   is gone, the window opens over the main one. The main window already works this way. A second
   window of the same kind opens slightly offset.
 - **After a restart, nothing pops out by itself**, because results and plans aren't kept.
+- **The results move as a whole**: every set of the run, in the layout you chose, with the tools, the
+  run history, the find bar, and the filter windows. A line at the bottom shows how the run stands and
+  what the selected cells add up to. The window stays with its tab while you work in another one.
+- **A question or a new tab opens in the main window**, for example **Save as table**. If it is a
+  question, Cobalt first shows the tab it is about.
 - **Keys.** The view's own shortcuts work in its window. F5 there runs the tab's query, so you can
   rerun it without going back.
 
@@ -62,7 +68,11 @@ step. These parts assume a single window today and need work:
 - the agent channel and the check scripts, which look for one window
 - background work: GPUI's `update_in` uses the window that drew the state last, so the loops that run
   the app name the main window themselves
-- text boxes: one belongs to the window that made it, so each pop-out window has its own
+- text boxes: one belongs to the window that made it, so each pop-out window has its own. The find bar's
+  is made again when the results change windows; its text is in the state.
+- floating windows (a filter, Top values, the cell viewer): each window keeps its own list
+  (`floats::swap`), which decides what gets the keyboard and what Escape closes
+- the grid itself moves: a table isn't tied to a window, so its scroll position and selection stay
 
 Slices: **A** the window itself, the cell viewer, and the plan; **B** result sets with the chart,
 pivot, and graph; **C** dashboards.
