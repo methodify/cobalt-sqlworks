@@ -11,7 +11,7 @@ use crate::kit::{self, ph};
 use cobalt_core::{ApplicationIntent, AuthMethod, Color, Encrypt, SshAuth};
 use cobalt_workbench::state::{ConnState, ConnectPurpose, ConnectionDialog};
 
-const ENGINE_LABELS: [&str; 6] = ["SQL Server, Azure SQL, Fabric", "SQLite database file", "DuckDB database file", "PostgreSQL", "Bacpac file (read-only)", "Kusto (Azure Data Explorer, Eventhouse)"];
+const ENGINE_LABELS: [&str; 7] = ["SQL Server, Azure SQL, Fabric", "SQLite database file", "DuckDB database file", "PostgreSQL", "Bacpac file (read-only)", "Kusto (Azure Data Explorer, Eventhouse)", "DuckDB server (Quack)"];
 const ENCRYPT: [(Encrypt, &str); 3] = [(Encrypt::Strict, "Strict (TDS 8)"), (Encrypt::Mandatory, "Mandatory"), (Encrypt::Optional, "Optional")];
 const INTENT: [(ApplicationIntent, &str); 2] = [(ApplicationIntent::ReadWrite, "ReadWrite"), (ApplicationIntent::ReadOnly, "ReadOnly")];
 
@@ -29,6 +29,10 @@ fn set_engine(d: &mut ConnectionDialog, i: usize) {
     d.engine_index = i;
     if matches!(i, 1 | 2 | 4) {
         d.auth_index = 7;
+    } else if i == ops::QUACK_INDEX {
+        d.auth_index = 0;
+        // Optional means plain HTTP here
+        d.profile.options.encrypt = Encrypt::Mandatory;
     } else if i == 3 {
         d.auth_index = 0;
         if d.profile.options.encrypt == Encrypt::Mandatory {
@@ -80,6 +84,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let agents_on = v.wb.settings.agents.enabled;
     let azure_on = v.wb.settings.features.azure_discovery;
     let kusto_on = v.wb.settings.features.kusto;
+    let quack_on = v.wb.settings.features.duckdb_servers;
     let ui = &mut v.dialogs_ui.data;
     let Dialog::Connection(d) = &mut v.wb.state.dialog else { return div().into_any_element() };
     ui.open(format!("conn:{:?}", d.profile.id));
@@ -88,8 +93,9 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
     let file_db = matches!(d.engine_index, 1 | 2 | 4);
     let postgres = d.engine_index == 3;
     let kusto = d.engine_index == ops::KUSTO_INDEX;
-    let networked = d.engine_index == 0 || postgres || kusto;
-    if postgres {
+    let quack = d.engine_index == ops::QUACK_INDEX;
+    let networked = d.engine_index == 0 || postgres || kusto || quack;
+    if postgres || quack {
         d.auth_index = 0;
     } else if kusto && !KUSTO_AUTH.contains(&d.auth_index) {
         d.auth_index = 1;
@@ -102,7 +108,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         }
     } else if kusto {
         "https://mycluster.westeurope.kusto.windows.net"
-    } else if postgres {
+    } else if postgres || quack {
         "host or host:port"
     } else {
         "host, host,port, host\\instance, (localdb)\\MSSQLLocalDB, or Fabric endpoint"
@@ -113,7 +119,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         server.update(cx, |s, cx| s.focus(window, cx));
         d.focus_done = true;
     }
-    let port = (networked && !kusto).then(|| ui.text("port", &mut d.port_text, if postgres { "5432" } else { "1433" }, false, window, cx));
+    let port = (networked && !kusto).then(|| ui.text("port", &mut d.port_text, if postgres { "5432" } else if quack { "9494" } else { "1433" }, false, window, cx));
     let conn_string = (d.engine_index == 0).then(|| ui.text("conn-string", &mut d.conn_string, "Server=…;Database=…;User ID=…;Password=…", false, window, cx));
     let auth = if networked { d.auth_index } else { usize::MAX };
     let (mut user_in, mut password_in, mut tenant_in, mut hint_in, mut client_in, mut secret_in, mut cert_in) = (None, None, None, None, None, None, None);
@@ -121,7 +127,9 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         0 => {
             let mut user = d.profile.auth.user_name().unwrap_or("").to_string();
             let before = user.clone();
-            user_in = Some(ui.text("user", &mut user, "", false, window, cx));
+            if !quack {
+                user_in = Some(ui.text("user", &mut user, "", false, window, cx));
+            }
             if user != before {
                 let pw = match &d.profile.auth {
                     AuthMethod::SqlLogin { password, .. } => password.clone(),
@@ -148,10 +156,10 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         6 => client_in = Some(ui.text("client-id", &mut d.sp_client_id, "optional: a user-assigned identity", false, window, cx)),
         _ => {}
     }
-    let database_in = networked.then(|| ui.opt_text("database", &mut d.profile.database, if postgres { "postgres" } else if kusto { "optional: the first one you can see" } else { "<default>" }, window, cx));
+    let database_in = (networked && !quack).then(|| ui.opt_text("database", &mut d.profile.database, if postgres { "postgres" } else if kusto { "optional: the first one you can see" } else { "<default>" }, window, cx));
     let name_in = ui.opt_text("name", &mut d.profile.name, "optional friendly name", window, cx);
     // a connection that has a tunnel shows it whatever the setting says
-    let ssh_section = networked && !kusto && (ssh_on || d.use_ssh);
+    let ssh_section = networked && !kusto && !quack && (ssh_on || d.use_ssh);
     let ssh_auth = ops::ssh_auth_index(&d.ssh.auth);
     let ssh_in = (ssh_section && d.use_ssh).then(|| {
         let saved = d.ssh.secret.is_some() && d.profile.options.ssh.as_ref().is_some_and(|s| ops::ssh_auth_index(&s.auth) == ssh_auth);
@@ -175,11 +183,11 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
 
     // ---- the form ----
     let mut form = v_flex().w(px(450.)).gap_1();
-    // Kusto is the last one; a connection that has it shows it whatever the setting says
-    let engines = &ENGINE_LABELS[..if kusto_on || kusto { ENGINE_LABELS.len() } else { ops::KUSTO_INDEX }];
+    // a connection that has an engine shows it whatever the setting says
+    let engines: Vec<usize> = (0..ENGINE_LABELS.len()).filter(|i| (*i != ops::KUSTO_INDEX || kusto_on || kusto) && (*i != ops::QUACK_INDEX || quack_on || quack)).collect();
     form = form.child(row(
         "Engine",
-        combo("conn-engine", "Engine", engines[d.engine_index.min(engines.len() - 1)], engines.iter().enumerate().map(|(i, l)| (l.to_string(), i == d.engine_index)).collect(), 300., |v, i, _, _| edit(v, |d| set_engine(d, i)), cx),
+        combo("conn-engine", "Engine", ENGINE_LABELS[d.engine_index.min(ENGINE_LABELS.len() - 1)], engines.iter().map(|i| (ENGINE_LABELS[*i].to_string(), *i == d.engine_index)).collect(), 300., move |v, i, _, _| edit(v, |d| set_engine(d, engines[i])), cx),
     ));
     if file_db {
         form = form.child(row(
@@ -212,7 +220,9 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         if let Some(p) = &port {
             form = form.child(row("Port", input(p, "Port", 80.)));
         }
-        if postgres {
+        if quack {
+            form = form.child(row("", muted("A DuckDB that runs quack_serve. The first connection downloads DuckDB's own library and its httpfs and quack extensions.", cx).max_w(px(300.))));
+        } else if postgres {
             form = form.child(row("Authentication", div().text_sm().child("User name and password")));
         } else {
             if azure_on && !kusto {
@@ -253,8 +263,8 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         }
         if let Some(p) = &password_in {
             form = form.child(row(
-                "Password",
-                h_flex().gap_3().child(input(p, "Password", 200.)).child(check("conn-remember", "Remember", d.remember_password, true, |dl, c| {
+                if quack { "Token" } else { "Password" },
+                h_flex().gap_3().child(input(p, if quack { "Token" } else { "Password" }, 200.)).child(check("conn-remember", "Remember", d.remember_password, true, |dl, c| {
                     if let Dialog::Connection(d) = dl {
                         d.remember_password = c;
                     }
@@ -401,7 +411,7 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
             }
         }, cx),
     ));
-    if cobalt_workbench::agents::can_allow(d.profile.engine) {
+    if cobalt_workbench::agents::can_allow(ops::engine_of(d)) {
         form = form.child(row(
             "",
             v_flex()
@@ -439,7 +449,16 @@ pub(super) fn render(v: &mut CobaltView, window: &mut Window, cx: &mut Context<C
         let enc_label = ENCRYPT.iter().find(|(e, _)| *e == o.encrypt).map(|(_, l)| *l).unwrap_or("Mandatory");
         let int_label = INTENT.iter().find(|(e, _)| *e == o.application_intent).map(|(_, l)| *l).unwrap_or("ReadWrite");
         let timeouts = [("Application name", input(app_in, "Application name", 250.)), ("Connect timeout (s)", input(ct_in, "Connect timeout (s)", 80.)), ("Command timeout (s, 0 = none)", input(cmd_in, "Command timeout (s, 0 = none)", 80.))];
-        let adv = if kusto {
+        let adv = if quack {
+            v_flex().pl_4().gap_1().child(row(
+                "",
+                check("conn-quack-plain", "Connect without TLS", o.encrypt == Encrypt::Optional, true, |dl, c| {
+                    if let Dialog::Connection(d) = dl {
+                        d.profile.options.encrypt = if c { Encrypt::Optional } else { Encrypt::Mandatory };
+                    }
+                }, cx),
+            )).child(row("", muted("Without TLS, the token and your data can be read on the way. Use it only on a network you trust. A server on this computer never uses TLS.", cx).max_w(px(300.))))
+        } else if kusto {
             v_flex().pl_4().gap_1().child(row(
                 "",
                 check("conn-kusto-ro", "Read-only (the cluster refuses what would change something)", o.read_only, true, |dl, c| {

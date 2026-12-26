@@ -403,7 +403,7 @@ fn database(state: &AppState, p: &ConnectionProfile, db: &DatabaseInfo, engine: 
     // a file database has no schemas: the engine's capabilities (or the family's, before the probe answers) decide
     let caps = engine.map(|e| e.capabilities).unwrap_or_else(|| match p.engine {
         EngineFamily::Sqlite => EngineKind::Sqlite.capabilities(),
-        EngineFamily::DuckDb => EngineKind::DuckDb.capabilities(),
+        EngineFamily::DuckDb | EngineFamily::Quack => EngineKind::DuckDb.capabilities(),
         EngineFamily::Postgres => EngineKind::Postgres.capabilities(),
         EngineFamily::Bacpac => EngineKind::Bacpac.capabilities(),
         EngineFamily::Kusto => EngineKind::Kusto.capabilities(),

@@ -19,7 +19,7 @@ founder-facing test notes in `docs/alpha_notes.md`.
 
 ```
 crates/cobalt-core      shared types (profiles, engines, SqlType<->Arrow, catalog, settings)
-crates/cobalt-driver    Driver/Connection traits; mssql impl over vendor/tiberius-ng (patched, see D003); sqlite impl over rusqlite; duckdb impl over cobalt-duckdb; postgres impl over tokio-postgres (D013); kusto impl over its REST API (D018, docs/design/kusto.md)
+crates/cobalt-driver    Driver/Connection traits; mssql impl over vendor/tiberius-ng (patched, see D003); sqlite impl over rusqlite; duckdb impl over cobalt-duckdb, also for a DuckDB server (Quack, docs/design/duckdb_server.md); postgres impl over tokio-postgres (D013); kusto impl over its REST API (D018, docs/design/kusto.md)
 crates/cobalt-sqlite    shared SQLite plumbing (rusqlite): declared types, Arrow rows into inserts, file writer, affinity reading
 crates/cobalt-duckdb    DuckDB through its C API loaded at run time (libloading; the official library downloaded on first use, D011)
 crates/cobalt-results   Arrow chunk store: spill, display cache, sort/filter views, summaries
@@ -41,7 +41,7 @@ assets/world.bin        outlines under the map view (scripts/make-world.py, from
 assets/                 icon.svg / logo.svg (source of truth) + rendered PNGs and icon.ico (resvg + Pillow)
 site/                   GitHub Pages homepage (static; lists the latest release via the GitHub API)
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)
-scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/dacpac/bacpac/agents/kusto/querystore.sh (checks on a test copy)
+scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/dacpac/bacpac/agents/kusto/quack/querystore.sh (checks on a test copy)
 tests/seed.sql          test database for the Docker SQL Server
 tests/seed_postgres.sql test database for the Docker PostgreSQL
 ```
@@ -73,6 +73,8 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
   Azure; it never signs in.
 - Kusto: `cargo test -p cobalt-driver --test kusto` and `scripts/gpui-kusto.sh` use stand-ins and never sign in; the
   live part needs a token file (docs/design/kusto.md).
+- DuckDB servers (Quack): `cargo test -p cobalt-driver --test quack` (set `COBALT_TEST_DUCKDB`) and `scripts/gpui-quack.sh`
+  start servers on localhost (docs/design/duckdb_server.md).
 - Dacpac publish: `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver --test publish`; add `COBALT_TEST_SCHEMA=1` for the four
   sample databases (docs/design/schema_model.md). `scripts/gpui-dacpac.sh` checks the dialogs.
 - Coding agents: `cargo test -p cobalt-workbench --test agents` (with the same variables for SQL Server, PostgreSQL, and

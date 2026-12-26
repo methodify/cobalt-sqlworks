@@ -327,6 +327,7 @@ pub fn open_connection_dialog_from(state: &mut AppState, cx: &Ctx, profile: Conn
         cobalt_core::EngineFamily::Postgres => 3,
         cobalt_core::EngineFamily::Bacpac => 4,
         cobalt_core::EngineFamily::Kusto => KUSTO_INDEX,
+        cobalt_core::EngineFamily::Quack => QUACK_INDEX,
         cobalt_core::EngineFamily::Tds => 0,
     };
     let ssh = profile.options.ssh.clone().unwrap_or_default();
@@ -425,6 +426,10 @@ pub fn file_database_note(engine_index: usize, local_data_dir: &std::path::Path)
 /// Build the profile's `AuthMethod` from the dialog fields (without secrets).
 pub fn auth_from_dialog(d: &ConnectionDialog) -> AuthMethod {
     let opt = |s: &str| if s.trim().is_empty() { None } else { Some(s.trim().to_string()) };
+    if d.engine_index == QUACK_INDEX {
+        // a token and no user: kept and asked for as a password
+        return AuthMethod::SqlLogin { user: "token".into(), password: None };
+    }
     match d.auth_index {
         0 => AuthMethod::SqlLogin { user: d.profile.auth.user_name().unwrap_or("").to_string(), password: None },
         1 => AuthMethod::EntraInteractive { tenant: opt(&d.tenant), account_hint: opt(&d.account_hint) },
@@ -439,15 +444,18 @@ pub fn auth_from_dialog(d: &ConnectionDialog) -> AuthMethod {
 
 /// Kusto's place in the dialog's list of engines.
 pub const KUSTO_INDEX: usize = 5;
+/// A DuckDB server's place there.
+pub const QUACK_INDEX: usize = 6;
 
 /// The engine picked in the dialog.
-fn engine_of(d: &ConnectionDialog) -> cobalt_core::EngineFamily {
+pub fn engine_of(d: &ConnectionDialog) -> cobalt_core::EngineFamily {
     match d.engine_index {
         1 => cobalt_core::EngineFamily::Sqlite,
         2 => cobalt_core::EngineFamily::DuckDb,
         3 => cobalt_core::EngineFamily::Postgres,
         4 => cobalt_core::EngineFamily::Bacpac,
         KUSTO_INDEX => cobalt_core::EngineFamily::Kusto,
+        QUACK_INDEX => cobalt_core::EngineFamily::Quack,
         _ => cobalt_core::EngineFamily::Tds,
     }
 }
@@ -477,8 +485,8 @@ fn forget_others(ssh: &mut cobalt_core::SshOptions, trusted: Option<&(String, u1
 /// The SSH settings in the dialog, checked; the typed secret is in `typed`. `None` = no tunnel.
 pub fn ssh_from_dialog(d: &ConnectionDialog) -> Result<Option<cobalt_core::SshOptions>, String> {
     use cobalt_core::SshAuth;
-    // 1 and 2 are files; Kusto is a web service
-    if !d.use_ssh || matches!(d.engine_index, 1 | 2 | KUSTO_INDEX) {
+    // 1 and 2 are files; Kusto and a DuckDB server speak HTTP
+    if !d.use_ssh || matches!(d.engine_index, 1 | 2 | KUSTO_INDEX | QUACK_INDEX) {
         return Ok(None);
     }
     let mut ssh = d.ssh.clone();
@@ -577,6 +585,12 @@ pub fn save_connection_dialog(state: &mut AppState, cx: &Ctx) -> Option<Connecti
     }
     if p.engine == cobalt_core::EngineFamily::Kusto {
         if let Err(e) = kusto_target(&mut p) {
+            d.error = Some((e, None));
+            return None;
+        }
+    }
+    if p.engine == cobalt_core::EngineFamily::Quack {
+        if let Err(e) = quack_target(&mut p) {
             d.error = Some((e, None));
             return None;
         }
@@ -1257,6 +1271,15 @@ fn kusto_target(p: &mut ConnectionProfile) -> Result<(), String> {
     Ok(())
 }
 
+/// A DuckDB server's profile, with `quack:host:port` taken apart.
+fn quack_target(p: &mut ConnectionProfile) -> Result<(), String> {
+    let a = cobalt_driver::duckdb::quack::Address::parse(&p.server, p.port)?;
+    p.server = a.host;
+    p.port = Some(a.port);
+    p.database = None;
+    Ok(())
+}
+
 pub fn test_connection(state: &mut AppState, cx: &Ctx) {
     let Dialog::Connection(d) = &mut state.dialog else { return };
     let mut p = d.profile.clone();
@@ -1265,6 +1288,12 @@ pub fn test_connection(state: &mut AppState, cx: &Ctx) {
     p.auth = auth_from_dialog(d);
     if p.engine == cobalt_core::EngineFamily::Kusto {
         if let Err(e) = kusto_target(&mut p) {
+            d.test_result = Some(Err(e));
+            return;
+        }
+    }
+    if p.engine == cobalt_core::EngineFamily::Quack {
+        if let Err(e) = quack_target(&mut p) {
             d.test_result = Some(Err(e));
             return;
         }
@@ -2307,7 +2336,7 @@ pub fn dialect_of(engine: cobalt_core::EngineFamily) -> cobalt_sql::Dialect {
     match engine {
         EngineFamily::Tds => cobalt_sql::Dialect::TSql,
         EngineFamily::Sqlite => cobalt_sql::Dialect::Sqlite,
-        EngineFamily::DuckDb => cobalt_sql::Dialect::DuckDb,
+        EngineFamily::DuckDb | EngineFamily::Quack => cobalt_sql::Dialect::DuckDb,
         EngineFamily::Postgres => cobalt_sql::Dialect::Postgres,
         EngineFamily::Bacpac => cobalt_sql::Dialect::Local,
         EngineFamily::Kusto => cobalt_sql::Dialect::Kql,
@@ -3068,6 +3097,10 @@ pub fn start_import(state: &mut AppState, cx: &Ctx) {
     }
     if t.syntax() == crate::editor_text::Syntax::Kql {
         d.result = Some(Err("Cobalt doesn't load files into Kusto. Choose the local engine, or another connection.".into()));
+        return;
+    }
+    if t.profile.as_ref().is_some_and(|p| p.engine == cobalt_core::EngineFamily::Quack) {
+        d.result = Some(Err("Cobalt doesn't load files into a DuckDB server yet. Choose the local engine, or another connection.".into()));
         return;
     }
     let tab_id = t.id;

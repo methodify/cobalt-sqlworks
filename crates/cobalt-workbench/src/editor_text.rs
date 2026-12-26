@@ -188,7 +188,7 @@ impl EditorTab {
             Syntax::Dax
         } else if self.profile.as_ref().map(|p| p.engine == cobalt_core::EngineFamily::Postgres).unwrap_or(false) {
             Syntax::Postgres
-        } else if self.profile.as_ref().map(|p| p.engine == cobalt_core::EngineFamily::DuckDb).unwrap_or(false) {
+        } else if self.profile.as_ref().map(|p| p.engine.is_duckdb()).unwrap_or(false) {
             Syntax::DuckDb
         } else if self.profile.as_ref().is_some_and(|p| p.engine == cobalt_core::EngineFamily::Kusto) {
             Syntax::Kql

@@ -56,6 +56,7 @@ brief plus four parallel research passes (web + source-code reading), ~25k words
 - `design/diagnostics.md` — **Collect Diagnostics**: what the report records, why it can't hold a name, and what it found about opening a bacpac.
 - `design/dacpac.md` — extract a dacpac and publish one: the plan, its risk labels, and how the script undoes itself.
 - `design/kusto.md` — Azure Data Explorer and Fabric Eventhouse: sign-in, running and browsing KQL, and what is left out (Slate 7).
+- `design/duckdb_server.md` — a remote DuckDB over the Quack protocol: sessions, cancel, and what 1.5.6 can't do (Slate 7).
 - `design/feedback.md` — Help › Send Feedback: a marked-up picture and a note; where it goes is open.
 - `design/pop_out_windows.md` — the plan and the cell viewer in their own window (built), and which views come next.
 - `design/translations.md` — proposal: how translations would work, how much text there is, and what needs a decision.

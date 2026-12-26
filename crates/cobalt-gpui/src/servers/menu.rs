@@ -193,7 +193,7 @@ fn object(state: &AppState, profile: cobalt_core::ProfileId, obj: &cobalt_core::
         v.push(it("Copy to SQLite file…", TreeAction::CopyToSqlite { profile, obj: obj.clone() }));
         v.push(it("Copy to DuckDB file…", TreeAction::CopyToDuckDb { profile, obj: obj.clone() }));
     }
-    if k == ObjectKind::Table && !bacpac && !kusto {
+    if k == ObjectKind::Table && !bacpac && !kusto && p.is_none_or(|p| p.engine != EngineFamily::Quack) {
         v.push(it("Edit Data", TreeAction::EditData { profile, obj: obj.clone() }));
     }
     if is_file && table_like {

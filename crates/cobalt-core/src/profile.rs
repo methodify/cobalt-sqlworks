@@ -19,6 +19,8 @@ pub enum EngineFamily {
     Bacpac,
     /// Azure Data Explorer or a Fabric Eventhouse: KQL over HTTPS (`server` is the cluster's address).
     Kusto,
+    /// A DuckDB server over the Quack protocol (`server` and `port`; the token is the password).
+    Quack,
 }
 
 impl EngineFamily {
@@ -34,18 +36,23 @@ impl EngineFamily {
             EngineFamily::Postgres => "PostgreSQL",
             EngineFamily::Bacpac => "Bacpac",
             EngineFamily::Kusto => "Kusto",
+            EngineFamily::Quack => "DuckDB server",
         }
     }
     /// Identifiers are quoted with `"double quotes"` (not `[brackets]`).
     pub fn double_quotes(self) -> bool {
-        matches!(self, EngineFamily::Sqlite | EngineFamily::DuckDb | EngineFamily::Postgres | EngineFamily::Bacpac)
+        matches!(self, EngineFamily::Sqlite | EngineFamily::DuckDb | EngineFamily::Quack | EngineFamily::Postgres | EngineFamily::Bacpac)
+    }
+    /// The engine reads DuckDB's SQL, from a file or a server.
+    pub fn is_duckdb(self) -> bool {
+        matches!(self, EngineFamily::DuckDb | EngineFamily::Quack)
     }
     /// The default schema new tables land in when none is given.
     pub fn default_schema(self) -> &'static str {
         match self {
             EngineFamily::Tds | EngineFamily::Bacpac => "dbo",
             EngineFamily::Postgres => "public",
-            EngineFamily::Sqlite | EngineFamily::DuckDb | EngineFamily::Kusto => "",
+            EngineFamily::Sqlite | EngineFamily::DuckDb | EngineFamily::Quack | EngineFamily::Kusto => "",
         }
     }
 }

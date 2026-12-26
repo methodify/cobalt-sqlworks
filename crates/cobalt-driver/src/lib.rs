@@ -319,7 +319,7 @@ impl Driver for MultiDriver {
         match profile.engine {
             cobalt_core::EngineFamily::Tds => self.tds.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::Sqlite => self.sqlite.connect(profile, creds, role).await,
-            cobalt_core::EngineFamily::DuckDb => self.duckdb.connect(profile, creds, role).await,
+            cobalt_core::EngineFamily::DuckDb | cobalt_core::EngineFamily::Quack => self.duckdb.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::Postgres => self.postgres.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::Kusto => self.kusto.connect(profile, creds, role).await,
             cobalt_core::EngineFamily::Bacpac => self.bacpac.connect(profile, creds, role).await,

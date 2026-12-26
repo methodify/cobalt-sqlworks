@@ -18,6 +18,12 @@
   KQL and offers tables, operators, and columns as you type. **Ctrl+Enter** runs the query at the
   caret (a blank line ends a query), and rows show as they arrive. You sign in with Microsoft Entra.
   To hide the engine, turn off **Settings > Advanced > Features > Kusto connections**.
+- **Connect to a DuckDB server.** Choose **DuckDB server (Quack)** as the engine of a new connection, and
+  enter the server and its token. You browse and query a DuckDB that runs `quack_serve` as you do a
+  DuckDB file. The first connection downloads DuckDB and two of its extensions. If a table on the
+  server has a foreign key, transactions and temporary tables don't work, because DuckDB 1.5.6 can't
+  attach such a server. Edit Data and file import don't work on a server yet. To hide the engine, turn
+  off **Settings > Advanced > Features > DuckDB server connections**.
 - **Put a plan or the cell viewer in its own window.** Choose **Pop out** in the plan's toolbar or in
   the cell viewer, and move the window to another monitor while you edit the query. A new run shows
   its plan in the same window, and the cell viewer follows the cell you select. Close the window, and

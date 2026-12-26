@@ -91,7 +91,7 @@ pub fn catalog_from_columns(name: &str, cols: &[ColumnInfo]) -> ModelCatalog {
 
 /// DuckDB, or a bacpac, whose SQL is close to DuckDB's.
 fn state_engine_is_duckdb(p: &Option<cobalt_core::ConnectionProfile>) -> bool {
-    p.as_ref().map(|p| matches!(p.engine, cobalt_core::EngineFamily::DuckDb | cobalt_core::EngineFamily::Bacpac)).unwrap_or(false)
+    p.as_ref().map(|p| p.engine.is_duckdb() || p.engine == cobalt_core::EngineFamily::Bacpac).unwrap_or(false)
 }
 
 fn bracket(s: &str) -> String {

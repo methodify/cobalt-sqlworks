@@ -27,13 +27,13 @@ lane() { # slot, then groups of scripts; a group shares one copy
     for _ in $(seq 20); do alive "$pid" || break; sleep 0.3; done
   done
 }
-lane a editor messages plan feedback &
-lane b "keys pointer dialogs ssh azure kusto" dacpac querystore bacpac &
+lane a editor messages plan feedback quack bacpac &
+lane b "keys pointer dialogs ssh azure kusto" dacpac querystore &
 lane c themes results local notebook guard settings agents popout &
 wait
 
 bad=0
-for s in keys pointer dialogs ssh azure kusto dacpac querystore bacpac editor notebook local guard settings agents popout results messages plan feedback themes; do
+for s in keys pointer dialogs ssh azure kusto quack dacpac querystore bacpac editor notebook local guard settings agents popout results messages plan feedback themes; do
   log="$logs/$s.log"
   grep "^FAIL" "$log"
   echo "$s: $(grep -c '^ok' "$log") ok, $(tail -1 "$log")"

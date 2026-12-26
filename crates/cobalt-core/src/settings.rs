@@ -87,13 +87,16 @@ pub struct FeatureSettings {
     /// Kusto (Azure Data Explorer, Fabric Eventhouse) in the connection dialog. Connections that
     /// exist keep working.
     pub kusto: bool,
+    /// DuckDB servers (the Quack protocol) in the connection dialog. Connections that exist keep
+    /// working.
+    pub duckdb_servers: bool,
     /// Top and regressed queries from a SQL Server database's Query Store.
     pub query_store: bool,
 }
 
 impl Default for FeatureSettings {
     fn default() -> Self {
-        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true, result_map: true, ssh_tunnels: true, azure_discovery: true, feedback: true, dacpac: true, bacpac: true, pop_out_windows: true, kusto: true, query_store: true }
+        Self { plan_findings: true, plan_minimap: true, plan_flame_chart: true, engine_plan_graphs: true, catalog_foreign_keys: true, fabric_studio: true, result_graph: true, result_map: true, ssh_tunnels: true, azure_discovery: true, feedback: true, dacpac: true, bacpac: true, pop_out_windows: true, kusto: true, duckdb_servers: true, query_store: true }
     }
 }
 

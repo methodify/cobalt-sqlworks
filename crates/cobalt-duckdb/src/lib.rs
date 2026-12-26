@@ -207,6 +207,40 @@ pub fn open(root: &Path, path: &Path, read_only: bool) -> std::result::Result<Ar
     open_with(root, path, read_only, false)
 }
 
+/// A database in memory that nothing else shares: the client side of a DuckDB server.
+pub fn open_memory(root: &Path) -> std::result::Result<Arc<Database>, String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let loaded = load(root)?;
+    let mut handle: api::Database = std::ptr::null_mut();
+    let mut err: *mut c_char = std::ptr::null_mut();
+    let st = unsafe { (loaded.api.open_ext)(c":memory:".as_ptr(), &mut handle, std::ptr::null_mut(), &mut err) };
+    if st != SUCCESS {
+        let msg = unsafe { api::text(err) };
+        if !err.is_null() {
+            unsafe { (loaded.api.free)(err as *mut c_void) };
+        }
+        return Err(if msg.is_empty() { "could not start DuckDB".into() } else { msg });
+    }
+    // a name of its own: databases are told apart by path
+    let path = PathBuf::from(format!(":memory:{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    Ok(Arc::new(Database { loaded, handle, path, read_only: false }))
+}
+
+/// Load one of DuckDB's core extensions, downloading it into the library's own folder the first
+/// time. DuckDB checks its signature.
+pub fn ensure_extension(conn: &Connection, root: &Path, name: &str) -> std::result::Result<(), String> {
+    // one download at a time: two connections can open together
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock();
+    let dir = install_dir(root).join("extensions");
+    conn.execute(&format!("SET extension_directory = {}", lit(&dir.to_string_lossy().replace('\\', "/"))))?;
+    if conn.execute(&format!("LOAD {}", quote(name))).is_ok() {
+        return Ok(());
+    }
+    conn.execute(&format!("INSTALL {} FROM core", quote(name))).map_err(|e| format!("DuckDB's {name} extension could not be downloaded: {e}"))?;
+    conn.execute(&format!("LOAD {}", quote(name))).map(|_| ())
+}
+
 /// Open the database at `path` for a coding agent: read-only, and unable to reach any other file.
 /// Both hold for a whole instance, so this fails while the file is open for anything else.
 pub fn open_alone(root: &Path, path: &Path) -> std::result::Result<Arc<Database>, String> {

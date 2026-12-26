@@ -92,7 +92,8 @@ pub struct Agents {
 
 /// Whether agents can be allowed on this kind of connection at all.
 pub fn can_allow(engine: EngineFamily) -> bool {
-    engine != EngineFamily::Bacpac
+    // nothing keeps a DuckDB server read-only
+    !matches!(engine, EngineFamily::Bacpac | EngineFamily::Quack)
 }
 
 impl Agents {

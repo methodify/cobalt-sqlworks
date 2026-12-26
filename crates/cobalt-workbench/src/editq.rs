@@ -126,6 +126,9 @@ pub fn begin(state: &mut AppState, cx: &Ctx, idx: usize, set: usize) -> Result<(
     if p.engine == cobalt_core::EngineFamily::Kusto {
         return Err("Kusto keeps rows as they arrived, so they can't be edited.".into());
     }
+    if p.engine == cobalt_core::EngineFamily::Quack {
+        return Err("Edit Data doesn't work on a DuckDB server yet. Write an UPDATE instead.".into());
+    }
     let path = std::path::PathBuf::from(&p.server);
     let Some(run) = t.run.as_ref() else { return Err("Run a SELECT over one table first.".into()) };
     if run.is_live() {

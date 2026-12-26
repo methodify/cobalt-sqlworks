@@ -4,6 +4,8 @@
 //! to the grid's types (nested values as text), through a bounded channel. Cancel is
 //! `duckdb_interrupt`. The catalog comes from DuckDB's own `duckdb_*()` table functions.
 
+pub mod quack;
+
 use crate::*;
 use arrow::record_batch::RecordBatch;
 use async_trait::async_trait;
@@ -22,9 +24,17 @@ impl Driver for DuckDbDriver {
         "DuckDB"
     }
 
-    async fn connect(&self, profile: &ConnectionProfile, _creds: &ResolvedCredentials, role: ConnectionRole) -> Result<Box<dyn Connection>> {
+    async fn connect(&self, profile: &ConnectionProfile, creds: &ResolvedCredentials, role: ConnectionRole) -> Result<Box<dyn Connection>> {
         let root = self.root.clone();
         let profile = profile.clone();
+        if profile.engine == EngineFamily::Quack {
+            let token = match creds {
+                ResolvedCredentials::SqlLogin { password, .. } => password.clone(),
+                _ => return Err(DriverError::Connect("A DuckDB server needs its token.".into())),
+            };
+            let c = tokio::task::spawn_blocking(move || DuckDbConnection::open_server(&root, &profile, token, role)).await.map_err(|e| DriverError::Other(e.to_string()))??;
+            return Ok(Box::new(c));
+        }
         let c = tokio::task::spawn_blocking(move || DuckDbConnection::open(&root, &profile, role)).await.map_err(|e| DriverError::Other(e.to_string()))??;
         Ok(Box::new(c))
     }
@@ -49,8 +59,43 @@ pub fn ensure_library(root: &Path) -> std::result::Result<(), String> {
 
 type Job = Box<dyn FnOnce(&mut cobalt_duckdb::Connection) + Send>;
 
+/// The thread that owns a client connection, and how to interrupt it.
+struct Worker {
+    jobs: std::sync::mpsc::Sender<Job>,
+    interrupter: cobalt_duckdb::Interrupter,
+}
+
+impl Worker {
+    fn start(conn: cobalt_duckdb::Connection) -> Result<Self> {
+        let interrupter = conn.interrupter();
+        let (jobs, rx) = std::sync::mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("duckdb-conn".into())
+            .spawn(move || {
+                let mut conn = conn;
+                while let Ok(job) = rx.recv() {
+                    job(&mut conn);
+                }
+            })
+            .map_err(|e| DriverError::Other(e.to_string()))?;
+        Ok(Self { jobs, interrupter })
+    }
+}
+
+/// A DuckDB server behind the connection, and what it takes to connect to it again.
+struct Server {
+    remote: quack::Remote,
+    root: PathBuf,
+    token: Secret,
+    /// Rows arrive: the only time a cancel can interrupt the client. Before the first one, an
+    /// interrupt can block the client for good.
+    rows_arrive: Arc<std::sync::atomic::AtomicBool>,
+}
+
 pub struct DuckDbConnection {
     jobs: std::sync::mpsc::Sender<Job>,
+    interrupter: Arc<std::sync::Mutex<cobalt_duckdb::Interrupter>>,
+    server: Option<Server>,
     engine: EngineInfo,
     profile: ProfileId,
     role: ConnectionRole,
@@ -107,26 +152,73 @@ impl DuckDbConnection {
         let db = if profile.options.agent_session { cobalt_duckdb::open_alone(root, p) } else { cobalt_duckdb::open(root, p, read_only) }.map_err(DriverError::Connect)?;
         let conn = cobalt_duckdb::Connection::new(&db).map_err(DriverError::Connect)?;
         let version = conn.version().trim_start_matches('v').to_string();
-        let interrupter = conn.interrupter();
-        let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        std::thread::Builder::new()
-            .name("duckdb-conn".into())
-            .spawn(move || {
-                let mut conn = conn;
-                while let Ok(job) = rx.recv() {
-                    job(&mut conn);
-                }
-            })
-            .map_err(|e| DriverError::Other(e.to_string()))?;
+        let worker = Worker::start(conn)?;
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
         let mut capabilities = EngineKind::DuckDb.capabilities();
         capabilities.read_only = read_only;
         let engine = EngineInfo { kind: EngineKind::DuckDb, version: version.clone(), product_level: String::new(), edition: if read_only { "read-only".into() } else { "read-write".into() }, server_name: name, version_text: format!("DuckDB {version}"), capabilities };
-        let cancel = CancelHandle::new(move || interrupter.interrupt());
+        let interrupter = Arc::new(std::sync::Mutex::new(worker.interrupter));
+        let i = interrupter.clone();
+        let cancel = CancelHandle::new(move || i.lock().unwrap_or_else(|e| e.into_inner()).interrupt());
         // the file's own database name is the catalog DuckDB reports for it
-        let mut this = Self { jobs: tx, engine, profile: profile.id, role, database: String::new(), cancel, usable: true };
+        let mut this = Self { jobs: worker.jobs, interrupter, server: None, engine, profile: profile.id, role, database: String::new(), cancel, usable: true };
         this.database = this.current_database_blocking().unwrap_or_else(|| "main".into());
         Ok(this)
+    }
+
+    fn open_server(root: &Path, profile: &ConnectionProfile, token: Secret, role: ConnectionRole) -> Result<Self> {
+        if profile.options.agent_session {
+            return Err(DriverError::Connect("Coding agents can't use a DuckDB server: Cobalt can't keep it read-only.".into()));
+        }
+        let address = quack::Address::parse(&profile.server, profile.port).map_err(DriverError::Connect)?;
+        ensure_library(root).map_err(|e| DriverError::Connect(format!("the DuckDB engine could not be installed: {e}")))?;
+        let no_tls = !address.is_local() && profile.options.encrypt == Encrypt::Optional;
+        // browsing needs no session, and attaching reads the server's whole catalog
+        let (conn, remote) = quack::Remote::open(root, &address, no_tls, token.expose(), role != ConnectionRole::Metadata).map_err(DriverError::Connect)?;
+        let about = conn.query(&remote.wrap("SELECT version(), current_database()")).map(|(_, b)| text_rows(&b)).map_err(|e| DriverError::Connect(quack::tidy(&e)))?;
+        let about = about.first().cloned().unwrap_or_default();
+        let version = cell(&about, 0).trim_start_matches('v').to_string();
+        let worker = Worker::start(conn)?;
+        let mut capabilities = EngineKind::DuckDb.capabilities();
+        // the server's other databases would need their names on every object
+        capabilities.multiple_databases = false;
+        capabilities.sql_login = true;
+        capabilities.transactions = remote.session;
+        capabilities.temp_tables = remote.session;
+        let engine = EngineInfo { kind: EngineKind::DuckDb, version: version.clone(), product_level: String::new(), edition: "server".into(), server_name: format!("{}:{}", address.host, address.port), version_text: format!("DuckDB {version}"), capabilities };
+        let interrupter = Arc::new(std::sync::Mutex::new(worker.interrupter));
+        let rows_arrive = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (i, r) = (interrupter.clone(), rows_arrive.clone());
+        let cancel = CancelHandle::new(move || {
+            if r.load(std::sync::atomic::Ordering::SeqCst) {
+                i.lock().unwrap_or_else(|e| e.into_inner()).interrupt();
+            }
+        });
+        let server = Some(Server { remote, root: root.to_path_buf(), token, rows_arrive });
+        Ok(Self { jobs: worker.jobs, interrupter, server, engine, profile: profile.id, role, database: cell(&about, 1), cancel, usable: true })
+    }
+
+    /// Leave a query that can't be stopped to its own thread, and go on with a new connection.
+    /// The old thread ends when the server answers.
+    async fn replace_worker(&mut self) -> Result<()> {
+        let Some(s) = &mut self.server else { return Ok(()) };
+        let (root, remote, token) = (s.root.clone(), s.remote.clone(), s.token.clone());
+        let opened = tokio::task::spawn_blocking(move || quack::Remote::open(&root, &remote.address, remote.no_tls, token.expose(), remote.session)).await.map_err(|e| DriverError::Other(e.to_string()))?;
+        let (conn, remote) = opened.map_err(DriverError::Disconnected)?;
+        let worker = Worker::start(conn)?;
+        s.remote = remote;
+        s.rows_arrive.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.jobs = worker.jobs;
+        *self.interrupter.lock().unwrap_or_else(|e| e.into_inner()) = worker.interrupter;
+        Ok(())
+    }
+
+    /// The statement the client runs for `sql`: itself, or one that sends it to the server.
+    fn local_sql(&self, sql: String) -> String {
+        match &self.server {
+            Some(s) => s.remote.wrap(&sql),
+            None => sql,
+        }
     }
 
     fn current_database_blocking(&self) -> Option<String> {
@@ -152,7 +244,8 @@ impl DuckDbConnection {
 
     /// Run a query and read its rows as text columns (the catalog queries).
     async fn rows(&self, sql: String) -> Result<Vec<Vec<Option<String>>>> {
-        self.call(move |c| c.query(&sql).map(|(_, batches)| text_rows(&batches))).await?.map_err(|e| DriverError::Server(server_error(&e, false)))
+        let sql = self.local_sql(sql);
+        self.call(move |c| c.query(&sql).map(|(_, batches)| text_rows(&batches))).await?.map_err(|e| DriverError::Server(server_error(&if self.server.is_some() { quack::tidy(&e) } else { e }, false)))
     }
 }
 
@@ -174,6 +267,17 @@ fn cell(row: &[Option<String>], i: usize) -> String {
     row.get(i).cloned().flatten().unwrap_or_default()
 }
 
+/// `EXPLAIN` as each plan mode wants it.
+fn plan_prefix(plan: PlanMode, text_plans: bool) -> &'static str {
+    match (plan, text_plans) {
+        (PlanMode::None, _) => "",
+        (PlanMode::Actual, false) => "EXPLAIN (ANALYZE, FORMAT JSON) ",
+        (_, false) => "EXPLAIN (FORMAT JSON) ",
+        (PlanMode::Actual, true) => "EXPLAIN ANALYZE ",
+        (_, true) => "EXPLAIN ",
+    }
+}
+
 /// Run a script on the connection thread, streaming to the session.
 fn run_script(c: &mut cobalt_duckdb::Connection, sql: &str, plan: PlanMode, text_plans: bool, tx: &tokio::sync::mpsc::Sender<StreamItem>, cancel: &CancelHandle) {
     let send = |item: StreamItem| tx.blocking_send(item).is_ok();
@@ -182,24 +286,31 @@ fn run_script(c: &mut cobalt_duckdb::Connection, sql: &str, plan: PlanMode, text
     let mut plan_stmts: Vec<String> = Vec::new();
     let script = match plan {
         PlanMode::None => sql.to_string(),
-        other => {
-            let prefix = match (matches!(other, PlanMode::Actual), text_plans) {
-                (true, false) => "EXPLAIN (ANALYZE, FORMAT JSON) ",
-                (false, false) => "EXPLAIN (FORMAT JSON) ",
-                (true, true) => "EXPLAIN ANALYZE ",
-                (false, true) => "EXPLAIN ",
-            };
+        _ => {
+            let prefix = plan_prefix(plan, text_plans);
             let spans = cobalt_sql::statements::statements(sql);
             plan_stmts = if spans.is_empty() { vec![sql.trim().to_string()] } else { spans.iter().map(|s| sql[s.start..s.end].trim().trim_end_matches(';').to_string()).collect() };
             plan_stmts.iter().map(|s| format!("{prefix}{s};")).collect::<Vec<_>>().join("\n")
         }
     };
+    let r = run_items(c, &script, plan, text_plans, &plan_stmts, &mut |item| send(item));
+    send(StreamItem::Done { error: r.error, cancelled: r.cancelled || cancel.is_cancelled() });
+}
+
+struct Ran {
+    error: Option<ServerMessage>,
+    cancelled: bool,
+}
+
+/// Run a script and hand on what the session wants of it. Plans go to the plan viewer as
+/// messages, each with its statement from `plan_stmts`.
+fn run_items(c: &mut cobalt_duckdb::Connection, script: &str, plan: PlanMode, text_plans: bool, plan_stmts: &[String], send: &mut dyn FnMut(StreamItem) -> bool) -> Ran {
     let mut plan_index = 0usize;
     let mut cols: Vec<ColumnInfo> = Vec::new();
     let mut is_plan_set = false;
     let mut first_error: Option<ServerMessage> = None;
     let mut cancelled = false;
-    c.run(&script, &mut |item| match item {
+    c.run(script, &mut |item| match item {
         cobalt_duckdb::Item::Start { schema } => {
             cols = cobalt_duckdb::columns_for(&schema);
             is_plan_set = plan != PlanMode::None && cols.len() == 2 && cols[0].name == "explain_key";
@@ -252,7 +363,42 @@ fn run_script(c: &mut cobalt_duckdb::Connection, sql: &str, plan: PlanMode, text
             false
         }
     });
-    send(StreamItem::Done { error: first_error, cancelled: cancelled || cancel.is_cancelled() });
+    Ran { error: first_error, cancelled }
+}
+
+/// How long a cancelled query gets to end by itself before Cobalt leaves it to its thread.
+const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A server's items, until the script ends or a cancel can't reach it.
+fn server_stream(conn: &mut DuckDbConnection, rx: tokio::sync::mpsc::Receiver<StreamItem>) -> impl futures_util::Stream<Item = StreamItem> + Send + '_ {
+    struct At<'a> {
+        conn: &'a mut DuckDbConnection,
+        rx: Option<tokio::sync::mpsc::Receiver<StreamItem>>,
+        cancelled: Option<std::time::Instant>,
+        last: Option<StreamItem>,
+    }
+    futures_util::stream::unfold(At { conn, rx: Some(rx), cancelled: None, last: None }, |mut at| async move {
+        loop {
+            let Some(rx) = &mut at.rx else { return at.last.take().map(|i| (i, at)) };
+            if let Ok(item) = tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
+                return item.map(|i| (i, at));
+            }
+            if !at.conn.cancel.is_cancelled() || at.cancelled.get_or_insert_with(std::time::Instant::now).elapsed() < CANCEL_GRACE {
+                continue;
+            }
+            at.rx = None;
+            let had_session = at.conn.server.as_ref().is_some_and(|s| s.remote.session);
+            let m = match at.conn.replace_worker().await {
+                Ok(()) => quack::gave_up(had_session),
+                Err(e) => {
+                    at.conn.usable = false;
+                    info(format!("Cobalt stopped waiting, and couldn't connect again: {e}"))
+                }
+            };
+            at.last = Some(StreamItem::Done { error: None, cancelled: true });
+            return Some((StreamItem::Message(m), at));
+        }
+    })
 }
 
 #[async_trait]
@@ -280,7 +426,13 @@ impl Connection for DuckDbConnection {
         let text_plans = opts.text_plans;
         self.cancel.reset();
         let cancel = self.cancel.clone();
-        self.jobs.send(Box::new(move |c| run_script(c, &sql, plan, text_plans, &tx, &cancel))).map_err(|_| DriverError::Disconnected("the DuckDB worker is gone".into()))?;
+        let gone = |_| DriverError::Disconnected("the DuckDB worker is gone".into());
+        if let Some(s) = &self.server {
+            let (remote, rows_arrive) = (s.remote.clone(), s.rows_arrive.clone());
+            self.jobs.send(Box::new(move |c| quack::run_script(c, &remote, &sql, plan, text_plans, &tx, &cancel, &rows_arrive))).map_err(gone)?;
+            return Ok(Box::pin(server_stream(self, rx)));
+        }
+        self.jobs.send(Box::new(move |c| run_script(c, &sql, plan, text_plans, &tx, &cancel))).map_err(gone)?;
         Ok(Box::pin(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|i| (i, rx)) })))
     }
 
@@ -289,6 +441,9 @@ impl Connection for DuckDbConnection {
     }
 
     async fn bulk_insert(&mut self, table: &str, columns: &[ColumnInfo], rx: std::sync::mpsc::Receiver<std::result::Result<RecordBatch, String>>, progress: &mut (dyn FnMut(u64) -> bool + Send)) -> Result<u64> {
+        if self.server.is_some() {
+            return Err(DriverError::Unsupported("loading a file into a DuckDB server"));
+        }
         // the batches become an Arrow view; one INSERT … SELECT moves them, DuckDB casting to the table's types
         if !progress(0) {
             return Err(DriverError::Cancelled);
@@ -327,6 +482,9 @@ impl Connection for DuckDbConnection {
     }
 
     async fn change_database(&mut self, database: &str) -> Result<()> {
+        if self.server.is_some() {
+            return if database == self.database { Ok(()) } else { Err(DriverError::Unsupported("changing the database on a DuckDB server")) };
+        }
         let db = database.to_string();
         let sql = format!("USE {}", q(&db));
         self.call(move |c| c.execute(&sql)).await?.map_err(|e| DriverError::Server(server_error(&e, false)))?;
@@ -335,7 +493,8 @@ impl Connection for DuckDbConnection {
     }
 
     async fn ping(&mut self) -> Result<()> {
-        self.call(|c| c.execute("SELECT 1").map(|_| ())).await?.map_err(DriverError::Disconnected)
+        let sql = self.local_sql("SELECT 1".into());
+        self.call(move |c| c.query(&sql).map(|_| ())).await?.map_err(DriverError::Disconnected)
     }
 
     fn is_usable(&self) -> bool {
@@ -349,7 +508,8 @@ impl Connection for DuckDbConnection {
 
     async fn list_databases(&mut self) -> Result<Vec<DatabaseInfo>> {
         let ro = self.engine.capabilities.read_only;
-        let rows = self.rows("SELECT database_name, readonly FROM duckdb_databases() WHERE NOT internal ORDER BY database_name".into()).await?;
+        let only = if self.server.is_some() { " AND database_name = current_database()" } else { "" };
+        let rows = self.rows(format!("SELECT database_name, readonly FROM duckdb_databases() WHERE NOT internal{only} ORDER BY database_name")).await?;
         Ok(rows.into_iter().map(|r| DatabaseInfo { name: cell(&r, 0), is_system: false, state: "online".into(), is_read_only: ro || cell(&r, 1) == "true" }).collect())
     }
 

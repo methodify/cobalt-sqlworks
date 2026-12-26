@@ -2264,10 +2264,11 @@ impl CobaltView {
                     cobalt_core::AuthMethod::SqlLogin { user, .. } => user.clone(),
                     _ => String::new(),
                 };
-                let title = format!("Password for {}", profile.display_name());
+                let quack = profile.engine == cobalt_core::EngineFamily::Quack;
+                let title = format!("{} for {}", if quack { "Token" } else { "Password" }, profile.display_name());
                 let remember = *remember;
                 card(title.clone())
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(format!("{user} on {}", profile.server)))
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(if quack { format!("DuckDB server {}", profile.server) } else { format!("{user} on {}", profile.server) }))
                     .child(Input::new(&self.password).aria_label(title))
                     .when_some(error.clone(), |d, e| d.child(div().text_sm().text_color(theme.danger).child(e)))
                     .child(Checkbox::new("remember").label("Remember in the OS keychain").checked(remember).on_click(cx.listener(|v, checked: &bool, _, cx| {
