@@ -64,6 +64,9 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
   `cobalt-uia`.
 - All the GPUI check scripts: `COBALT_PASSWORD=… bash scripts/gpui-all.sh` (three test copies at a time, about five
   minutes; logs in `target/gpui-checks`). One script on its own needs a fresh copy first.
+- UI checks without a display (Linux only): `COBALT_PASSWORD=… bash scripts/headless.sh uipilot notebook settings` on a dev
+  build with `--features agent`. CI's `ui` job runs these on every push. A script can join when it uses uipilot alone
+  (no `cobalt-uia`, PowerShell, or `cygpath`); `COBALT_HEADLESS=1` is what starts the app this way.
 - Test DB: Docker `cobalt-mssql` (SQL Server 2022, localhost:1433, sa / `Cobalt!Dev2026pw`,
   db `cobalt_test` from `tests/seed.sql`). Driver integration tests:
   `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver -- --test-threads=1`.

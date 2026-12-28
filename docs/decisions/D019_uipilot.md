@@ -26,3 +26,8 @@ Cobalt builds.
   the app people install.
 - **`cobalt-uia` stays.** It reads the window as a screen reader does, through Windows, which
   uipilot doesn't test.
+- **CI runs the app without a display, on Linux.** `COBALT_HEADLESS=1` uses GPUI's headless windows,
+  which do layout, text, and input, and draw nothing. They have no frame clock, so the dev build draws
+  ten frames a second itself. `scripts/headless.sh` runs the check scripts that use uipilot alone.
+  Screenshots, the desktop's own windows, and what Windows shows a screen reader stay with the checks
+  on Windows.
