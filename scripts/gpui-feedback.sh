@@ -12,7 +12,7 @@ pid=$(tr -d '\r\n' < "target/$tag.pid")
 png="target/$tag-feedback.png"
 fails=0
 
-A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))' | tr -d '\r'; }
 rect() { uia find "$1" | python -c 'import json,sys; print(*json.load(sys.stdin)["elements"][0]["rect"])' | tr -d '\r'; }

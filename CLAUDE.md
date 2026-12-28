@@ -43,7 +43,7 @@ site/                   cobaltsql.org: styles, script, fonts, pictures; index.ht
 docs/guide/             the user guide (Markdown, one page per topic; nav.txt has the order; _home.html is the homepage)
 scripts/docs/           build.py builds the site and stops on a broken link, picture, or shortcut; demo.py and shots.py take the pictures
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)
-scripts/                launch.sh, agent-*.sh (egui-agent-cli drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/imports/dacpac/bacpac/transfer/agents/kusto/quack/querystore/popout/popresults/popdash.sh (checks on a test copy)
+scripts/                launch.sh, agent-*.sh (uipilot drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/imports/dacpac/bacpac/transfer/agents/kusto/quack/querystore/popout/popresults/popdash.sh (checks on a test copy)
 tests/seed.sql          test database for the Docker SQL Server
 tests/seed_postgres.sql test database for the Docker PostgreSQL
 ```
@@ -54,9 +54,11 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
   `cargo +1.100.0 build --release -p cobalt-gpui` (release: no agent feature, ever) · full cold build ≈ 10 min.
 - Dev binary: `target/debug/cobalt.exe`. Launch for agent driving: `bash scripts/launch.sh`
   (stops any running Cobalt, builds, starts with `COBALT_AGENT=1`, pipe `cobalt.agent`). Then
-  `egui-agent-cli --pipe cobalt.agent invoke state --quiet`, `... invoke connect --args '{"profile":"local"}'`, etc.
-  The app speaks egui_agent's wire protocol, so the CLI still works. Verbs are listed at the top of
+  `uipilot --pipe cobalt.agent invoke state --quiet`, `... invoke connect --args '{"profile":"local"}'`, etc.
+  The channel is uipilot (D019, https://ui-pilot.dev; `cargo install uipilot --version 0.5.0`): `query`, `set-value`,
+  `wait-for`, and `invoke click --target '{"label":"…"}'` act on elements by label or role. Cobalt's own verbs are listed at the top of
   `crates/cobalt-workbench/src/agent.rs`; the front-end input verbs are in `crates/cobalt-gpui/src/agent.rs`.
+  `--features agent-shots` adds `uipilot … screenshot`, which works while the session is locked; the checks run on plain `agent`.
 - Run a test copy beside a working Cobalt with `bash scripts/uia/fresh.sh` (default `target/debug/cobalt.exe`; pipe
   `cobalt.test`, data in `target/uia-home`); drive it with `COBALT_PIPE=cobalt.test bash scripts/agent-smoke.sh` or
   `cobalt-uia`.

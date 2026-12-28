@@ -1,7 +1,7 @@
 # cobalt-uia smoke with UI Automation patterns only (invoke, set value): no keyboard or mouse, so
 # it also runs while the Windows session is locked. Front-end neutral like smoke.txt.
 # The GPUI password box hides its value from UI Automation and refuses a value set, so against
-# the GPUI app answer the prompts on the agent pipe (`egui-agent-cli --pipe cobalt.test invoke
+# the GPUI app answer the prompts on the agent pipe (`uipilot --pipe cobalt.test invoke
 # password --args '{"password":"..."}'`); the `try set` lines then skip.
 invoke "name=server: local"
 try wait "name^=Password for local;role=edit" 3000

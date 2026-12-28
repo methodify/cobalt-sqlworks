@@ -13,7 +13,7 @@ pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
 pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 fails=0
 
-A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
 # the centre of the first element matching a selector, in screen pixels ("" if none)
@@ -97,6 +97,7 @@ key '{"key":"F5"}'
 A password --args "{\"password\":\"$pw\"}" >/dev/null 2>&1
 uia wait "name=1 rows" 15000 >/dev/null
 ptr rclick "name=column a"
+for _ in $(seq 25); do [ "$(count 'role=menuitem')" -gt 2 ] && break; sleep 0.2; done
 check "Right-click a column header opens its menu" "$([ "$(count 'role=menuitem')" -gt 2 ] && echo yes || echo no)" "yes"
 key '{"key":"Escape"}'
 

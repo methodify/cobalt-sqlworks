@@ -71,7 +71,7 @@ class Cobalt:
         env = dict(os.environ, COBALT_HOME=str(self.home), COBALT_AGENT="1", COBALT_NO_OPEN="1", COBALT_AGENT_PIPE=pipe)
         self.p = subprocess.Popen([str(EXE)], env=env, cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(80):
-            if '"tabs"' in sh("egui-agent-cli", "--pipe", pipe, "invoke", "state", "--quiet").stdout:
+            if '"tabs"' in sh("uipilot", "--pipe", pipe, "invoke", "state", "--quiet").stdout:
                 break
             time.sleep(0.25)
         self.size(*size)
@@ -79,7 +79,7 @@ class Cobalt:
         time.sleep(0.6)
 
     def do(self, verb, **args):
-        r = sh("egui-agent-cli", "--pipe", self.pipe, "invoke", verb, "--quiet", "--args", json.dumps(args))
+        r = sh("uipilot", "--pipe", self.pipe, "invoke", verb, "--quiet", "--args", json.dumps(args))
         try:
             return json.loads(r.stdout).get("invoked", {}).get("result")
         except Exception:

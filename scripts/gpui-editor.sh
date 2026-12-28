@@ -10,7 +10,7 @@ pipe="${COBALT_PIPE:-cobalt.test}"
 pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
 fails=0
 
-A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
 key() { A press --args "$1" >/dev/null; sleep 0.4; }
 typ() { A type_text --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.4; }
 # a value from the active tab in `state` (a Python expression over `t`, the tab, and `d`, the state)

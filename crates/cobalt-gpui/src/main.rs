@@ -76,7 +76,13 @@ fn main() {
         let (w, h) = s.split_once('x')?;
         Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
     });
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    #[cfg(feature = "agent")]
+    let control = agent::control();
+    #[cfg(feature = "agent")]
+    let application = control.application();
+    #[cfg(not(feature = "agent"))]
+    let application = gpui_kit::application();
+    application.with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         kit::load_fonts(cx);
         app::bind_keys(cx, &settings);
@@ -96,11 +102,7 @@ fn main() {
                 let (wakes, toasts) = (wakes.take().expect("one window"), toasts.take().unwrap_or_default());
                 let view = cx.new(|cx| app::CobaltView::new(wb, wakes, toasts, window, cx));
                 #[cfg(feature = "agent")]
-                {
-                    let (tx, rx) = futures_channel::mpsc::unbounded();
-                    agent::serve(tx);
-                    view.update(cx, |v, cx| v.listen_agent(rx, window, cx));
-                }
+                control.attach_app(agent::Main { window: window.window_handle(), view: view.clone() }, cx);
                 // save the tabs and stop the sessions when the window closes
                 let v = view.clone();
                 window.on_window_should_close(cx, move |window, cx| {

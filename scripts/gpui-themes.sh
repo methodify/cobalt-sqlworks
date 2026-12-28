@@ -9,7 +9,7 @@ pipe="${COBALT_PIPE:-cobalt.test}"
 pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 fails=0
 
-A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
 look() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; l=d["look"]; print(eval(sys.argv[1]))' "$1"; }
 set_to() { A settings --args "{\"set\":{\"$1\":$2}}" >/dev/null; sleep 0.5; }
 count() { target/debug/cobalt-uia.exe --pid "$pid" find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }

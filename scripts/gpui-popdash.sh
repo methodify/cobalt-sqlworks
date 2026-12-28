@@ -11,7 +11,7 @@ pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 file="target/popdash${COBALT_SLOT:+-$COBALT_SLOT}.cobalt-dash.json"
 rm -f "$file"
 fails=0
-A() { timeout 20 egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { timeout 20 uipilot --pipe "$pipe" invoke "$@" --quiet; }
 # in: "main" or "dashboard", the window to look in
 uia() { local t="Cobalt SQL Works"; [ "$1" = main ] || t="Dashboard ·"; shift; target/debug/cobalt-uia.exe --pid "$pid" --title "$t" "$@"; }
 count() { uia "$1" find "$2" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))' | tr -d '\r'; }

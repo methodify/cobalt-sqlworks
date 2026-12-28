@@ -33,4 +33,5 @@ PY
 fi
 home_w=$(cygpath -w "$home"); exe_w=$(cygpath -w "$PWD/$exe"); log_w=$(cygpath -w "$PWD/target")
 powershell -NoProfile -Command "\$env:COBALT_HOME='$home_w'; \$env:COBALT_AGENT='1'; \$env:COBALT_NO_OPEN='1'; \$env:COBALT_AGENT_PIPE='cobalt.test${slot:+.$slot}'; (Start-Process -FilePath '$exe_w' -PassThru -RedirectStandardOutput '$log_w\\${tag}_out.log' -RedirectStandardError '$log_w\\${tag}_err.log').Id | Out-File -Encoding ascii '$log_w\\$tag.pid'" </dev/null >/dev/null 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uia/size.ps1 -ProcessId "$(tr -d '\r\n' < "target/$tag.pid")" </dev/null >/dev/null 2>&1 || true
 tr -d '\r\n' < "target/$tag.pid"

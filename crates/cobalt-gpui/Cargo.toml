@@ -40,7 +40,7 @@ parking_lot.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true
-interprocess = { version = "2", optional = true }
+uipilot_gpui = { version = "=0.5.0", features = ["pipe"], optional = true }
 # chart images (Copy image / Save PNG): the same resvg and features gpui 0.3 already builds, so no new crates
 resvg = { version = "=0.49.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 
@@ -49,8 +49,11 @@ resvg = { version = "=0.49.0", default-features = false, features = ["text", "sy
 raw-window-handle = "0.6"
 
 [features]
-# The dev agent channel (egui_agent's wire protocol on a named pipe). Never in a release build.
-agent = ["dep:interprocess", "cobalt-workbench/agent"]
+# The dev agent channel (uipilot on a named pipe). Never in a release build.
+agent = ["dep:uipilot_gpui", "cobalt-workbench/agent"]
+# `agent` with uipilot's `screenshot` command. Apart, because it turns on GPUI's `test-support`,
+# which changes GPUI's executor and app code: the checks run on the plain `agent` build.
+agent-shots = ["agent", "uipilot_gpui/screenshot-render"]
 
 [build-dependencies]
 winresource = "0.1"

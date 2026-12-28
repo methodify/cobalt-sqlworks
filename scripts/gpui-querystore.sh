@@ -16,7 +16,7 @@ pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"; profile=local
 pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 fails=0
 
-A() { timeout 20 egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { timeout 20 uipilot --pipe "$pipe" invoke "$@" --quiet; }
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
 tab() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; t=d["tabs"][d["active_tab"]]; print(eval(sys.argv[1]))' "$1"; }

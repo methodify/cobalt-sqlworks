@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 OUT="${1:?out dir}"; ONLY="${2:-.}"
 mkdir -p "$OUT"
 PID=$(tr -d '\r\n' < target/uia.pid)
-A() { egui-agent-cli --pipe cobalt.test "$@"; }
+A() { uipilot --pipe cobalt.test "$@"; }
 J() { local verb="$1"; local args; args="$(cat)"; A invoke "$verb" --quiet --args "$args" >/dev/null 2>&1; }
 V() { A invoke "$1" --quiet --args "${2:-{\}}" >/dev/null 2>&1; }
 cmd() { A invoke command --quiet --args "{\"id\":\"$1\"}" >/dev/null 2>&1; }

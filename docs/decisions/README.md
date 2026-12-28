@@ -24,3 +24,4 @@ than re-litigating.
 | [D016](D016_ssh_tunnels.md) | SSH tunnels: in-process with russh and no local port, a session per connection, the host key pinned to the connection | 2026-12-23 |
 | [D017](D017_azure_resource_manager.md) | Azure Resource Manager: browse subscriptions to add a connection; the one write is a firewall rule for one address, after a click | 2026-12-23 |
 | [D018](D018_kusto_rest_native_kql.md) | Kusto over its REST API with our own KQL lexer and completer; tokens go only to Kusto hosts | 2026-12-25 |
+| [D019](D019_uipilot.md) | The dev agent channel is uipilot, behind the `agent` feature; screenshots apart in `agent-shots`; `cobalt-uia` stays for what Windows exposes | 2026-12-27 |

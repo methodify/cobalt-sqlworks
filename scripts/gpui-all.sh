@@ -16,7 +16,7 @@ lane() { # slot, then groups of scripts; a group shares one copy
   local group pid s t0
   for group in "$@"; do
     pid=$(bash scripts/uia/fresh.sh)
-    for _ in $(seq 60); do egui-agent-cli --pipe "$COBALT_PIPE" invoke state --quiet >/dev/null 2>&1 && break; sleep 0.25; done
+    for _ in $(seq 60); do uipilot --pipe "$COBALT_PIPE" invoke state --quiet >/dev/null 2>&1 && break; sleep 0.25; done
     sleep 1
     for s in $group; do
       t0=$SECONDS
@@ -28,12 +28,12 @@ lane() { # slot, then groups of scripts; a group shares one copy
   done
 }
 lane a editor messages plan feedback quack bacpac &
-lane b "keys pointer dialogs ssh azure kusto" dacpac transfer querystore popresults popdash &
+lane b uipilot "keys pointer dialogs ssh azure kusto" dacpac transfer querystore popresults popdash &
 lane c themes results local notebook guard settings agents imports popout &
 wait
 
 bad=0
-for s in keys pointer dialogs ssh azure kusto quack dacpac transfer querystore bacpac editor notebook local guard settings agents imports popout popresults popdash results messages plan feedback themes; do
+for s in uipilot keys pointer dialogs ssh azure kusto quack dacpac transfer querystore bacpac editor notebook local guard settings agents imports popout popresults popdash results messages plan feedback themes; do
   log="$logs/$s.log"
   grep "^FAIL" "$log"
   echo "$s: $(grep -c '^ok' "$log") ok, $(tail -1 "$log")"

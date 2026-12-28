@@ -11,7 +11,7 @@ pipe="${COBALT_PIPE:-cobalt.test}"
 pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
 fails=0
 
-A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
 key() { A press --args "$1" >/dev/null; sleep 0.4; }
 # a value of the active tab (an expression over `t`)
 tab() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; t=d["tabs"][d["active_tab"]]; print(eval(sys.argv[1]))' "$1"; }

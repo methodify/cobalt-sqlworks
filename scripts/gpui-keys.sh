@@ -12,7 +12,7 @@ pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
 pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 fails=0
 
-A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
 key() { A press --args "$1" >/dev/null; sleep 0.7; }
 typ() { A type_text --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.5; }
 dialog() { A state | python -c 'import json,sys; print(json.load(sys.stdin)["invoked"]["result"]["dialog"])'; }

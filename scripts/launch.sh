@@ -11,4 +11,4 @@ LOG_LEVEL="${COBALT_LOG:-info}"
 ROOT_W="$(pwd -W 2>/dev/null || pwd)"
 powershell -NoProfile -Command "\$env:COBALT_AGENT='1'; \$env:COBALT_LOG='$LOG_LEVEL'; Start-Process -FilePath '$ROOT_W/target/debug/cobalt.exe' -RedirectStandardOutput '$ROOT_W/target/run_out.log' -RedirectStandardError '$ROOT_W/target/run_err.log'" > /dev/null 2>&1 < /dev/null
 sleep 7
-egui-agent-cli --pipe cobalt.agent invoke run_state --quiet >/dev/null 2>&1 && echo "app up" || echo "app NOT reachable"
+uipilot --pipe cobalt.agent invoke run_state --quiet >/dev/null 2>&1 && echo "app up" || echo "app NOT reachable"

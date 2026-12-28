@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Deeper behaviour checks via egui-agent: snapshot stability, cancel, actual plan, copy, viewer.
+# Deeper behaviour checks through uipilot: snapshot stability, cancel, actual plan, copy, viewer.
 set -u
 SHOTS="${1:-C:/temp}"
-A() { egui-agent-cli --pipe "${COBALT_PIPE:-cobalt.agent}" "$@"; }
+A() { uipilot --pipe "${COBALT_PIPE:-cobalt.agent}" "$@"; }
 J() { local verb="$1"; local args; args="$(cat)"; A invoke "$verb" --quiet --args "$args"; }
 shot() { A screenshot | python "$(dirname "$0")/save_shot.py" "$SHOTS/$1.png"; }
 count_nodes() { A snapshot | python -c "

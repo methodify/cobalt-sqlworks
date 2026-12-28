@@ -1,146 +1,88 @@
-//! The dev agent channel on the GPUI build (`--features agent`, on only with `COBALT_AGENT=1`).
+//! The dev agent channel (`--features agent`, on only with `COBALT_AGENT=1`), built on uipilot
+//! (<https://ui-pilot.dev>).
 //!
-//! It speaks egui_agent's wire protocol (newline-delimited JSON on a named pipe), so
-//! `egui-agent-cli` and the `scripts/agent-*.sh` drivers work against either front end. The verbs
-//! are the workbench's (`cobalt_workbench::agent`); this file is the transport and the few verbs
-//! only a front end can answer.
+//! uipilot serves the pipe, reads the accessibility tree GPUI builds, and acts on elements by label
+//! or role (`query`, `set-value`, `wait-for`, `invoke click --target …`). A verb with no target
+//! goes to Cobalt first: the workbench's verbs (`cobalt_workbench::agent`) and the few in this file
+//! that only a front end can answer. `snapshot` carries `state` under `data`.
 //!
-//! Pipe name: `COBALT_AGENT_PIPE`, default `cobalt.agent`. Requests are handed to the window's
-//! foreground task and answered from there.
+//! Pipe name: `COBALT_AGENT_PIPE`, default `cobalt.agent`. `--features agent-shots` adds the
+//! `screenshot` command, drawn by GPUI itself, so it works while the Windows session is locked.
 
-use futures_channel::mpsc::UnboundedSender;
-use futures_channel::oneshot;
-use interprocess::local_socket::traits::Listener as _;
-use interprocess::local_socket::{GenericNamespaced, ListenerOptions, ToNsName};
-use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
+use uipilot_gpui::{Action, AgentApp, Config, Control, Snapshot, SnapshotCx, Transport};
 
-/// What the foreground answers.
-pub enum Reply {
-    /// `invoked.result`
-    Invoked(Value),
-    /// `snapshot.data`
-    Snapshot(Value),
-    /// An agent error: (kind, detail), e.g. ("bad_args", "profile is required").
-    Err(&'static str, String),
-}
-
-pub enum Request {
-    Invoke { action: String, args: Option<Value>, reply: oneshot::Sender<Reply> },
-    Snapshot { reply: oneshot::Sender<Reply> },
-}
-
-/// Start the pipe listener when `COBALT_AGENT` is set. Each request goes to `tx`.
-pub fn serve(tx: UnboundedSender<Request>) {
-    if std::env::var_os("COBALT_AGENT").is_none() {
-        return;
-    }
+/// The control channel: a pass-through unless `COBALT_AGENT` is set.
+pub fn control() -> Control {
     let name = std::env::var("COBALT_AGENT_PIPE").unwrap_or_else(|_| "cobalt.agent".into());
-    let _ = std::thread::Builder::new().name("cobalt-agent-pipe".into()).spawn(move || {
-        let ns = match name.clone().to_ns_name::<GenericNamespaced>() {
-            Ok(n) => n,
-            Err(e) => return tracing::error!("agent: bad pipe name {name:?}: {e}"),
+    Control::spawn(Config { enabled: std::env::var_os("COBALT_AGENT").is_some(), transport: Transport::Pipe(name), ..Default::default() })
+}
+
+/// The main window and its view, which answer Cobalt's own verbs.
+pub struct Main {
+    pub window: AnyWindowHandle,
+    pub view: Entity<CobaltView>,
+}
+
+impl AgentApp for Main {
+    fn snapshot(&mut self, cx: &mut SnapshotCx<'_>) -> Snapshot {
+        let state = self.view.update(cx.app(), |v, cx| v.agent_state(cx));
+        cx.default_snapshot().with_data(&state)
+    }
+
+    fn dispatch(&mut self, action: &Action, cx: &mut App) -> uipilot_gpui::ActionResult {
+        let Action::Invoke { target: None, name, args } = action else {
+            return uipilot_gpui::ActionResult::Unhandled;
         };
-        let listener = match ListenerOptions::new().name(ns).create_sync() {
-            Ok(l) => l,
-            Err(e) => return tracing::error!("agent: could not open pipe {name:?}: {e}"),
+        let args = args.as_ref().filter(|a| !a.is_null());
+        // {window: "plan" | "results" | "dashboard" | "cell"} sends input to a pop-out window
+        let popout = args.and_then(|a| a.get("window")).and_then(|w| w.as_str()).filter(|_| matches!(name.as_str(), "press" | "pointer" | "viewport"));
+        let r = if let Some(kind) = popout {
+            match crate::popout::handle(self.view.read(cx), kind) {
+                None => ActionResult::BadArgs(format!("no {kind} window is open")),
+                Some(h) => h.update(cx, |_, window, cx| popout_input(name, args, window, cx)).unwrap_or_else(|e| ActionResult::BadArgs(e.to_string())),
+            }
+        } else {
+            let view = self.view.clone();
+            self.window.update(cx, |_, window, cx| view.update(cx, |v, cx| v.agent_verb(name, args, window, cx))).unwrap_or_else(|e| ActionResult::Rejected(e.to_string()))
         };
-        tracing::info!("agent: listening on {name:?}");
-        loop {
-            let Ok(stream) = listener.accept() else { continue };
-            let tx = tx.clone();
-            let _ = std::thread::Builder::new().name("cobalt-agent-conn".into()).spawn(move || {
-                let mut reader = BufReader::new(&stream);
-                let mut line = String::new();
-                loop {
-                    line.clear();
-                    match reader.read_line(&mut line) {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {}
-                    }
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-                    let resp = handle_line(&line, &tx);
-                    let mut w = &stream;
-                    if writeln!(w, "{resp}").and_then(|_| w.flush()).is_err() {
-                        break;
-                    }
+        match r {
+            ActionResult::Ok(v) => uipilot_gpui::ActionResult::Handled(v),
+            ActionResult::BadArgs(m) => uipilot_gpui::ActionResult::BadArgs(m),
+            ActionResult::Rejected(m) => uipilot_gpui::ActionResult::Rejected(m),
+            ActionResult::Unhandled => uipilot_gpui::ActionResult::Unhandled,
+        }
+    }
+}
+
+fn popout_input(verb: &str, args: Option<&serde_json::Value>, window: &mut Window, cx: &mut App) -> ActionResult {
+    match verb {
+        "press" => match keystroke(args) {
+            Ok(k) => {
+                window.dispatch_keystroke(k, cx);
+                ActionResult::ok()
+            }
+            Err(m) => ActionResult::BadArgs(m),
+        },
+        "pointer" => match pointer(args, window) {
+            Ok(events) => {
+                for e in events {
+                    window.dispatch_event(e, cx);
                 }
-            });
-        }
-    });
-}
-
-fn handle_line(line: &str, tx: &UnboundedSender<Request>) -> Value {
-    let req: Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(e) => return err(0, "bad_request", format!("invalid request: {e}")),
-    };
-    let id = req.get("id").and_then(Value::as_u64).unwrap_or(0);
-    let cmd = req.get("command").cloned().unwrap_or(Value::Null);
-    let (reply_tx, reply_rx) = oneshot::channel();
-    let request = match &cmd {
-        Value::String(s) if s == "snapshot" => Request::Snapshot { reply: reply_tx },
-        Value::Object(o) if o.contains_key("invoke") || o.contains_key("custom") => {
-            let body = o.get("invoke").or_else(|| o.get("custom")).cloned().unwrap_or_default();
-            let action = body.get("action").or_else(|| body.get("name")).and_then(Value::as_str).unwrap_or_default().to_string();
-            let args = body.get("args").cloned().filter(|a| !a.is_null());
-            Request::Invoke { action, args, reply: reply_tx }
-        }
-        Value::String(s) => return err(id, "not_supported", format!("{s} is not supported by the GPUI build")),
-        Value::Object(o) => return err(id, "not_supported", format!("{} is not supported by the GPUI build", o.keys().next().cloned().unwrap_or_default())),
-        _ => return err(id, "bad_request", "missing command".into()),
-    };
-    if tx.unbounded_send(request).is_err() {
-        return err(id, "internal", "the window is gone".into());
-    }
-    match wait(reply_rx) {
-        Some(Reply::Invoked(v)) => json!({"id": id, "ok": {"invoked": {"result": v}}}),
-        Some(Reply::Snapshot(v)) => json!({"id": id, "ok": {"snapshot": {"nodes": [], "data": v}}}),
-        Some(Reply::Err(kind, detail)) => err(id, kind, detail),
-        None => err(id, "internal", "no reply".into()),
+                ActionResult::ok()
+            }
+            Err(m) => ActionResult::BadArgs(m),
+        },
+        _ => viewport(window),
     }
 }
-
-/// Wait on a oneshot from the pipe thread (no async runtime here). Replies come back within a
-/// frame, so a short poll is fine.
-fn wait(mut rx: oneshot::Receiver<Reply>) -> Option<Reply> {
-    loop {
-        match rx.try_recv() {
-            Ok(Some(r)) => return Some(r),
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
-            Err(_) => return None,
-        }
-    }
-}
-
-fn err(id: u64, kind: &str, detail: String) -> Value {
-    json!({"id": id, "err": {"kind": kind, "detail": detail}})
-}
-
-// ---- the foreground side: requests answered by the workbench's verbs ----
 
 use crate::app::CobaltView;
 use cobalt_workbench::agent::{self as verbs, ActionResult};
 use cobalt_workbench::commands::Command;
 use cobalt_workbench::state::ToastKind;
 use cobalt_workbench::Workbench;
-use futures_channel::mpsc::UnboundedReceiver;
-use futures_util::StreamExt as _;
 use gpui_kit::*;
 use gpui_kit::component::ActiveTheme as _;
-
-impl From<ActionResult> for Reply {
-    fn from(r: ActionResult) -> Self {
-        match r {
-            ActionResult::Ok(v) => Reply::Invoked(v.unwrap_or(serde_json::Value::Null)),
-            ActionResult::BadArgs(m) => Reply::Err("bad_args", m),
-            ActionResult::Rejected(m) => Reply::Err("action_rejected", m),
-            ActionResult::Unhandled => Reply::Err("unknown_action", "unknown action".into()),
-        }
-    }
-}
 
 fn viewport(window: &Window) -> ActionResult {
     let b = window.bounds();
@@ -186,136 +128,97 @@ impl verbs::Front for GpuiFront {
 }
 
 impl CobaltView {
-    /// Answer agent requests on the window's foreground.
-    pub fn listen_agent(&mut self, mut rx: UnboundedReceiver<Request>, window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| {
-            while let Some(req) = rx.next().await {
-                // not `update_in`: that is the window that drew last, which can be a pop-out
-                let ok = cx.update(|window, cx| this.update(cx, |v, cx| v.agent_request(req, window, cx))).is_ok_and(|r| r.is_ok());
-                if !ok {
-                    break;
-                }
-            }
-        })
-        .detach();
+    /// `state`, for a snapshot's `data`.
+    fn agent_state(&mut self, cx: &mut Context<Self>) -> serde_json::Value {
+        self.pull_editors(cx);
+        verbs::state_json(&self.wb, &self.agent_front(cx))
     }
 
-    fn agent_request(&mut self, req: Request, window: &mut Window, cx: &mut Context<Self>) {
+    fn agent_front(&self, cx: &App) -> GpuiFront {
+        GpuiFront { dark: cx.theme().is_dark(), look: crate::themes::describe(cx.theme()), ..Default::default() }
+    }
+
+    /// One of Cobalt's own verbs.
+    fn agent_verb(&mut self, action: &str, args: Option<&serde_json::Value>, window: &mut Window, cx: &mut Context<Self>) -> ActionResult {
         self.pull_editors(cx);
-        let mut front = GpuiFront { dark: cx.theme().is_dark(), look: crate::themes::describe(cx.theme()), ..Default::default() };
-        match req {
-            Request::Snapshot { reply } => {
-                let _ = reply.send(Reply::Snapshot(verbs::state_json(&self.wb, &front)));
-            }
-            Request::Invoke { action, args, reply } => {
-                // {window: "plan" | "results" | "dashboard" | "cell"} sends input to a pop-out window
-                if let Some(name) = args.as_ref().and_then(|a| a.get("window")).and_then(|w| w.as_str()).filter(|_| matches!(action.as_str(), "press" | "pointer" | "viewport")) {
-                    let Some(h) = crate::popout::handle(self, name) else {
-                        let _ = reply.send(Reply::from(ActionResult::BadArgs(format!("no {name} window is open"))));
-                        return;
-                    };
-                    cx.defer(move |cx| {
-                        let r = h.update(cx, |_, window, cx| match action.as_str() {
-                            "press" => keystroke(args.as_ref()).map(|k| {
-                                window.dispatch_keystroke(k, cx);
-                                ActionResult::ok()
-                            }),
-                            "pointer" => pointer(args.as_ref(), window).map(|events| {
-                                for e in events {
-                                    window.dispatch_event(e, cx);
-                                }
-                                ActionResult::ok()
-                            }),
-                            _ => Ok(viewport(window)),
-                        });
-                        let _ = reply.send(Reply::from(r.unwrap_or_else(|e| Err(e.to_string())).unwrap_or_else(ActionResult::BadArgs)));
+        let mut front = self.agent_front(cx);
+        let r = match action {
+            // the GPUI build's own verbs
+            // keys go through GPUI's own dispatch (the key bindings, the focused element, the
+            // text input), after this request, so a locked session does not block them
+            "press" => match keystroke(args) {
+                Ok(k) => {
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_keystroke(k, cx);
                     });
-                    return;
+                    ActionResult::ok()
                 }
-                let r = match action.as_str() {
-                    // the GPUI build's own verbs
-                    // keys go through GPUI's own dispatch (the key bindings, the focused element, the
-                    // text input), after this request, so a locked session does not block them
-                    "press" => match keystroke(args.as_ref()) {
-                        Ok(k) => {
-                            window.defer(cx, move |window, cx| {
-                                window.dispatch_keystroke(k, cx);
-                            });
-                            ActionResult::ok()
-                        }
-                        Err(m) => ActionResult::BadArgs(m),
-                    },
-                    "type_text" => {
-                        let text = args.as_ref().and_then(|a| a.get("text")).and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        window.defer(cx, move |window, cx| {
-                            for ch in text.chars() {
-                                let key = if ch == ' ' { "space".to_string() } else { ch.to_lowercase().to_string() };
-                                window.dispatch_keystroke(Keystroke { modifiers: Modifiers { shift: ch.is_uppercase(), ..Default::default() }, key, key_char: Some(ch.to_string()) }, cx);
-                            }
-                        });
-                        ActionResult::ok()
+                Err(m) => ActionResult::BadArgs(m),
+            },
+            "type_text" => {
+                let text = args.and_then(|a| a.get("text")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                window.defer(cx, move |window, cx| {
+                    for ch in text.chars() {
+                        let key = if ch == ' ' { "space".to_string() } else { ch.to_lowercase().to_string() };
+                        window.dispatch_keystroke(Keystroke { modifiers: Modifiers { shift: ch.is_uppercase(), ..Default::default() }, key, key_char: Some(ch.to_string()) }, cx);
                     }
-                    // the window's place and scale, to turn UI Automation's screen rectangles into
-                    // the window coordinates `pointer` takes
-                    "viewport" => viewport(window),
-                    // mouse input through GPUI's own dispatch (hit testing, drags, context menus)
-                    "pointer" => match pointer(args.as_ref(), window) {
-                        Ok(events) => {
-                            window.defer(cx, move |window, cx| {
-                                for e in events {
-                                    window.dispatch_event(e, cx);
-                                }
-                            });
-                            ActionResult::ok()
-                        }
-                        Err(m) => ActionResult::BadArgs(m),
-                    },
-                    // {path, set?}: the chart in view to a .png or .svg file, without the file dialog
-                    "chart_save" => {
-                        let arg = |k: &str| args.as_ref().and_then(|a| a.get(k));
-                        match arg("path").and_then(|p| p.as_str()) {
-                            None => ActionResult::BadArgs("path is required".into()),
-                            Some(p) => {
-                                let set = arg("set").and_then(|s| s.as_u64()).unwrap_or(0) as usize;
-                                if crate::grid::results::chart::save_to(self, set, p.into(), cx) { ActionResult::ok() } else { ActionResult::Rejected("no chart in view".into()) }
-                            }
-                        }
-                    }
-                    // {path}: a PNG file as the feedback window's picture, without the file dialog
-                    "feedback_open" => match args.as_ref().and_then(|a| a.get("path")).and_then(|p| p.as_str()) {
-                        None => ActionResult::BadArgs("path is required".into()),
-                        Some(p) => {
-                            crate::overlays::feedback::read(self, p.into(), cx);
-                            ActionResult::ok()
-                        }
-                    },
-                    // {path}: the feedback window's picture with its marks, without the file dialog
-                    "feedback_save" => match args.as_ref().and_then(|a| a.get("path")).and_then(|p| p.as_str()) {
-                        None => ActionResult::BadArgs("path is required".into()),
-                        Some(p) if crate::overlays::feedback::write(self, p.into(), cx) => ActionResult::ok(),
-                        Some(_) => ActionResult::Rejected("no feedback picture".into()),
-                    },
-                    "screenshot" | "paste" | "focus" | "complete" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
-                    "password" => {
-                        // the masked box hides its value from UI Automation, so agents answer here
-                        let pw = args.as_ref().and_then(|a| a.get("password")).and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        if let cobalt_workbench::state::Dialog::Password { password, .. } = &mut self.wb.state.dialog {
-                            *password = pw;
-                            self.submit_password_value(window, cx);
-                            ActionResult::ok()
-                        } else {
-                            ActionResult::Rejected("no password prompt is open".into())
-                        }
-                    }
-                    _ => verbs::dispatch(&mut self.wb, &mut front, &action, args.as_ref()),
-                };
-                let out = match r {
-                    ActionResult::Unhandled => Reply::Err("unknown_action", format!("unknown action {action:?}")),
-                    r => Reply::from(r),
-                };
-                let _ = reply.send(out);
+                });
+                ActionResult::ok()
             }
-        }
+            // the window's place and scale, to turn UI Automation's screen rectangles into
+            // the window coordinates `pointer` takes
+            "viewport" => viewport(window),
+            // mouse input through GPUI's own dispatch (hit testing, drags, context menus)
+            "pointer" => match pointer(args, window) {
+                Ok(events) => {
+                    window.defer(cx, move |window, cx| {
+                        for e in events {
+                            window.dispatch_event(e, cx);
+                        }
+                    });
+                    ActionResult::ok()
+                }
+                Err(m) => ActionResult::BadArgs(m),
+            },
+            // {path, set?}: the chart in view to a .png or .svg file, without the file dialog
+            "chart_save" => {
+                let arg = |k: &str| args.and_then(|a| a.get(k));
+                match arg("path").and_then(|p| p.as_str()) {
+                    None => ActionResult::BadArgs("path is required".into()),
+                    Some(p) => {
+                        let set = arg("set").and_then(|s| s.as_u64()).unwrap_or(0) as usize;
+                        if crate::grid::results::chart::save_to(self, set, p.into(), cx) { ActionResult::ok() } else { ActionResult::Rejected("no chart in view".into()) }
+                    }
+                }
+            }
+            // {path}: a PNG file as the feedback window's picture, without the file dialog
+            "feedback_open" => match args.and_then(|a| a.get("path")).and_then(|p| p.as_str()) {
+                None => ActionResult::BadArgs("path is required".into()),
+                Some(p) => {
+                    crate::overlays::feedback::read(self, p.into(), cx);
+                    ActionResult::ok()
+                }
+            },
+            // {path}: the feedback window's picture with its marks, without the file dialog
+            "feedback_save" => match args.and_then(|a| a.get("path")).and_then(|p| p.as_str()) {
+                None => ActionResult::BadArgs("path is required".into()),
+                Some(p) if crate::overlays::feedback::write(self, p.into(), cx) => ActionResult::ok(),
+                Some(_) => ActionResult::Rejected("no feedback picture".into()),
+            },
+            "screenshot" | "paste" | "focus" | "complete" | "spin" | "perf" | "fonts" => ActionResult::Rejected(format!("{action} is not in the GPUI build; use cobalt-uia for input")),
+            "password" => {
+                // the masked box hides its value from UI Automation, so agents answer here
+                let pw = args.and_then(|a| a.get("password")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if let cobalt_workbench::state::Dialog::Password { password, .. } = &mut self.wb.state.dialog {
+                    *password = pw;
+                    self.submit_password_value(window, cx);
+                    ActionResult::ok()
+                } else {
+                    ActionResult::Rejected("no password prompt is open".into())
+                }
+            }
+            _ => verbs::dispatch(&mut self.wb, &mut front, action, args),
+        };
         self.add_toasts(std::mem::take(&mut front.toasts));
         for c in std::mem::take(&mut front.commands) {
             self.command(c, window, cx);
@@ -325,6 +228,7 @@ impl CobaltView {
         }
         self.pump(window, cx);
         cx.notify();
+        r
     }
 }
 

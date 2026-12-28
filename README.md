@@ -36,8 +36,8 @@ can run one in Docker: `docker run -d --name cobalt-mssql -e ACCEPT_EULA=Y -e MS
 -p 1433:1433 mcr.microsoft.com/mssql/server:2022-latest`, seed it with `tests/seed.sql`, then
 `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver -- --test-threads=1`.
 
-An agent or a script can drive the dev build over the [egui_agent](https://github.com/methodify/egui_agent) wire protocol:
-`bash scripts/launch.sh` then `egui-agent-cli --pipe cobalt.agent invoke state --quiet`.
+An agent or a script can drive the dev build with [uipilot](https://ui-pilot.dev) (`cargo install uipilot`):
+`bash scripts/launch.sh` then `uipilot --pipe cobalt.agent invoke state --quiet`.
 
 ## License
 

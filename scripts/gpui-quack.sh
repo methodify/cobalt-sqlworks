@@ -23,7 +23,7 @@ serve() { # port, words
 rm -f target/quack-1949?.log
 serve 19494; serve 19495 fk
 
-A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
 centre() { uia find "$1" | python -c 'import json,sys

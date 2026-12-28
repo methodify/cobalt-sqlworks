@@ -1,5 +1,5 @@
 //! The dev agent's verbs: semantic actions so an agent can drive Cobalt end to end, shared by
-//! every front end (cobalt-gpui's agent.rs speaks egui_agent's wire protocol). Compiled only with
+//! every front end (cobalt-gpui's agent.rs serves them through uipilot). Compiled only with
 //! the `agent` feature.
 //!
 //! Verbs (all take/return JSON):
@@ -55,7 +55,7 @@ use crate::Workbench;
 use cobalt_core::*;
 use serde_json::{json, Value};
 
-/// A verb's outcome; the names mirror egui_agent's so a front end converts one to one.
+/// A verb's outcome; the names mirror uipilot's so a front end converts one to one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ActionResult {
     /// Handled, with an optional payload.

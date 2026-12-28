@@ -12,7 +12,7 @@ pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
 fails=0
 [ "$(docker inspect -f '{{.State.Running}}' cobalt-sshd 2>/dev/null)" = true ] || { echo "skipped (bash scripts/test-sshd.sh starts the SSH server)"; echo "0 failed"; exit 0; }
 
-A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
 centre() { uia find "$1" | python -c 'import json,sys

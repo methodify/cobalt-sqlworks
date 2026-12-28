@@ -16,7 +16,7 @@ real=$(python -c 'import sys; print(sys._base_executable)')
 "$real" tests/azure_stand_in.py $arm $sql 127.0.0.1:1433 & stand_in=$!
 trap 'kill $stand_in 2>/dev/null' EXIT
 
-A() { egui-agent-cli --pipe "$pipe" invoke "$@" --quiet; }
+A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
 uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
 count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
 centre() { uia find "$1" | python -c 'import json,sys
