@@ -4,25 +4,9 @@
 # Start a test copy first: bash scripts/uia/fresh.sh
 # Usage: bash scripts/gpui-themes.sh
 set -u
-cd "$(dirname "$0")/.."
-pipe="${COBALT_PIPE:-cobalt.test}"
-pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
-fails=0
+. "$(dirname "$0")/lib.sh"
 
-A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
-look() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; l=d["look"]; print(eval(sys.argv[1]))' "$1"; }
-set_to() { A settings --args "{\"set\":{\"$1\":$2}}" >/dev/null; sleep 0.5; }
-count() { target/debug/cobalt-uia.exe --pid "$pid" find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
-click() { # the centre of the first element the selector finds
-  local at; at="$(target/debug/cobalt-uia.exe --pid "$pid" find "$1" | python -c 'import json,sys
-e = json.load(sys.stdin).get("elements") or []
-print("" if not e else "\"x\":%d,\"y\":%d" % (e[0]["rect"][0] + e[0]["rect"][2] // 2, e[0]["rect"][1] + e[0]["rect"][3] // 2))')"
-  [ -z "$at" ] && { echo "  (nothing matches $1)"; return; }
-  A pointer --args "{\"action\":\"click\",$at,\"screen\":true}" >/dev/null; sleep 0.6
-}
-check() { # name, got, want
-  if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi
-}
+look() { tab "[($1) for l in [d['look']]][0]"; }
 
 set_to appearance.theme '"light"'
 light="$(look 'sorted(l.items())')"
@@ -52,13 +36,13 @@ T
 check "Each has its own plan, chart, and statement colours" "$(printf %s "$seen" | sort -u | grep -c .)" "8"
 
 # the toggle goes to the same theme's other side, or to Cobalt's
-toggle() { set_to appearance.theme "\"$1\""; A command --args '{"id":"view.toggle_theme"}' >/dev/null; sleep 0.5; look 'l["name"]'; }
+toggle() { set_to appearance.theme "\"$1\""; cmd view.toggle_theme; look 'l["name"]'; }
 check "The toggle turns high contrast around" "$(toggle high_contrast_dark) / $(toggle high_contrast_light)" "High Contrast Light / High Contrast Dark"
 check "... and Solarized" "$(toggle solarized_dark)" "Solarized Light"
 check "A theme with one side goes to Cobalt's" "$(toggle nord)" "$(set_to appearance.theme '"light"'; look 'l["name"]')"
 
 # from the Settings dialog
-A command --args '{"id":"view.settings"}' >/dev/null; sleep 0.8
+cmd view.settings
 check "Settings lists every theme" "$(for t in 'Follow system' 'Cobalt Light' 'Cobalt Dark' 'High Contrast Light' 'High Contrast Dark' 'Catppuccin Latte' 'Solarized Light' 'Solarized Dark' Dracula 'Gruvbox Dark' Nord; do count "name=$t;role=button"; done | grep -vc '^0')" "11"
 click "name=High Contrast Dark;role=button"; click "name=Save;role=button"
 check "Choosing one there turns it on" "$(look 'l["name"]')" "High Contrast Dark"
@@ -70,5 +54,4 @@ check "Cobalt Light is as it was" "$(look 'sorted(l.items())')" "$light"
 set_to appearance.theme '"high_contrast_dark"'; set_to appearance.theme '"dark"'
 check "Cobalt Dark is as it was" "$(look 'sorted(l.items())')" "$dark"
 
-echo "$fails failed"
-exit $((fails > 0))
+finished

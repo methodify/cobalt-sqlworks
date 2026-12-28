@@ -6,25 +6,14 @@
 # Needs the Docker SQL Server and a `local` profile first in the connection list; pass the
 # password in COBALT_PASSWORD. Prints one line per check and exits non-zero if any fails.
 set -u
-cd "$(dirname "$0")/.."
-pipe="${COBALT_PIPE:-cobalt.test}"
-pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
-pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
-fails=0
+. "$(dirname "$0")/lib.sh"
+need_password
 
-A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
-key() { A press --args "$1" >/dev/null; sleep 0.7; }
-typ() { A type_text --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.5; }
-dialog() { A state | python -c 'import json,sys; print(json.load(sys.stdin)["invoked"]["result"]["dialog"])'; }
-count() { target/debug/cobalt-uia.exe --pid "$pid" find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
-text() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; print(d["tabs"][d["active_tab"]]["text"])'; }
-check() { # name, got, want
-  if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi
-}
+dialog() { tab 'd["dialog"]'; }
 
 key '{"key":"N","ctrl":true}'
 typ "select 42 as answer"
-check "Ctrl+N focuses the new editor; typing lands there" "$(text)" "select 42 as answer"
+check "Ctrl+N focuses the new editor; typing lands there" "$(tab 't["text"]')" "select 42 as answer"
 key '{"key":"F5"}'
 check "F5 on a tab with no connection opens the picker" "$(dialog)" "change_connection"
 key '{"key":"Escape"}'
@@ -78,5 +67,4 @@ d=$(dialog)
 [ "$d" = "confirm_close" ] && key '{"key":"Escape"}'
 check "Ctrl+W on an edited tab asks first; Escape keeps it" "$(count 'name^=tab SQLQuery')" "$before"
 
-echo "$fails failed"
-exit $((fails > 0))
+finished

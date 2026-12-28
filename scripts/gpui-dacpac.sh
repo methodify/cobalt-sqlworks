@@ -5,48 +5,20 @@
 # Start a test copy first: bash scripts/uia/fresh.sh
 # Usage: COBALT_PASSWORD=… bash scripts/gpui-dacpac.sh
 set -u
-cd "$(dirname "$0")/.."
-pipe="${COBALT_PIPE:-cobalt.test}"
-pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
-pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
-work="$(cygpath -m "$PWD" 2>/dev/null || pwd)/target/dacpac-check"; rm -rf target/dacpac-check; mkdir -p target/dacpac-check
-fails=0
+. "$(dirname "$0")/lib.sh"
+export UI_PICK=last
+need_password
+work="$(native "$PWD")/target/dacpac-check"; rm -rf target/dacpac-check; mkdir -p target/dacpac-check
 
-A() { timeout 20 uipilot --pipe "$pipe" invoke "$@" --quiet; }
-uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
-count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))'; }
-tab() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; t=d["tabs"][d["active_tab"]]; print(eval(sys.argv[1]))' "$1"; }
-centre() { uia find "$1" | python -c 'import json,sys
-r = json.load(sys.stdin)["elements"][-1]["rect"]
-print(r[0] + r[2] // 2, r[1] + r[3] // 2)' 2>/dev/null | tr -d '\r'; }
-click() { # selector, action
-  local cx cy
-  for _ in $(seq 20); do read -r cx cy < <(centre "$1"); [ -n "${cy:-}" ] && break; sleep 0.25; done
-  [ -z "${cy:-}" ] && { echo "  (nothing matches $1)"; return; }
-  A pointer --args "{\"action\":\"${2:-click}\",\"x\":$cx,\"y\":$cy,\"screen\":true}" >/dev/null; sleep 0.4
-}
-check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi; }
-connect() { # database
-  A connect --args "{\"profile\":\"local\",\"database\":\"$1\"}" >/dev/null
-  for _ in $(seq 40); do
-    sleep 0.3
-    [ "$(tab 'd["dialog"]')" = password ] && A password --args "$(python -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))' "$pw")" >/dev/null
-    [ "$(tab 'isinstance(t["connection"], dict) and "engine" in t["connection"]')" = True ] && return
-  done
-  echo "  (no connection to $1)"
-}
-finish() { for _ in $(seq 120); do sleep 0.25; case "$(tab '(t["run"] or {}).get("state", "none")')" in running|cancelling|none) ;; *) break ;; esac; done; }
-run() { A set_query --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.2; A run --args '{"mode":"all"}' >/dev/null; finish; }
-value() { A results --args '{"set":0}' | python -c 'import json,sys; print(json.load(sys.stdin)["invoked"]["result"]["rows"][0][0])' | tr -d '\r'; }
 # what the open dialog shows (an expression over `d`)
-dac() { A dacpac --args '{"action":"state"}' | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; print(eval(sys.argv[1]))' "$1" | tr -d '\r'; }
+dac() { of dacpac '{"action":"state"}' "$1"; }
 ready() { for _ in $(seq 80); do case "$(dac 'd["phase"]')" in reading|writing) sleep 0.25 ;; *) break ;; esac; done; sleep 0.3; }
 open() { A dacpac --args "{\"action\":\"$1\",\"profile\":\"local\",\"database\":\"$2\",\"path\":\"$work/$3\"}" >/dev/null; ready; }
 said() { A messages | grep -c "$1"; }
 
 drop="IF DB_ID('cobalt_dacpac_a') IS NOT NULL BEGIN ALTER DATABASE cobalt_dacpac_a SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE cobalt_dacpac_a END
 IF DB_ID('cobalt_dacpac_b') IS NOT NULL BEGIN ALTER DATABASE cobalt_dacpac_b SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE cobalt_dacpac_b END"
-connect master
+connect local master
 run "$drop
 GO
 CREATE DATABASE cobalt_dacpac_a
@@ -69,14 +41,14 @@ USE master"
 
 # ---- the menu
 click "name=server: local"; for _ in $(seq 40); do [ "$(count 'name=database: cobalt_dacpac_a')" = 1 ] && break; sleep 0.25; done
-click "name=database: cobalt_dacpac_a" rclick; uia wait "name=Publish dacpac…" 5000 >/dev/null; sleep 0.3
+click "name=database: cobalt_dacpac_a" rclick; seen "name=Publish dacpac…" 5 >/dev/null
 check "The database's menu has both" "$(count 'name=Extract dacpac…') $(count 'name=Publish dacpac…')" "1 1"
-A press --args '{"key":"Escape"}' >/dev/null; sleep 0.3
-A settings --args '{"set":{"features.dacpac":false}}' >/dev/null; sleep 0.5
-click "name=database: cobalt_dacpac_a" rclick; uia wait "name=Copy name" 5000 >/dev/null; sleep 0.3
+key '{"key":"Escape"}'
+settings '"features.dacpac":false'
+click "name=database: cobalt_dacpac_a" rclick; seen "name=Copy name" 5 >/dev/null
 check "Without the feature it has neither" "$(count 'name=Extract dacpac…') $(count 'name=Copy name')" "0 1"
-A press --args '{"key":"Escape"}' >/dev/null; sleep 0.3
-A settings --args '{"set":{"features.dacpac":true}}' >/dev/null; sleep 0.5
+key '{"key":"Escape"}'
+settings '"features.dacpac":true'
 
 # ---- extract
 open extract cobalt_dacpac_a a.dacpac
@@ -102,7 +74,7 @@ click "name=Only steps with a risk"
 click "name=Drop what only the database has"; ready
 check "Drops are asked for" "$(dac '[s for s in d["steps"] if s.startswith("Drop")]')" "['Drop table [dbo].[leftover]: Loses data', 'Drop column [dbo].[customer].[old]: Loses data']"
 before=$(tab 'len(d["tabs"])')
-A press --args '{"key":"Enter"}' >/dev/null; sleep 0.5
+key '{"key":"Enter"}'
 check "Enter publishes nothing" "$(tab 'd["dialog"]') $(tab 'len(d["tabs"])')" "publish_dacpac $before"
 
 # ---- a publish that fails: two rows have the same code
@@ -124,7 +96,7 @@ check "Then there is nothing to do" "$(count 'name=The database already has ever
 click "name=Cancel;role=button"
 
 # ---- the script, and the read-only guard
-connect cobalt_dacpac_b
+connect local cobalt_dacpac_b
 run "DROP VIEW dbo.names"
 open publish cobalt_dacpac_b a.dacpac
 click "name=Open script;role=button"; sleep 1.5
@@ -136,8 +108,7 @@ check "A guarded connection asks first" "$(tab 'd["dialog"]')" confirm_write
 A dismiss_dialog >/dev/null; sleep 0.3
 A guard_profile --args '{"profile":"local","on":false}' >/dev/null
 
-connect master
+connect local master
 run "$drop"
 check "The test databases are gone" "$(tab 't["run"]["state"]')" done
-echo "$fails failed"
-exit $((fails > 0))
+finished

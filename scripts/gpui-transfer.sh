@@ -5,48 +5,20 @@
 # Start a test copy first: bash scripts/uia/fresh.sh
 # Usage: COBALT_PASSWORD=… bash scripts/gpui-transfer.sh
 set -u
-cd "$(dirname "$0")/.."
-pipe="${COBALT_PIPE:-cobalt.test}"
-pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
-pid=$(tr -d '\r\n' < "target/uia${COBALT_SLOT:+-$COBALT_SLOT}.pid")
-work="$(cygpath -m "$PWD" 2>/dev/null || pwd)/target/transfer-check"; rm -rf target/transfer-check; mkdir -p target/transfer-check
-fails=0
+. "$(dirname "$0")/lib.sh"
+export UI_PICK=last
+need_password
+work="$(native "$PWD")/target/transfer-check"; rm -rf target/transfer-check; mkdir -p target/transfer-check
 
-A() { timeout 20 uipilot --pipe "$pipe" invoke "$@" --quiet; }
-uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
-count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))' | tr -d '\r'; }
-tab() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; t=d["tabs"][d["active_tab"]]; print(eval(sys.argv[1]))' "$1" | tr -d '\r'; }
-centre() { uia find "$1" | python -c 'import json,sys
-r = json.load(sys.stdin)["elements"][-1]["rect"]
-print(r[0] + r[2] // 2, r[1] + r[3] // 2)' 2>/dev/null | tr -d '\r'; }
-click() { # selector, action
-  local cx cy
-  for _ in $(seq 20); do read -r cx cy < <(centre "$1"); [ -n "${cy:-}" ] && break; sleep 0.25; done
-  [ -z "${cy:-}" ] && { echo "  (nothing matches $1)"; return; }
-  A pointer --args "{\"action\":\"${2:-click}\",\"x\":$cx,\"y\":$cy,\"screen\":true}" >/dev/null; sleep 0.4
-}
-check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi; }
-connect() { # database
-  A connect --args "{\"profile\":\"local\",\"database\":\"$1\"}" >/dev/null
-  for _ in $(seq 40); do
-    sleep 0.3
-    [ "$(tab 'd["dialog"]')" = password ] && A password --args "$(python -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))' "$pw")" >/dev/null
-    [ "$(tab 'isinstance(t["connection"], dict) and "engine" in t["connection"]')" = True ] && return
-  done
-  echo "  (no connection to $1)"
-}
-finish() { for _ in $(seq 160); do sleep 0.25; case "$(tab '(t["run"] or {}).get("state", "none")')" in running|cancelling|none) ;; *) break ;; esac; done; }
-run() { A set_query --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.2; A run --args '{"mode":"all"}' >/dev/null; finish; }
-value() { A results --args '{"set":0}' | python -c 'import json,sys; print(json.load(sys.stdin)["invoked"]["result"]["rows"][0][0])' | tr -d '\r'; }
 # what the job says (an expression over `d`)
-job() { A bacpac --args '{"action":"state"}' | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; print(eval(sys.argv[1]))' "$1" | tr -d '\r'; }
+job() { of bacpac '{"action":"state"}' "$1"; }
 ready() { for _ in $(seq 200); do case "$(job 'd["phase"]')" in reading|running|stopping) sleep 0.25 ;; *) break ;; esac; done; sleep 0.3; }
 do_() { A bacpac --args "{\"action\":\"$1\",\"profile\":\"local\",\"path\":\"$work/$2\"${3:+,\"database\":\"$3\"}}" >/dev/null; }
 
 drop=""
 for x in a b c; do drop+="IF DB_ID('cobalt_transfer_$x') IS NOT NULL BEGIN ALTER DATABASE cobalt_transfer_$x SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE cobalt_transfer_$x END
 "; done
-connect master
+connect local master
 run "$drop
 GO
 CREATE DATABASE cobalt_transfer_a COLLATE Latin1_General_100_CS_AS
@@ -63,7 +35,7 @@ USE master"
 
 click "name=server: local" rclick
 check "The server's menu offers the import" "$(count 'role=menuitem;name=Import bacpac…')" "1"
-A press --args '{"key":"Escape"}' >/dev/null; sleep 0.3
+key '{"key":"Escape"}'
 
 do_ export a.bacpac cobalt_transfer_a; sleep 0.2
 check "An export shows how far it is" "$(count 'role=window;name=Export cobalt_transfer_a to a bacpac') $(count 'role=progressbar')" "1 1"
@@ -104,15 +76,14 @@ check "Stopped, the job is gone" "$(job 'd["phase"]') $(count 'role=window;name^
 run "SELECT COUNT(*) FROM sys.databases WHERE name = 'cobalt_transfer_c'"
 check "The new database is removed" "$(value)" "0"
 
-A settings --args '{"set":{"features.bacpac_transfer":false}}' >/dev/null; sleep 0.4
+settings '"features.bacpac_transfer":false'
 click "name=server: local" rclick
 check "Turned off, the menu has no import" "$(count 'role=menuitem;name=New Query') $(count 'role=menuitem;name=Import bacpac…')" "1 0"
-A press --args '{"key":"Escape"}' >/dev/null
-A settings --args '{"set":{"features.bacpac_transfer":true}}' >/dev/null
+key '{"key":"Escape"}'
+settings '"features.bacpac_transfer":true'
 
 run "USE master
 GO
 $drop"
 rm -rf target/transfer-check
-echo "$fails failed"
-exit $((fails > 0))
+finished

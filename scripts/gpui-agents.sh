@@ -4,34 +4,16 @@
 # Start a test copy first: bash scripts/uia/fresh.sh
 # Usage: COBALT_PASSWORD=… bash scripts/gpui-agents.sh
 set -u
-cd "$(dirname "$0")/.."
-pipe="${COBALT_PIPE:-cobalt.test}"
-pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
-tag="uia${COBALT_SLOT:+-$COBALT_SLOT}"
-pid=$(tr -d '\r\n' < "target/$tag.pid")
-export COBALT_HOME; COBALT_HOME=$(cygpath -w "$PWD/target/uia-home${COBALT_SLOT:+-$COBALT_SLOT}")
-fails=0
+. "$(dirname "$0")/lib.sh"
+need_password
+export COBALT_HOME; COBALT_HOME=$(cygpath -w "$PWD/$home")
 
-A() { timeout 20 uipilot --pipe "$pipe" invoke "$@" --quiet; }
-uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
-count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))' | tr -d '\r'; }
-state() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; t=d["tabs"][d["active_tab"]]; print(eval(sys.argv[1]))' "$1" | tr -d '\r'; }
-agents() { A agents | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; print(eval(sys.argv[1]))' "$1" | tr -d '\r'; }
-click() {
-  local x y
-  read -r x y < <(uia find "$1" 2>/dev/null | python -c 'import json,sys
-r = json.load(sys.stdin)["elements"][0]["rect"]
-print(r[0] + r[2] // 2, r[1] + r[3] // 2)' 2>/dev/null | tr -d '\r')
-  if [ -n "${y:-}" ]; then A pointer --args "{\"action\":\"click\",\"x\":$x,\"y\":$y,\"screen\":true}" >/dev/null; sleep 0.5; else echo "  (nothing matches $1)"; fi
-}
-check() { # name, got, want
-  if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi
-}
+agents() { of agents '' "$1"; }
 ask() { printf '%s\n' "$1" >&"${M[1]}"; IFS= read -r -t 70 reply <&"${M[0]}"; }
 # an expression over the last answer: `ok`, `text`
 said() { python -c 'import json,re,sys; d=json.loads(sys.argv[1]); ok,text=(d["ok"],d["text"]) if isinstance(d,dict) else (True,d); print(eval(sys.argv[2]))' "$reply" "$1" | tr -d '\r'; }
 
-A settings --args '{"set":{"agents.enabled":false}}' >/dev/null
+settings '"agents.enabled":false'
 coproc M { python -I scripts/mcp_client.py "$(cygpath -w "$PWD/target/debug/cobalt.exe")" "Check agent"; }
 
 ask tools
@@ -54,8 +36,8 @@ check "No connection is allowed at first" "$(said 'ok, "allowed any connection" 
 A connect --args '{"profile":"local","database":"cobalt_test"}' >/dev/null
 for _ in $(seq 40); do
   sleep 0.3
-  [ "$(state 'd["dialog"]')" = "password" ] && A password --args "$(python -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))' "$pw")" >/dev/null
-  [ "$(state 'isinstance(t["connection"], dict) and "engine" in t["connection"]')" = "True" ] && break
+  [ "$(tab 'd["dialog"]')" = "password" ] && password
+  [ "$(tab 'isinstance(t["connection"], dict) and "engine" in t["connection"]')" = "True" ] && break
 done
 ask 'query {"connection":"local","sql":"select 1 as a"}'
 check "A connection that isn't allowed doesn't exist" "$(said 'ok, "no connection named local" in text')" "(False, True)"
@@ -70,10 +52,10 @@ ask 'explain {"connection":"local","database":"cobalt_test","sql":"select count(
 check "A plan" "$(said 'ok, "Operators" in text')" "(True, True)"
 
 # ---- proposals
-tabs=$(state 'len(d["tabs"])'); before=$(state 'd["active_tab"]')
+tabs=$(tab 'len(d["tabs"])'); before=$(tab 'd["active_tab"]')
 propose() { ask "propose_script {\"connection\":\"local\",\"database\":\"cobalt_test\",\"reason\":\"Checks proposals\",\"script\":\"$1\"}"; id=$(said 're.search(r"[0-9a-f-]{36}", text).group(0)' 2>/dev/null || true); }
 propose "update dbo.big set note = note where id <= 2"; sleep 0.8
-check "A proposal opens a tab and leaves yours in front" "$(state 'len(d["tabs"])') $(state 'd["active_tab"]')" "$((tabs + 1)) $before"
+check "A proposal opens a tab and leaves yours in front" "$(tab 'len(d["tabs"])') $(tab 'd["active_tab"]')" "$((tabs + 1)) $before"
 ask "proposal_status {\"id\":\"$id\"}"
 check "It waits, and nothing ran" "$(said '"Nothing has run" in text')" "True"
 A activate_tab --args "{\"tab\":$tabs}" >/dev/null; sleep 0.6
@@ -88,7 +70,7 @@ A activate_tab --args "{\"tab\":$((tabs + 1))}" >/dev/null; sleep 0.6
 click "name=Run the proposed script;role=button"
 ask "proposal_status {\"id\":\"$id\",\"wait_seconds\":30}"
 check "The rows stay with the user" "$(said '"succeeded" in text, "42" in text')" "(True, False)"
-A settings --args '{"set":{"agents.proposal_rows":true}}' >/dev/null
+settings '"agents.proposal_rows":true'
 propose "select 42 as answer"; sleep 0.8
 A activate_tab --args "{\"tab\":$((tabs + 2))}" >/dev/null; sleep 0.6
 click "name=Run the proposed script;role=button"
@@ -98,18 +80,18 @@ propose "drop table dbo.big"; sleep 0.8
 A activate_tab --args "{\"tab\":$((tabs + 3))}" >/dev/null; sleep 0.6
 click "name=Dismiss the proposed script;role=button"
 ask "proposal_status {\"id\":\"$id\"}"
-check "Dismiss says so, and closes the tab" "$(said '"dismissed" in text') $(state 'len(d["tabs"])')" "True $((tabs + 3))"
+check "Dismiss says so, and closes the tab" "$(said '"dismissed" in text') $(tab 'len(d["tabs"])')" "True $((tabs + 3))"
 
 # ---- a proposal is for its own connection: on another, what the user runs is theirs
-rm -f target/uia-home/elsewhere.sqlite
-A open_database --args "{\"path\":\"$(cygpath -m "$PWD/target/uia-home")/elsewhere.sqlite\",\"create\":true}" >/dev/null; sleep 0.8
-tabs=$(state 'len(d["tabs"])')
+rm -f $home/elsewhere.sqlite
+A open_database --args "{\"path\":\"$(native "$PWD/$home")/elsewhere.sqlite\",\"create\":true}" >/dev/null; sleep 0.8
+tabs=$(tab 'len(d["tabs"])')
 propose "select 43 as answer"; sleep 0.8
 A activate_tab --args "{\"tab\":$tabs}" >/dev/null; sleep 0.6
-A command --args '{"id":"connection.change"}' >/dev/null; sleep 0.8
+cmd connection.change
 A type_text --args '{"text":"elsewhere"}' >/dev/null; sleep 0.5
 click "name^=elsewhere;role=button"; sleep 1
-check "The tab is on the other connection" "$(state '"elsewhere" in str(t.get("profile"))')" "True"
+check "The tab is on the other connection" "$(tab '"elsewhere" in str(t.get("profile"))')" "True"
 ask "proposal_status {\"id\":\"$id\"}"
 check "On another connection, the agent hears no more" "$(said '"dismissed" in text') $(count 'name=Run the proposed script;role=button')" "True 0"
 propose "select 44 as answer"; sleep 0.8
@@ -119,9 +101,9 @@ check "Nor once its connection isn't allowed" "$(said '"dismissed" in text')" "T
 A agents --args '{"allow":"local"}' >/dev/null; sleep 0.3
 
 # ---- the switch in the connection dialog
-A command --args '{"id":"connection.new"}' >/dev/null; sleep 0.8
+cmd connection.new
 click "name=Let coding agents query this connection;role=checkbox"
-check "The dialog's switch turns on" "$(uia find 'name=Let coding agents query this connection;role=checkbox' | grep -c '"toggled":true')" "1"
+check "The dialog's switch turns on" "$(el 'name=Let coding agents query this connection;role=checkbox' 'e["value"]')" "True"
 A dismiss_dialog >/dev/null; sleep 0.4
 
 # ---- the status bar and Stop
@@ -133,5 +115,4 @@ ask 'list_connections'
 check "Stop ends it" "$(said 'ok') $(agents 'd["enabled"], d["present"]')" "False (False, [])"
 exec {M[1]}>&-
 
-echo "$fails failed"
-exit $((fails > 0))
+finished

@@ -24,8 +24,11 @@ Cobalt builds.
 - **Screenshots have their own feature, `agent-shots`.** They turn on GPUI's `test-support`, which
   changes its executor and app code. The checks run on the plain `agent` build, which is closer to
   the app people install.
-- **`cobalt-uia` stays.** It reads the window as a screen reader does, through Windows, which
-  uipilot doesn't test.
+- **`cobalt-uia` stays, for one script.** `scripts/gpui-screenreader.sh` reads the window as a screen
+  reader does, through Windows, which uipilot doesn't test.
+- **The check scripts share `scripts/lib.sh`.** They find an element by its label or role, and click it
+  with uipilot's mouse, so hit testing still applies (w-8e32). Cobalt's `pointer` verb stays for a point
+  inside an element, such as a place on a map.
 - **CI runs the app without a display, on Linux.** `COBALT_HEADLESS=1` uses GPUI's headless windows,
   which do layout, text, and input, and draw nothing. They have no frame clock, so the dev build draws
   ten frames a second itself. `scripts/headless.sh` runs the check scripts that use uipilot alone.

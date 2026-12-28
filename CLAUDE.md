@@ -43,7 +43,7 @@ site/                   cobaltsql.org: styles, script, fonts, pictures; index.ht
 docs/guide/             the user guide (Markdown, one page per topic; nav.txt has the order; _home.html is the homepage)
 scripts/docs/           build.py builds the site and stops on a broken link, picture, or shortcut; demo.py and shots.py take the pictures
 .github/workflows/      ci.yml (tests), release.yml (tag v* -> installers + GitHub release), pages.yml (site)
-scripts/                launch.sh, agent-*.sh (uipilot drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/imports/dacpac/bacpac/transfer/agents/kusto/quack/querystore/popout/popresults/popdash.sh (checks on a test copy)
+scripts/                launch.sh, agent-*.sh (uipilot drivers); gpui-keys/pointer/dialogs/editor/notebook/local/guard/results/plan/messages/settings/feedback/themes/imports/dacpac/bacpac/transfer/agents/kusto/quack/querystore/popout/popresults/popdash/screenreader.sh (checks on a test copy); lib.sh and ui.py are what those share
 tests/seed.sql          test database for the Docker SQL Server
 tests/seed_postgres.sql test database for the Docker PostgreSQL
 ```
@@ -67,6 +67,9 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
 - UI checks without a display (Linux only): `COBALT_PASSWORD=… bash scripts/headless.sh uipilot notebook settings` on a dev
   build with `--features agent`. CI's `ui` job runs these on every push. A script can join when it uses uipilot alone
   (no `cobalt-uia`, PowerShell, or `cygpath`); `COBALT_HEADLESS=1` is what starts the app this way.
+- A check script sources `scripts/lib.sh` and finds elements by label with uipilot (`click "name=Run;role=button"`; the
+  selectors are in `scripts/ui.py`). Wait with `seen`, `gone`, or `until_`, not a long `sleep`. `cobalt-uia` is only for
+  `gpui-screenreader.sh`, which checks what Windows tells a screen reader.
 - Test DB: Docker `cobalt-mssql` (SQL Server 2022, localhost:1433, sa / `Cobalt!Dev2026pw`,
   db `cobalt_test` from `tests/seed.sql`). Driver integration tests:
   `COBALT_TEST_MSSQL=1 cargo test -p cobalt-driver -- --test-threads=1`.

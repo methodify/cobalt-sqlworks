@@ -6,43 +6,10 @@
 # Needs the Docker SQL Server and a `local` profile.
 # Usage: COBALT_PASSWORD=… bash scripts/gpui-settings.sh
 set -u
-cd "$(dirname "$0")/.."
-pipe="${COBALT_PIPE:-cobalt.test}"
-pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"
-fails=0
+. "$(dirname "$0")/lib.sh"
+need_password
 
-A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
-key() { A press --args "$1" >/dev/null; sleep 0.4; }
-# a value of the active tab (an expression over `t`)
-tab() { A state | python -c 'import json,sys; d=json.load(sys.stdin)["invoked"]["result"]; t=d["tabs"][d["active_tab"]]; print(eval(sys.argv[1]))' "$1"; }
-check() { # name, got, want
-  if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi
-}
-connect() { # profile
-  A connect --args "{\"profile\":\"$1\"}" >/dev/null
-  for _ in $(seq 40); do
-    sleep 0.3
-    [ "$(tab 'isinstance(t["connection"], dict) and "failed" in t["connection"]')" = "True" ] && break
-    [ "$(tab 'd["dialog"]')" = "password" ] && A password --args "$(python -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))' "$pw")" >/dev/null
-    [ "$(tab 'isinstance(t["connection"], dict) and "engine" in t["connection"]')" = "True" ] && return
-  done
-  echo "  (no connection to $1)"
-}
-start() { # sql, run arguments
-  A set_query --args "$(python -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$1")" >/dev/null; sleep 0.2
-  A run --args "${2:-{\"mode\":\"all\"\}}" >/dev/null
-}
-finish() {
-  for _ in $(seq 80); do
-    sleep 0.25
-    case "$(tab '(t["run"] or {}).get("state", "none")')" in running|cancelling|none) ;; *) break ;; esac
-  done
-}
-
-home="target/uia-home${COBALT_SLOT:+-$COBALT_SLOT}"
 log="$home/logs/cobalt.log"
-set_to() { A settings --args "{\"set\":{\"$1\":$2}}" >/dev/null; sleep 0.6; }
-text() { tab 't["text"].strip()'; }
 said() { A messages | grep -c "$1"; }
 state() { tab '(t["run"] or {}).get("state")'; }
 connected() { tab 'isinstance(t["connection"], dict) and "engine" in t["connection"]'; }
@@ -56,10 +23,10 @@ complete_word() {
 }
 set_to editor.uppercase_keywords_on_complete false
 complete_word
-check "Lower-case keywords when the setting is off" "$(text)" "distinct"
+check "Lower-case keywords when the setting is off" "$(tab 't["text"]')" "distinct"
 set_to editor.uppercase_keywords_on_complete true
 complete_word
-check "Upper-case keywords when it is on" "$(text)" "DISTINCT"
+check "Upper-case keywords when it is on" "$(tab 't["text"]')" "DISTINCT"
 
 # ---- log level
 check "The log file starts with the app" "$([ "$(logged 'Cobalt started')" -ge 1 ] && echo yes)" "yes"
@@ -86,7 +53,7 @@ if [ "$(tab 'd["dialog"]')" = "password" ]; then
   key '{"key":"Escape"}'
   check "Cancelling the password leaves the tab disconnected" "$(tab 't["connection"]')" "disconnected"
   start "select 3 as c"; sleep 0.5
-  A password --args "$(python -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))' "$pw")" >/dev/null
+  password
 fi
 for _ in $(seq 20); do sleep 0.3; [ "$(state)" = "done" ] && break; done
 check "Running again opens a new session" "$(state) $(connected)" "done True"
@@ -114,5 +81,4 @@ A run_to_export --args "{\"format\":\"csv\",\"path\":\"$out-c.csv\"}" >/dev/null
 check "... and so does a run to a file" "$(logged 'opening the exported file.*c.csv')" "1"
 set_to export.open_after_save false
 
-echo "$fails failed"
-exit $((fails > 0))
+finished

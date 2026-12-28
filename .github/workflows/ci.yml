@@ -60,7 +60,7 @@ jobs:
           for _ in $(seq 60); do sql -Q "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
           sql -i /dev/stdin < tests/seed.sql
       - name: UI checks
-        run: bash scripts/headless.sh uipilot notebook settings
+        run: bash scripts/headless.sh uipilot notebook settings keys themes dialogs editor pointer results local
       - name: SQL Server's log
         if: failure()
         run: docker logs --tail 30 cobalt-mssql

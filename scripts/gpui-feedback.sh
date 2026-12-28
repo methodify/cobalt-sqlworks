@@ -5,36 +5,17 @@
 # Uses the clipboard. Needs no server.
 # Usage: bash scripts/gpui-feedback.sh
 set -u
-cd "$(dirname "$0")/.."
-pipe="${COBALT_PIPE:-cobalt.test}"
-tag="uia${COBALT_SLOT:+-$COBALT_SLOT}"
-pid=$(tr -d '\r\n' < "target/$tag.pid")
-png="target/$tag-feedback.png"
-fails=0
+. "$(dirname "$0")/lib.sh"
+png="target/uia$slot-feedback.png"
 
-A() { uipilot --pipe "$pipe" invoke "$@" --quiet; }
-uia() { target/debug/cobalt-uia.exe --pid "$pid" "$@"; }
-count() { uia find "$1" | python -c 'import json,sys; print(json.load(sys.stdin).get("count", 0))' | tr -d '\r'; }
-rect() { uia find "$1" | python -c 'import json,sys; print(*json.load(sys.stdin)["elements"][0]["rect"])' | tr -d '\r'; }
-pointer() { A pointer --args "$1" >/dev/null; sleep 0.4; }
-click() {
-  local x y w h
-  read -r x y w h < <(rect "$1" 2>/dev/null)
-  if [ -n "${h:-}" ]; then pointer "{\"action\":\"click\",\"x\":$((x + w / 2)),\"y\":$((y + h / 2)),\"screen\":true}"; else echo "  (nothing matches $1)"; fi
-}
-check() { # name, got, want
-  if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi
-}
-wait_for() { for _ in $(seq 40); do [ "$(count "$1")" -ge 1 ] && return; sleep 0.25; done; echo "  (never saw $1)"; }
-clip() { powershell -NoProfile -Command 'Get-Clipboard -Raw' | tr -d '\r'; }
-send() { A command --args '{"id":"help.feedback"}' >/dev/null; sleep 0.8; }
+send() { cmd help.feedback; }
 picture="name~=feedback picture, "
 drag() { # from and to, as percentages of the picture's box
   local x y w h
   read -r x y w h < <(rect "$picture")
-  pointer "{\"action\":\"drag\",\"x\":$((x + w * $1 / 100)),\"y\":$((y + h * $2 / 100)),\"x2\":$((x + w * $3 / 100)),\"y2\":$((y + h * $4 / 100)),\"screen\":true}"
+  pointer "{\"action\":\"drag\",\"x\":$((x + w * $1 / 100)),\"y\":$((y + h * $2 / 100)),\"x2\":$((x + w * $3 / 100)),\"y2\":$((y + h * $4 / 100))}"
 }
-marks() { uia find "$picture" | python -c 'import json,sys; print(json.load(sys.stdin)["elements"][0]["name"].split(", ")[1])' | tr -d '\r'; }
+marks() { el "$picture" 'e["name"].split(", ")[1]'; }
 
 # a white 800 x 500 picture, so the checks don't depend on the screen: Windows gives no pictures of
 # a window while it is locked, and Cobalt then says so
@@ -48,14 +29,14 @@ part = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.c
 raw = (b"\0" + b"\xff" * 2400) * 500
 open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 800, 500, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(raw)) + part(b"IEND", b""))
 PY
-A feedback_open --args "{\"path\":\"$(cygpath -m "$PWD/$png")\"}" >/dev/null; wait_for "$picture"
+A feedback_open --args "{\"path\":\"$(native "$PWD/$png")\"}" >/dev/null; seen "$picture" 10 >/dev/null
 check "An opened picture has no marks" "$(marks)" "0 marks"
 drag 20 60 40 70
 check "A drag draws" "$(marks)" "1 mark"
 click "name=feedback box"; drag 50 60 60 70
 click "name=feedback redact"; drag 40 40 60 50
 check "A box and a redaction" "$(marks)" "3 marks"
-rm -f "$png"; A feedback_save --args "{\"path\":\"$(cygpath -m "$PWD/$png")\"}" >/dev/null; sleep 0.8
+rm -f "$png"; A feedback_save --args "{\"path\":\"$(native "$PWD/$png")\"}" >/dev/null; sleep 0.8
 # the middle of the picture is at 50 % whatever its shape, so the redaction's lower half is at 45-50 %
 pixels() { python -I - "$png" <<'PY'
 import struct, sys, zlib
@@ -103,22 +84,22 @@ powershell -NoProfile -Command 'Set-Clipboard x'
 click "name=feedback open github issue"
 check "An issue copies the picture and says what to do" "$(powershell -NoProfile -Command 'Add-Type -AssemblyName System.Windows.Forms; if ([Windows.Forms.Clipboard]::ContainsData("PNG")) { "image" }' | tr -d '\r') $(A state | grep -c "The issue opens in your browser. The picture is copied")" "image 1"
 
-A press --args '{"key":"Escape"}' >/dev/null; sleep 0.5
+key '{"key":"Escape"}'
 check "Escape closes it" "$(count "$picture")" "0"
-send; wait_for "$picture"
+send; seen "$picture" 10 >/dev/null
 check "Opened again, the draft is back" "$(marks)" "2 marks"
 click "name=feedback retake"; sleep 1.2
 check "Retake drops the marks" "$(count "name~=feedback picture, 2")" "0"
-check "Retake comes back with the note" "$(uia find "name=feedback note" | grep -c "it broke")" "1"
-A press --args '{"key":"Escape"}' >/dev/null; sleep 0.5
+check "Retake comes back with the note" "$(el "name=feedback note" 'e["value"].count("it broke")')" "1"
+key '{"key":"Escape"}'
 
-menu_has() { click "name=menu help"; count "role=menuitem;name~=Send Feedback"; A press --args '{"key":"Escape"}' >/dev/null; sleep 0.3; }
+menu_has() { click "name=menu help"; count "role=menuitem;name~=Send Feedback"; key '{"key":"Escape"}'; }
 check "It is in the Help menu" "$(menu_has)" "1"
-A settings --args '{"set":{"features.feedback":false}}' >/dev/null; sleep 0.6
+settings '"features.feedback":false'
 check "Turned off, it is not in the menu" "$(menu_has)" "0"
 send
 check "Turned off, the command opens nothing" "$(count "$picture")" "0"
-A settings --args '{"set":{"features.feedback":true}}' >/dev/null
+settings '"features.feedback":true'
 rm -f "$png"
-echo "$fails failed"
+finished
 [ "$fails" = 0 ]
