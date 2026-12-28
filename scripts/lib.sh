@@ -11,11 +11,16 @@ pid=$(cat "target/uia$slot.pid" 2>/dev/null | tr -d '\r\n') # none for a headles
 fails=0
 settle=0.4 # after a key or a click, for the frame that shows what it did
 
+headless() { [ "${COBALT_SLOT:-}" = headless ]; } # GPUI has no clipboard without a display
 need_password() { pw="${COBALT_PASSWORD:?set COBALT_PASSWORD}"; }
 native() { cygpath -m "$1" 2>/dev/null || printf %s "$1"; } # a path as the app reads it
 finished() { echo "$fails failed"; exit $((fails > 0)); }
+context() { # what the app was doing, for a failure nobody can watch (CI)
+  headless || return 0
+  tab '"      dialog %s, connection %s\n      run %s" % (d["dialog"], json.dumps(t.get("connection")), json.dumps(r)[:1500])' 2>&1
+}
 check() { # name, got, want
-  if [ "$2" = "$3" ]; then echo "ok    $1${TIMES:+ ($SECONDS s)}"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi
+  if [ "$2" = "$3" ]; then echo "ok    $1${TIMES:+ ($SECONDS s)}"; else echo "FAIL  $1 (got '$2', want '$3')"; fails=$((fails + 1)); context; fi
 }
 
 # ---- the app

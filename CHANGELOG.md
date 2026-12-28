@@ -13,6 +13,8 @@
   before.
 - **Fixed: your tabs go back to their databases after a restart.** Each one connected to the connection's
   default database, so a script could run against the wrong one. Local query tabs also stay local.
+- **Fixed on Linux: Ctrl+Alt+Up and Ctrl+Alt+Down add a cursor in the editor.** They moved the tab to
+  another group before.
 - **A failed import cleans up after itself.** If the import made a new table, the table goes with it.
 - **Fixed: `_` in a local query works again on the next run.** It means the latest result from another
   tab. Before, the second run said that the table didn't exist.

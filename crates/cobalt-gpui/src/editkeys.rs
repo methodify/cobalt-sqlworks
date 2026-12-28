@@ -149,6 +149,11 @@ pub fn bind(cx: &mut App) {
         b("escape", LeaveSnippet),
     ]);
     cx.bind_keys([KeyBinding::new("ctrl-shift-z", gpui_kit::component::input::Redo, Some(INPUT))]);
+    // gpui-base binds these on Windows only; elsewhere they reached the tab groups' shortcuts
+    cx.bind_keys([
+        KeyBinding::new("ctrl-alt-up", gpui_kit::base::input::AddCursorAbove, Some(INPUT)),
+        KeyBinding::new("ctrl-alt-down", gpui_kit::base::input::AddCursorBelow, Some(INPUT)),
+    ]);
 }
 
 /// Run an editor key on the editor in use.

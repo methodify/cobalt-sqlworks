@@ -3,7 +3,7 @@
 # GPUI dispatches those keys itself (key bindings, the focused element, text input), so this runs
 # even while the Windows session is locked, when UI Automation refuses keyboard input.
 # Start a test copy first: bash scripts/uia/fresh.sh
-# Needs the Docker SQL Server and a `local` profile first in the connection list; pass the
+# Needs the Docker SQL Server and a `local` profile; pass the
 # password in COBALT_PASSWORD. Prints one line per check and exits non-zero if any fails.
 set -u
 . "$(dirname "$0")/lib.sh"
@@ -29,6 +29,7 @@ for _ in 1 2; do key '{"key":"Backspace"}'; done
 key '{"key":"Escape"}'
 check "Backspace empties the filter; Escape then closes the picker" "$(dialog)" "none"
 key '{"key":"F5"}'
+typ "local" # a new Cobalt has its Scratch database too
 key '{"key":"ArrowDown"}'
 key '{"key":"ArrowUp"}'
 key '{"key":"Enter"}'
@@ -37,7 +38,7 @@ key '{"key":"Escape"}'
 check "Escape closes the password prompt" "$(dialog)" "none"
 key '{"key":"F5"}'
 # a tab whose connection was started goes straight to the password prompt
-[ "$(dialog)" = "change_connection" ] && key '{"key":"Enter"}'
+[ "$(dialog)" = "change_connection" ] && typ "local" && key '{"key":"Enter"}'
 typ "$pw"
 key '{"key":"Enter"}'
 sleep 3

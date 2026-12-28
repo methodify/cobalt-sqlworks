@@ -41,9 +41,11 @@ A run --args '{"mode":"all"}' >/dev/null; sleep 0.8; finish
 check "A new run shows every row, and the chips agree" "$(rows) $(tab 't["local"]["diff"]["class"]')" "$all None"
 
 # ---- a narrow group
+cmd view.toggle_sidebar # room for the words, in any font
 wide=$(width 'name^=before was')
+cmd view.toggle_sidebar
 cmd view.split_right; cmd view.split_right; sleep 1
-check "A narrow toolbar keeps the diff's name on an icon" "$([ "$(width 'name^=before was')" -lt "$wide" ] && echo yes) $(names 'name^=before was')" "yes before was · after now · key id"
+check "A narrow toolbar keeps the diff's name on an icon" "$(narrow=$(width 'name^=before was'); [ "$narrow" -lt "$wide" ] && echo yes || echo "$narrow of $wide pixels") $(names 'name^=before was')" "yes before was · after now · key id"
 check "... and turns the chips into one menu" "$(names 'name^=diff filter;role=button')" "diff filter: All"
 click 'name^=diff filter:;role=button'
 click 'name=3 added'

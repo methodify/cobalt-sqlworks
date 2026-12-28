@@ -38,7 +38,7 @@ for s in "$@"; do
   else
     echo "FAIL  Cobalt did not start"; code=1
   fi
-  [ $code = 0 ] || { bad=$((bad + 1)); echo "-- the end of $log"; tail -n 40 "$log"; }
+  [ $code = 0 ] || { bad=$((bad + 1)); echo "-- the end of $log"; grep -v "a11y\|text_system" "$log" | tail -n 60; }
   kill $app 2>/dev/null; wait $app 2>/dev/null; app=
   echo "$s took $((SECONDS - t0)) s"
 done

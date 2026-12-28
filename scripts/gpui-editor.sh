@@ -2,7 +2,7 @@
 # Query editor checks for the GPUI Cobalt: the egui editor's keys (VS Code's) and running a
 # selection, through the agent pipe's `press` and `type_text` verbs.
 # Start a test copy first: bash scripts/uia/fresh.sh
-# Needs the Docker SQL Server and a `local` profile first in the connection list; pass the
+# Needs the Docker SQL Server and a `local` profile; pass the
 # password in COBALT_PASSWORD. Prints one line per check and exits non-zero if any fails.
 set -u
 . "$(dirname "$0")/lib.sh"
@@ -50,12 +50,14 @@ check "Ctrl+Alt+Down in the editor adds a cursor" "$(tab 'len(t["cursors"])')" "
 check "... and leaves the tab groups alone" "$(tab 'json.dumps(d["layout"])')" "$groups"
 key '{"key":"Escape"}'
 
+if ! headless; then
 key '{"key":"Home","ctrl":true}'
 key '{"key":"C","ctrl":true}'
 key '{"key":"V","ctrl":true}'
 check "Ctrl+C, Ctrl+V with no selection copies the line above" "$(shown)" "select 1 as a|$base"
 key '{"key":"Z","ctrl":true}'
 check "Ctrl+Z takes the pasted line back" "$(shown)" "$base"
+fi
 key '{"key":"End","ctrl":true}'
 key '{"key":"Home"}'
 check "Home goes to the line's first character" "$(tab 't["cursor"]')" "28"
@@ -74,7 +76,7 @@ key '{"key":"End","ctrl":true}'
 key '{"key":"Home","shift":true}'
 key '{"key":"F5"}'
 d=$(tab 'd["dialog"]')
-[ "$d" = "change_connection" ] && key '{"key":"Enter"}' && d=$(tab 'd["dialog"]')
+[ "$d" = "change_connection" ] && typ "local" && key '{"key":"Enter"}' && d=$(tab 'd["dialog"]')
 if [ "$d" = "password" ]; then typ "$pw"; key '{"key":"Enter"}'; fi
 for i in $(seq 40); do
   s=$(tab '(t["run"] or {}).get("state", "none")')

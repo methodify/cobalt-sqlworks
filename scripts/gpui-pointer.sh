@@ -66,7 +66,7 @@ text "select 1 as a, 2 as b"
 A run >/dev/null
 sleep 2
 key '{"key":"F5"}'
-[ "$(tab 'print(d["dialog"])')" = "change_connection" ] && key '{"key":"Enter"}'
+[ "$(tab 'print(d["dialog"])')" = "change_connection" ] && typ "local" && key '{"key":"Enter"}'
 password
 seen "name=1 rows" 15 >/dev/null
 ptr rclick "name=column a"

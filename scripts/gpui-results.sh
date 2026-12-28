@@ -146,11 +146,13 @@ check "Closing goes back to the grid" "$(mapped m)" "None"
 query "select * from (values (1, geometry::STGeomFromText('POLYGON((0 0, 400 0, 400 300, 0 300, 0 0), (50 50, 90 50, 90 90, 50 50))', 0)), (2, geometry::STGeomFromText('MULTIPOLYGON(((500 0, 600 0, 600 50, 500 0)), ((700 0, 800 0, 800 50, 700 0)))', 0)), (3, geometry::STGeomFromText('CIRCULARSTRING(0 0, 1 1, 2 0)', 0))) t(n, g)"
 click "name=map toggle"
 check "A plan draws without the world, and a curve is reported" "$(mapped 'm["places"], m["earth"], m["unreadable"]') $(count "name^=1 row can't be read as a place. These coordinates")" "(2, False, 1) 1"
+settings '"execution.row_cap":100000' # a new Cobalt pauses a result at 10,000 rows
 query "select top 10050 concat('POINT(', row_number() over (order by (select 1)) % 180, ' ', row_number() over (order by (select 1)) % 80, ')') p from sys.all_columns a cross join sys.all_columns b"
 click "name=map toggle"
+seen 'name^=50 rows left out' 20 >/dev/null
 check "WKT text draws, up to 10,000 rows" "$(mapped 'm["spec"], m["places"], m["left_out"]') $(count 'name^=50 rows left out: a map shows up to 10,000 rows')" "(['p'], 10000, 50) 1"
 query "select 1 a, 'Point of sale' b"
-check "A result without places has no Map button" "$(count 'name=map toggle')" "0"
+check "A result without places has no Map button" "$(gone 'name=map toggle' 20)" "yes"
 
 # ---- a lineage report: opens as a graph, and selecting an item leaves what uses it
 A lineage_sample --args '{"rows": [
