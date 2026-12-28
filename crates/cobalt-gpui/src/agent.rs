@@ -17,6 +17,12 @@ pub fn control() -> Control {
     Control::spawn(Config { enabled: std::env::var_os("COBALT_AGENT").is_some(), transport: Transport::Pipe(name), ..Default::default() })
 }
 
+/// Whether to run with no display (`COBALT_HEADLESS=1`): windows lay out and take input, and nothing
+/// is drawn. GPUI has this on Linux only. The CI checks use it (scripts/headless.sh).
+pub fn headless() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("COBALT_AGENT").is_some() && std::env::var_os("COBALT_HEADLESS").is_some()
+}
+
 /// The main window and its view, which answer Cobalt's own verbs.
 pub struct Main {
     pub window: AnyWindowHandle,

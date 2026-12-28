@@ -79,7 +79,7 @@ fn main() {
     #[cfg(feature = "agent")]
     let control = agent::control();
     #[cfg(feature = "agent")]
-    let application = control.application();
+    let application = if agent::headless() { control.headless_application() } else { control.application() };
     #[cfg(not(feature = "agent"))]
     let application = gpui_kit::application();
     application.with_assets(gpui_kit::assets::Assets).run(move |cx| {
