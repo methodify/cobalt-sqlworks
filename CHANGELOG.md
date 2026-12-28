@@ -1,30 +1,44 @@
 # Changelog
 
-## Unreleased
+## 0.20.1 — 2026-12-28
+
+This release fixes tabs that went back to the wrong database after a restart, and keeps your charts with
+your queries.
+
+### Tabs and the editor
+
+- **Fixed: your tabs go back to their databases after a restart.** Each one connected to the connection's
+  default database, so a script could run against the wrong one. Local query tabs also stay local.
+- **Fixed: a new notebook goes to the database you're on.** It used the connection's default database
+  before.
+- **Fixed on Linux: Ctrl+Alt+Up and Ctrl+Alt+Down add a cursor in the editor.** They moved the tab to
+  another group before.
+- **Fixed: Ctrl+Z takes out a comment that Cobalt wrote.** It did nothing before, and your earlier undo
+  steps were gone.
+
+### Charts and results
 
 - **Your charts stay with your queries.** When you chart or pivot a result, or change its formats, Cobalt
   adds a `-- cobalt` comment above the statement, so the view comes back when you run the script again.
   Before, it did so only in a script that already had such a line. **Ctrl+Z** takes the comment out, and
   closing the chart removes it. To turn this off, clear **Settings > Editor > Also in a script that has
   no -- cobalt lines yet**.
-- **Fixed: Ctrl+Z takes out a comment that Cobalt wrote.** It did nothing before, and your earlier undo
-  steps were gone.
-- **Fixed: a new notebook goes to the database you're on.** It used the connection's default database
-  before.
-- **Fixed: your tabs go back to their databases after a restart.** Each one connected to the connection's
-  default database, so a script could run against the wrong one. Local query tabs also stay local.
-- **Fixed on Linux: Ctrl+Alt+Up and Ctrl+Alt+Down add a cursor in the editor.** They moved the tab to
-  another group before.
-- **A failed import cleans up after itself.** If the import made a new table, the table goes with it.
+- **Open in Excel deletes its old workbooks** from the temporary folder after a day.
+
+### Local queries and imports
+
 - **Fixed: `_` in a local query works again on the next run.** It means the latest result from another
   tab. Before, the second run said that the table didn't exist.
 - **Fixed: a file's local table disappeared when you renamed it.**
 - **The memory budget applies to local queries at once.** You no longer need to restart Cobalt.
+- **A failed import cleans up after itself.** If the import made a new table, the table goes with it.
+
+### Connections and Spark
+
 - **The connection form shows only what the engine uses.** PostgreSQL no longer lists SQL Server's
   options, and a warehouse's tables no longer offer **Edit Data**, which can't work there.
 - **On Linux without a keychain, the connection form says where a remembered password goes:** in a file
   that only your account can read, and that isn't encrypted.
-- **Open in Excel deletes its old workbooks** from the temporary folder after a day.
 - **Spark's Python stays in the runtime folder.** Installing it no longer adds launchers to your `PATH`
   or entries to the Windows registry.
 
