@@ -14,7 +14,22 @@ use uipilot_gpui::{Action, AgentApp, Config, Control, Snapshot, SnapshotCx, Tran
 /// The control channel: a pass-through unless `COBALT_AGENT` is set.
 pub fn control() -> Control {
     let name = std::env::var("COBALT_AGENT_PIPE").unwrap_or_else(|_| "cobalt.agent".into());
-    Control::spawn(Config { enabled: std::env::var_os("COBALT_AGENT").is_some(), transport: Transport::Pipe(name), ..Default::default() })
+    let control = Control::spawn(Config { enabled: std::env::var_os("COBALT_AGENT").is_some(), transport: Transport::Pipe(name), ..Default::default() });
+    if headless() {
+        draw_frames(control.hub());
+    }
+    control
+}
+
+/// Draw ten frames a second, as a display would. GPUI's headless windows have no frame clock, so
+/// what the app does when it draws (a snippet's first selection, for one) would wait for the next
+/// command that needs a frame. uipilot draws one before it answers `screenshot`, which Linux then
+/// refuses.
+fn draw_frames(hub: uipilot_gpui::CommandHub) {
+    let _ = std::thread::Builder::new().name("cobalt-headless-frames".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let _ = hub.request(uipilot_gpui::Command::Screenshot);
+    });
 }
 
 /// Whether to run with no display (`COBALT_HEADLESS=1`): windows lay out and take input, and nothing
