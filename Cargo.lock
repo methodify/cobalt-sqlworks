@@ -11998,9 +11998,9 @@ dependencies = [
 
 [[package]]
 name = "uipilot_core"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "beb9ba4649a8a5b473a1394e827652e3a61c2f64151c0f6c0fc4d82dae4fd9d8"
+checksum = "2d8647603f1cf82e3a2173a63a899ce569e1ddf494d870a4e002871c8eae7791"
 dependencies = [
  "flume",
  "interprocess",
@@ -12012,9 +12012,9 @@ dependencies = [
 
 [[package]]
 name = "uipilot_gpui"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c75b2c137480668823baff42b1d2fe5ad07751858c457e1a5ac0ebebf4f230d8"
+checksum = "38b23c409fb1d7003748262d66facb1b1b623c406c074537e46dd5828026feac"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

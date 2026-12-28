@@ -55,7 +55,7 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
 - Dev binary: `target/debug/cobalt.exe`. Launch for agent driving: `bash scripts/launch.sh`
   (stops any running Cobalt, builds, starts with `COBALT_AGENT=1`, pipe `cobalt.agent`). Then
   `uipilot --pipe cobalt.agent invoke state --quiet`, `... invoke connect --args '{"profile":"local"}'`, etc.
-  The channel is uipilot (D019, https://ui-pilot.dev; `cargo install uipilot --version 0.5.0`): `query`, `set-value`,
+  The channel is uipilot (D019, https://ui-pilot.dev; `cargo install uipilot --version 0.6.0`): `query`, `set-value`,
   `wait-for`, and `invoke click --target '{"label":"…"}'` act on elements by label or role. Cobalt's own verbs are listed at the top of
   `crates/cobalt-workbench/src/agent.rs`; the front-end input verbs are in `crates/cobalt-gpui/src/agent.rs`.
   `--features agent-shots` adds `uipilot … screenshot`, which works while the session is locked; the checks run on plain `agent`.

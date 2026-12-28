@@ -27,12 +27,14 @@ has() { # name, text, part
 # ---- reading
 check "A label finds one element" "$(count '{"label":"new tab"}')" 1
 check "A role and a name find it too" "$(count '{"role":{"role":"button","name":"new tab"}}')" 1
+check "A part of a label finds it, in any case" "$(count '{"nth":{"target":{"label_starts":"NEW TAB"},"index":0}}')" 1
+check "A window has its title, and holds its elements" "$(count '{"within":{"scope":{"role":{"role":"window","name":"Cobalt SQL Works"}},"target":{"label":"new tab"}}}')" 1
 check "A snapshot carries Cobalt's state" "$(U snapshot | python -c 'import json,sys; s=json.load(sys.stdin)["snapshot"]; print(len(s["nodes"]), "tabs" in s["data"])')" "1 True"
 
 # ---- acting on elements
 tabs=$(A state | python -c 'import json,sys; print(len(json.load(sys.stdin)["invoked"]["result"]["tabs"]))')
-click '{"label":"new tab"}'
-check "A click opens a tab" "$(A state | python -c 'import json,sys; print(len(json.load(sys.stdin)["invoked"]["result"]["tabs"]))')" "$((tabs + 1))"
+A mouse_click --target '{"label":"new tab"}' >/dev/null
+check "A mouse click opens a tab" "$(A state | python -c 'import json,sys; print(len(json.load(sys.stdin)["invoked"]["result"]["tabs"]))')" "$((tabs + 1))"
 check "wait-for sees the state change" "$(until_ "{\"data_eq\":{\"pointer\":\"/active_tab\",\"value\":$tabs}}")" ok
 U set-value '{"label":"Filter servers"}' '"zzz-none"' --quiet >/dev/null
 check "set-value fills a box, and the list follows" "$(until_ '{"not_exists":{"label":"server: local"}}')" ok

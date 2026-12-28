@@ -50,7 +50,7 @@ jobs:
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev \
             libfontconfig1-dev libdbus-1-dev cmake clang
       - name: Install uipilot
-        run: cargo install uipilot --version 0.5.0 --locked
+        run: cargo install uipilot --version 0.6.0 --locked
       - name: Build the dev app
         # without the dev profile's optimized dependencies: they take half an hour, for checks of seconds
         run: cargo build -p cobalt-gpui --features agent --locked --config 'profile.dev.package."*".opt-level=0' --config profile.dev.opt-level=0 --config profile.dev.debug=0

@@ -23,7 +23,7 @@ start() { # log
   app=$!
   for _ in $(seq 120); do
     kill -0 $app 2>/dev/null || return 1
-    A state >/dev/null 2>&1 && { A add_profile --args '{"name":"local","server":"localhost","user":"sa"}' >/dev/null; return; }
+    A state >/dev/null 2>&1 && { A add_profile --args '{"name":"local","server":"localhost","user":"sa","database":"cobalt_test"}' >/dev/null; return; }
     sleep 0.5
   done
   return 1
