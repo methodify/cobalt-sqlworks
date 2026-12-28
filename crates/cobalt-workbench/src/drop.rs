@@ -170,7 +170,7 @@ pub fn import_into_active(state: &mut AppState, cx: &Ctx, path: &Path) {
     let idx = match state.active_tab.filter(|&i| state.tabs.get(i).map(|t| !t.is_notebook() && !t.is_dashboard() && !t.is_explore() && t.spark.is_none() && t.tabular.is_none()).unwrap_or(false)) {
         Some(i) => i,
         None => {
-            let (profile, db) = state.active().map(|t| (t.profile.as_ref().map(|p| p.id), t.conn.database().map(str::to_string))).unwrap_or((None, None));
+            let (profile, db) = state.active().map(|t| (t.profile.as_ref().map(|p| p.id), t.reconnect_database())).unwrap_or((None, None));
             crate::ops::new_query_tab(state, cx, profile, db, None, false)
         }
     };
@@ -432,7 +432,7 @@ fn open_query_file(state: &mut AppState, cx: &Ctx, path: &Path, kind: QueryKind,
             let idx = match pristine {
                 Some(i) => i,
                 None => {
-                    let (profile, db) = state.active().map(|t| (t.profile.as_ref().map(|p| p.id), t.conn.database().map(str::to_string))).unwrap_or((None, None));
+                    let (profile, db) = state.active().map(|t| (t.profile.as_ref().map(|p| p.id), t.reconnect_database())).unwrap_or((None, None));
                     crate::ops::new_query_tab(state, cx, profile, db, None, false)
                 }
             };

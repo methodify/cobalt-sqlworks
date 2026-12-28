@@ -73,9 +73,10 @@ pub fn new_tab_from_source(state: &mut AppState, cx: &Ctx, language: CellLanguag
     install(state, cx, nb, None, title)
 }
 
-/// Make a notebook tab from a parsed document. Inherits the active tab's connection profile.
+/// Make a notebook tab from a parsed document. Inherits the active tab's connection and database;
+/// it connects when a cell first runs.
 fn install(state: &mut AppState, cx: &Ctx, nb: Notebook, path: Option<PathBuf>, title: String) -> usize {
-    let inherit = state.active().and_then(|t| t.profile.clone());
+    let inherit = state.active().and_then(|t| Some((t.profile.clone()?, t.reconnect_database())));
     let idx = state.new_tab();
     let mut nbs = NotebookState::new(nb);
     for (i, cell) in nbs.nb.cells.iter().enumerate() {
@@ -88,7 +89,10 @@ fn install(state: &mut AppState, cx: &Ctx, nb: Notebook, path: Option<PathBuf>, 
     t.title = title;
     t.custom_title = true;
     t.file_path = path;
-    t.profile = inherit;
+    if let Some((profile, database)) = inherit {
+        t.profile = Some(profile);
+        t.last_database = database;
+    }
     t.text = String::new();
     t.notebook = Some(Box::new(nbs));
     t.mark_saved();

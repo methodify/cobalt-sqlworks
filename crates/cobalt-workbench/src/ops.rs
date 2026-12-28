@@ -1776,7 +1776,7 @@ pub fn close_tab(state: &mut AppState, cx: &Ctx, idx: usize, force: bool) {
     let text = if t.is_notebook() { snapshot_document(&mut t, cx.settings.notebooks.max_output_rows, &state.formatter).unwrap_or_default() } else { t.text.clone() };
     let mut snap = TabSnapshot::new(t.id, t.title.clone(), text);
     snap.profile_id = t.profile.as_ref().map(|p| p.id);
-    snap.database = crate::sparkq::snapshot_binding(&t).or_else(|| crate::exploreq::snapshot_binding(&t)).or_else(|| crate::tabularq::snapshot_binding(&t)).or_else(|| crate::localq::snapshot_binding(&t)).or_else(|| t.conn.database().map(str::to_string));
+    snap.database = snapshot_database(&t);
     snap.cursor = t.editor.cursor;
     snap.results_side = t.results_side.unwrap_or(false);
     snap.file_path = t.file_path.clone();
@@ -1855,10 +1855,9 @@ pub fn reopen_closed_tab(state: &mut AppState, cx: &Ctx) {
             nb.dirty = true; // closed without saving: still unsaved
         }
         t.snapshot_hash = hash_text("");
-        let tab_id = t.id;
         if let Some(pid) = snap.profile_id.and_then(|id| state.library.profile(id).cloned()) {
             state.tabs[idx].profile = Some(pid);
-            let _ = tab_id;
+            state.tabs[idx].last_database = snap.database;
         }
         return;
     }
@@ -1911,6 +1910,12 @@ pub(crate) fn snapshot_document(t: &mut EditorTab, max_rows: u64, fmt: &cobalt_r
     Some(doc.to_ipynb())
 }
 
+/// What a snapshot keeps in `database`: what a Spark, Explore, DAX or local tab is bound to, else
+/// the database the tab is on, or goes to when it connects.
+fn snapshot_database(t: &EditorTab) -> Option<String> {
+    crate::sparkq::snapshot_binding(t).or_else(|| crate::exploreq::snapshot_binding(t)).or_else(|| crate::tabularq::snapshot_binding(t)).or_else(|| crate::localq::snapshot_binding(t)).or_else(|| t.reconnect_database())
+}
+
 /// Persist unsaved tab contents (hot exit). Cheap: only tabs whose text changed since the last snapshot.
 pub fn snapshot_tabs(state: &mut AppState, cx: &Ctx, force: bool) {
     let fmt = state.formatter.clone();
@@ -1931,7 +1936,7 @@ pub fn snapshot_tabs(state: &mut AppState, cx: &Ctx, force: bool) {
         if force || h != t.snapshot_hash {
             let mut snap = TabSnapshot::new(t.id, t.title.clone(), text);
             snap.profile_id = t.profile.as_ref().map(|p| p.id);
-            snap.database = crate::sparkq::snapshot_binding(t).or_else(|| crate::exploreq::snapshot_binding(t)).or_else(|| crate::tabularq::snapshot_binding(t)).or_else(|| t.conn.database().map(str::to_string));
+            snap.database = snapshot_database(t);
             snap.cursor = t.editor.cursor;
             snap.results_side = t.results_side.unwrap_or(false);
     snap.results_side = t.results_side.unwrap_or(false);
@@ -1972,10 +1977,13 @@ pub fn restore_tabs(state: &mut AppState, cx: &Ctx) {
             t.tabular = Some(crate::state::TabularTab::new(target));
             crate::exploreq::restore(t, spec);
         } else if let Some(spec) = snap.database.as_deref().and_then(crate::exploreq::from_sql_snapshot) {
+            t.last_database = spec.source.as_ref().and_then(|s| s.sql_table()).map(|(_, db, _, _)| db.to_string());
             crate::exploreq::restore(t, spec);
         } else if let Some(tt) = snap.database.as_deref().and_then(crate::tabularq::from_snapshot) {
             restored_models.push(tt.target.clone());
             t.tabular = Some(tt);
+        } else if t.local.is_none() && t.spark.is_none() {
+            t.last_database = snap.database;
         }
         t.text = snap.text;
         t.file_path = snap.file_path.clone();
@@ -1996,12 +2004,11 @@ pub fn restore_tabs(state: &mut AppState, cx: &Ctx) {
                 }
             }
         }
-        // remember which profile it was on; connect lazily on first run
+        // remember which profile it was on; connect lazily on first run, to the same database
         if let Some(p) = snap.profile_id.and_then(|id| state.library.profile(id).cloned()) {
             t.profile = Some(p);
             t.pending_run = None;
         }
-        let _ = snap.database;
     }
     // the saved editor groups; tabs the layout does not name join the active group at the end
     let ids: Vec<TabId> = state.tabs.iter().map(|t| t.id).collect();

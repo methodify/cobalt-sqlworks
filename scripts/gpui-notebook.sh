@@ -2,7 +2,7 @@
 # Notebook cell checks for the GPUI Cobalt: completion and the editor's keys in code cells, the
 # settings a cell's editor follows, and that nothing reaches the notebook tab's own hidden text.
 # Start a test copy first: bash scripts/uia/fresh.sh
-# Needs the Docker SQL Server and a `local` profile; pass the password in COBALT_PASSWORD.
+# Needs the Docker SQL Server; pass the password in COBALT_PASSWORD.
 # Input goes through the agent channel, so a locked screen does not matter.
 # Prints one line per check and exits non-zero if any fails.
 set -u
@@ -31,7 +31,9 @@ cell() {
   key '{"key":"Home","ctrl":true}'
 }
 
-A connect --args '{"profile":"local","database":"cobalt_test"}' >/dev/null; sleep 0.5
+# a connection with no default database: the notebook has to follow the tab's
+A add_profile --args '{"name":"no default","server":"localhost","user":"sa"}' >/dev/null
+A connect --args '{"profile":"no default","database":"cobalt_test"}' >/dev/null; sleep 0.5
 login() { # answer the password prompt when it comes
   for i in $(seq 20); do [ "$(val 'd["dialog"]')" = password ] && break; [ "$(val 't["catalog_objects"] or 0')" != 0 ] && return; sleep 0.3; done
   A password --args "$(python -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))' "$pw")" >/dev/null 2>&1
@@ -44,6 +46,7 @@ typ "select 1"; key '{"key":"Enter","ctrl":true}'
 login
 for i in $(seq 40); do [ "$(val 't["catalog_objects"] or 0')" != 0 ] && break; sleep 0.5; done
 check "The notebook has the connection's catalog" "$(val 't["kind"], (t["catalog_objects"] or 0) > 0')" "('notebook', True)"
+check "The notebook is on the database of the tab before it" "$(val 't["connection"]["database"]')" cobalt_test
 hidden=$(val 't["text"]')
 [ "$(val 't["selected_cell"]')" = 0 ] && key '{"key":"Enter"}' # the prompt took the keyboard: back into the cell
 key '{"key":"A","ctrl":true}'; key '{"key":"Delete"}'

@@ -394,7 +394,7 @@ pub fn import_file_into_connection(state: &mut AppState, cx: &Ctx, idx: usize) {
         ops::open_import_dialog(state, cx, target, Some(path));
         return;
     }
-    let (profile, db) = state.tabs.iter().find_map(|t| t.profile.as_ref().map(|p| (Some(p.id), t.conn.database().map(str::to_string)))).unwrap_or((None, None));
+    let (profile, db) = state.tabs.iter().find_map(|t| t.profile.as_ref().map(|p| (Some(p.id), t.reconnect_database()))).unwrap_or((None, None));
     let target = ops::new_query_tab(state, cx, profile, db, None, false);
     state.active_tab = Some(target);
     // the dialog opens once the tab is connected

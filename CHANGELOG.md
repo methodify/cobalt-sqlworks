@@ -9,6 +9,10 @@
   no -- cobalt lines yet**.
 - **Fixed: Ctrl+Z takes out a comment that Cobalt wrote.** It did nothing before, and your earlier undo
   steps were gone.
+- **Fixed: a new notebook goes to the database you're on.** It used the connection's default database
+  before.
+- **Fixed: your tabs go back to their databases after a restart.** Each one connected to the connection's
+  default database, so a script could run against the wrong one. Local query tabs also stay local.
 - **A failed import cleans up after itself.** If the import made a new table, the table goes with it.
 - **Fixed: `_` in a local query works again on the next run.** It means the latest result from another
   tab. Before, the second run said that the table didn't exist.

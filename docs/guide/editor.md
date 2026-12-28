@@ -51,7 +51,7 @@ To add your own, edit `snippets.toml` next to `settings.toml`. **Settings > Adva
 - {key:file.next_tab} goes to the next tab.
 - Drag a tab to move it. To pin or rename it, right-click it.
 
-**Your tabs survive a restart.** When you close Cobalt, or your computer restarts, Cobalt keeps the text of every tab, saved or not. They are there the next time.
+**Your tabs survive a restart.** When you close Cobalt, or your computer restarts, Cobalt keeps the text of every tab, saved or not. They are there the next time. When you run one, it connects to the database it was on.
 
 ## Put tabs side by side
 

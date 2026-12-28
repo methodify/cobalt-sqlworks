@@ -25,7 +25,7 @@ pub fn dispatch(state: &mut AppState, cx: &Ctx, cmd: Command, dark: bool) -> Dis
     match cmd {
         Command::NewQuery => {
             // inherit the active tab's connection
-            let (profile, db) = state.active().map(|t| (t.profile.as_ref().map(|p| p.id), t.conn.database().map(str::to_string))).unwrap_or((None, None));
+            let (profile, db) = state.active().map(|t| (t.profile.as_ref().map(|p| p.id), t.reconnect_database())).unwrap_or((None, None));
             ops::new_query_tab(state, cx, profile, db, None, false);
         }
         Command::NewSparkQuery => {
