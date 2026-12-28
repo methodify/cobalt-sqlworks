@@ -96,7 +96,7 @@ start "select 4 as d"; finish; sleep 0.5
 check "With it on, the run reconnects by itself" "$(state) $(said 'reconnected to')" "done 1"
 
 # ---- open after save
-out="$(cygpath -m "$PWD/$home")/settings-check"
+out="$(cygpath -m "$PWD/$home" 2>/dev/null || echo "$PWD/$home")/settings-check"
 save() { # file name
   rm -f "$out-$1"
   A export --args "{\"format\":\"csv\",\"path\":\"$out-$1\"}" >/dev/null

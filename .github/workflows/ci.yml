@@ -52,9 +52,15 @@ jobs:
       - name: Install uipilot
         run: cargo install uipilot --version 0.5.0 --locked
       - name: Build the dev app
-        run: cargo build -p cobalt-gpui --features agent --locked
+        # without the dev profile's optimized dependencies: they take half an hour, for checks of seconds
+        run: cargo build -p cobalt-gpui --features agent --locked --config 'profile.dev.package."*".opt-level=0' --config profile.dev.opt-level=0 --config profile.dev.debug=0
+      - name: Test database
+        run: |
+          sql() { docker exec -i cobalt-mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$COBALT_PASSWORD" -b "$@"; }
+          for _ in $(seq 60); do sql -Q "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
+          sql -i /dev/stdin < tests/seed.sql
       - name: UI checks
-        run: bash scripts/headless.sh uipilot
-      - name: The app's log
+        run: bash scripts/headless.sh uipilot notebook settings
+      - name: SQL Server's log
         if: failure()
-        run: tail -n 200 target/headless.log; docker logs --tail 30 cobalt-mssql
+        run: docker logs --tail 30 cobalt-mssql
