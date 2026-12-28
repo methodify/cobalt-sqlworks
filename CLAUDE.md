@@ -64,7 +64,7 @@ tests/seed_postgres.sql test database for the Docker PostgreSQL
   `cobalt-uia`.
 - All the GPUI check scripts: `COBALT_PASSWORD=… bash scripts/gpui-all.sh` (three test copies at a time, about five
   minutes; logs in `target/gpui-checks`). One script on its own needs a fresh copy first.
-- UI checks without a display (Linux only): `COBALT_PASSWORD=… bash scripts/headless.sh uipilot notebook settings` on a dev
+- UI checks without a display (Linux only): `COBALT_PASSWORD=… bash scripts/headless.sh uipilot notebook settings themes dialogs pointer` on a dev
   build with `--features agent`. CI's `ui` job runs these on every push. A script can join when it uses uipilot alone
   (no `cobalt-uia`, PowerShell, or `cygpath`); `COBALT_HEADLESS=1` is what starts the app this way.
 - A check script sources `scripts/lib.sh` and finds elements by label with uipilot (`click "name=Run;role=button"`; the
